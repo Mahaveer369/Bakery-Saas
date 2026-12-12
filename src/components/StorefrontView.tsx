@@ -1,0 +1,803 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Info,
+  LayoutGrid,
+  List,
+  MapPin,
+  Phone,
+  Search,
+} from 'lucide-react';
+import {
+  CATEGORY_META,
+  CATEGORY_ORDER,
+  formatINR,
+  SHOP_INFO,
+} from '../lib/pricing';
+import { HERO_FEATURE_IMAGES } from '../lib/productImages';
+import type { Product, ProductCategory, ProductVariant } from '../lib/types';
+import { ProductCard } from './ProductCard';
+
+interface StorefrontViewProps {
+  products: Product[];
+  loading: boolean;
+  error: string | null;
+  onRetryLoad: () => void;
+  onSelectProduct: (product: Product) => void;
+  onQuickAdd: (product: Product, variant: ProductVariant) => void;
+  onGoToTrack: () => void;
+}
+
+const DIETARY_FILTERS: Array<{ key: 'all' | 'eggless' | 'vegan'; label: string }> = [
+  { key: 'all', label: 'All Items' },
+  { key: 'eggless', label: 'Eggless / Veg' },
+  { key: 'vegan', label: 'Vegan' },
+];
+
+type SortMode = 'menu' | 'price_asc' | 'price_desc';
+type DisplayMode = 'cards' | 'ledger';
+
+const INITIAL_ALL_LIMIT = 18;
+
+export function StorefrontView({
+  products,
+  loading,
+  error,
+  onRetryLoad,
+  onSelectProduct,
+  onQuickAdd,
+  onGoToTrack,
+}: StorefrontViewProps) {
+  const [category, setCategory] = useState<'all' | ProductCategory>('all');
+  const [dietary, setDietary] = useState<'all' | 'eggless' | 'vegan'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortMode, setSortMode] = useState<SortMode>('menu');
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('cards');
+  const [showAllInAllTab, setShowAllInAllTab] = useState(false);
+
+  // Horizontal category rail drag-to-scroll + dynamic chevron arrows (works on mouse & touch)
+  const categoryRailRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef({
+    active: false,
+    startX: 0,
+    scrollStart: 0,
+    moved: false,
+  });
+  const [isDraggingRail, setIsDraggingRail] = useState(false);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateRailScrollState = useCallback(() => {
+    const rail = categoryRailRef.current;
+    if (!rail) return;
+    const maxScroll = rail.scrollWidth - rail.clientWidth;
+    setCanScrollLeft(rail.scrollLeft > 4);
+    setCanScrollRight(maxScroll - rail.scrollLeft > 4);
+  }, []);
+
+  useEffect(() => {
+    const rail = categoryRailRef.current;
+    if (!rail) return;
+    updateRailScrollState();
+
+    const onScroll = () => updateRailScrollState();
+    rail.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', updateRailScrollState);
+
+    let resizeObserver: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => updateRailScrollState());
+      resizeObserver.observe(rail);
+    }
+
+    return () => {
+      rail.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', updateRailScrollState);
+      resizeObserver?.disconnect();
+    };
+  }, [updateRailScrollState, products.length]);
+
+  const scrollCategoryRailBy = (delta: number) => {
+    categoryRailRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const handleRailMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const rail = categoryRailRef.current;
+    if (!rail || rail.scrollWidth <= rail.clientWidth + 2) return;
+    dragStateRef.current = {
+      active: true,
+      startX: e.clientX,
+      scrollStart: rail.scrollLeft,
+      moved: false,
+    };
+    setIsDraggingRail(true);
+  };
+
+  const handleRailMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragStateRef.current.active) return;
+    const rail = categoryRailRef.current;
+    if (!rail) return;
+    const dx = e.clientX - dragStateRef.current.startX;
+    if (Math.abs(dx) > 5) {
+      dragStateRef.current.moved = true;
+    }
+    if (dragStateRef.current.moved) {
+      e.preventDefault();
+      rail.scrollLeft = dragStateRef.current.scrollStart - dx;
+    }
+  };
+
+  const endRailDrag = () => {
+    if (!dragStateRef.current.active) return;
+    dragStateRef.current.active = false;
+    setIsDraggingRail(false);
+    // Reset moved flag after the click event loop finishes so genuine clicks still register
+    window.setTimeout(() => {
+      dragStateRef.current.moved = false;
+    }, 0);
+  };
+
+  const handleCategoryTabClick = (
+    nextCategory: 'all' | ProductCategory,
+    el?: HTMLButtonElement | null
+  ) => {
+    if (dragStateRef.current.moved) return;
+    setCategory(nextCategory);
+    if (nextCategory === 'all') {
+      setShowAllInAllTab(false);
+    }
+    el?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  };
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: products.length };
+    for (const cat of CATEGORY_ORDER) {
+      counts[cat] = 0;
+    }
+    for (const p of products) {
+      counts[p.category] = (counts[p.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [products]);
+
+  const heroSignature = useMemo(
+    () =>
+      products.find((p) => p.slug === 'red-velvet-cool-cake') ??
+      products.find((p) => p.isFeatured) ??
+      products[0],
+    [products]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = products.filter((product) => {
+      if (category !== 'all' && product.category !== category) return false;
+      if (dietary === 'eggless' && !product.isEgglessAvailable) return false;
+      if (dietary === 'vegan' && !product.isVegan) return false;
+      if (q) {
+        const variantMatch = product.variants.some((v) => v.label.toLowerCase().includes(q));
+        const catLabel = CATEGORY_META[product.category]?.label.toLowerCase() ?? '';
+        if (
+          !product.name.toLowerCase().includes(q) &&
+          !product.description.toLowerCase().includes(q) &&
+          !product.tastingNotes.toLowerCase().includes(q) &&
+          !catLabel.includes(q) &&
+          !variantMatch
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (sortMode === 'price_asc') {
+      return [...list].sort(
+        (a, b) =>
+          Math.min(...a.variants.map((v) => v.pricePaise)) -
+          Math.min(...b.variants.map((v) => v.pricePaise))
+      );
+    }
+    if (sortMode === 'price_desc') {
+      return [...list].sort(
+        (a, b) =>
+          Math.min(...b.variants.map((v) => v.pricePaise)) -
+          Math.min(...a.variants.map((v) => v.pricePaise))
+      );
+    }
+
+    if (category === 'all' && !q && dietary === 'all') {
+      const featured = list.filter((p) => p.isFeatured);
+      const rest = list.filter((p) => !p.isFeatured);
+      return [...featured, ...rest];
+    }
+    return list;
+  }, [products, category, dietary, searchQuery, sortMode]);
+
+  const shouldPaginate =
+    displayMode === 'cards' &&
+    category === 'all' &&
+    dietary === 'all' &&
+    searchQuery.trim() === '' &&
+    !showAllInAllTab &&
+    filteredProducts.length > INITIAL_ALL_LIMIT;
+
+  const visibleProducts = shouldPaginate
+    ? filteredProducts.slice(0, INITIAL_ALL_LIMIT)
+    : filteredProducts;
+
+  const totalVariantsCount = useMemo(
+    () => products.reduce((sum, p) => sum + p.variants.length, 0),
+    [products]
+  );
+
+  const scrollToMenu = () => {
+    const el = document.getElementById('menu');
+    el?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const heroPricePaise = heroSignature?.variants[0]?.pricePaise ?? 45000;
+
+  return (
+    <main>
+      {/* SECTION 1: Editorial Split Hero */}
+      <section className="mx-auto max-w-6xl px-4 pt-5 pb-7 sm:px-6 sm:pt-8 sm:pb-10 lg:px-8 lg:pt-10 lg:pb-12">
+        <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12 lg:gap-12">
+          {/* Left editorial column */}
+          <div className="flex flex-col justify-between py-0.5 lg:col-span-6">
+            <div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium tracking-wide text-[#6A5850]">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#B85D3B]" aria-hidden="true" />
+                  <span>Opp. HDFC Bank, {SHOP_INFO.shortLocation}</span>
+                </span>
+                <a
+                  href={`tel:+91${SHOP_INFO.phoneRaw}`}
+                  className="inline-flex items-center gap-1.5 font-semibold text-[#2C1E1A] transition-colors hover:text-[#B85D3B] tabular-nums"
+                >
+                  <Phone className="h-3.5 w-3.5 shrink-0 text-[#B85D3B]" aria-hidden="true" />
+                  <span>{SHOP_INFO.phone}</span>
+                </a>
+              </div>
+
+              <h1
+                className="mt-3 font-serif-editorial font-semibold leading-[1.08] tracking-tight text-[#2C1E1A] sm:mt-4"
+                style={{ fontSize: 'clamp(1.95rem, 4vw, 3.35rem)' }}
+              >
+                Chirala’s favourite cool cakes, hot puffs & fresh biscuits.
+              </h1>
+              <p className="mt-3 max-w-xl text-sm leading-relaxed text-[#6A5850] sm:mt-4 sm:text-base">
+                Order fresh from {SHOP_INFO.name} — chilled 500g & 1 Kg cool cakes, 100% eggless celebration sponges, hot oven puffs, Osmania & Karachi biscuits, milk loaves, and crispy tea snacks delivered across Chirala.
+              </p>
+
+              <div className="mt-5 flex flex-wrap items-center gap-4 sm:mt-7 sm:gap-5">
+                <button
+                  type="button"
+                  onClick={scrollToMenu}
+                  className="inline-flex h-11 items-center gap-2.5 rounded-lg bg-[#B85D3B] px-6 text-sm font-semibold tracking-wide text-[#FAF7F2] transition-colors duration-150 hover:bg-[#9B4B2E] active:scale-[0.98] cursor-pointer whitespace-nowrap sm:h-12 sm:px-7"
+                >
+                  <span>Order Fresh Now</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onGoToTrack}
+                  className="text-sm font-semibold text-[#2C1E1A] underline decoration-[#2C1E1A]/30 underline-offset-4 transition-colors hover:text-[#B85D3B] hover:decoration-[#B85D3B] cursor-pointer whitespace-nowrap"
+                >
+                  Track an Order
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-6 border-t border-[#2C1E1A]/10 pt-3.5 text-xs text-[#6A5850] sm:mt-8 sm:pt-4">
+              <span className="font-semibold text-[#2C1E1A]">Free Chirala Delivery</span> on orders above ₹499 · Open Daily {SHOP_INFO.hours} · Codes{' '}
+              <span className="font-mono font-medium text-[#B85D3B]">FRESH10</span> &{' '}
+              <span className="font-mono font-medium text-[#B85D3B]">BAKE100</span>
+            </div>
+          </div>
+
+          {/* Right editorial photography */}
+          <div className="lg:col-span-6">
+            <figure className="relative h-[240px] overflow-hidden rounded-2xl bg-[#F3EDE3] sm:h-[380px] lg:h-[490px]">
+              <img
+                src={HERO_FEATURE_IMAGES.primary}
+                alt={heroSignature?.name ?? 'Red Velvet Cool Cake from Gurukrupa Bakery Chirala'}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+              <figcaption className="absolute inset-x-0 bottom-0 flex items-end justify-between gap-3 bg-gradient-to-t from-[#2C1E1A]/85 via-[#2C1E1A]/45 to-transparent px-4 pt-12 pb-4 text-[#FAF7F2] sm:px-6 sm:pt-14 sm:pb-5">
+                <div className="min-w-0">
+                  <p className="font-serif-editorial text-base font-medium truncate sm:text-lg">
+                    {heroSignature?.name ?? 'Red Velvet Cool Cake'}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#FAF7F2]/90 tabular-nums">
+                    {heroSignature?.variants[0]?.label ?? '500 Grams'} · {formatINR(heroPricePaise)}
+                  </p>
+                </div>
+                {heroSignature && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectProduct(heroSignature)}
+                    className="shrink-0 rounded-lg bg-[#FAF7F2] px-3.5 py-2 text-xs font-semibold text-[#2C1E1A] transition-colors hover:bg-[#B85D3B] hover:text-[#FAF7F2] cursor-pointer sm:px-4"
+                  >
+                    Order Now
+                  </button>
+                )}
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+
+        {/* Bakehouse standards strip */}
+        <div className="mt-7 grid grid-cols-2 gap-4 border-y border-[#2C1E1A]/10 py-4 sm:mt-9 sm:gap-6 sm:py-5 lg:grid-cols-4">
+          <div>
+            <p className="text-xs font-semibold text-[#2C1E1A] tabular-nums sm:text-sm">
+              {products.length || 84} Items · {totalVariantsCount || 118} Sizes
+            </p>
+            <p className="mt-0.5 text-[11px] text-[#6A5850] sm:mt-1 sm:text-xs">
+              Cool cakes, eggless cakes, hot puffs, biscuits & rusks.
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-[#2C1E1A] sm:text-sm">Direct Counter Rates</p>
+            <p className="mt-0.5 text-[11px] text-[#6A5850] sm:mt-1 sm:text-xs">
+              Honest INR prices straight from our kitchen — no extra charges.
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-[#2C1E1A] sm:text-sm">100% Eggless Range</p>
+            <p className="mt-0.5 text-[11px] text-[#6A5850] sm:mt-1 sm:text-xs">
+              Dedicated eggless cool cakes, biscuits & veg puffs.
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-semibold text-[#2C1E1A] sm:text-sm">Chirala Delivery & Pickup</p>
+            <p className="mt-0.5 text-[11px] text-[#6A5850] sm:mt-1 sm:text-xs">
+              Muntha Vari Centre, Perala, Epurupalem & Vetapalem.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* SECTION 2: Today's Full Bake Menu */}
+      <section
+        id="menu"
+        aria-labelledby="menu-heading"
+        className="scroll-mt-16 mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-12 lg:px-8 lg:py-14"
+      >
+        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
+          <div>
+            <p className="text-xs font-medium text-[#6A5850]">
+              {SHOP_INFO.name} · Live Menu & Rate Card
+            </p>
+            <h2
+              id="menu-heading"
+              className="mt-1 font-serif-editorial text-2xl font-semibold text-[#2C1E1A] sm:text-4xl"
+            >
+              Today’s Fresh Bakes
+            </h2>
+            <p className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-[#6A5850] sm:text-xs">
+              <Info className="h-3.5 w-3.5 shrink-0 text-[#B85D3B]" aria-hidden="true" />
+              <span>{SHOP_INFO.imageDisclaimer}</span>
+            </p>
+          </div>
+
+          {/* Search, Sort & View Mode Controls */}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <div className="relative w-full sm:w-64">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                aria-label="Search full bakery menu"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search cakes, puffs, biscuits..."
+                className="h-10 w-full rounded-lg border border-[#2C1E1A]/18 bg-white pl-9 pr-3 text-sm text-[#2C1E1A] placeholder:text-[#6A5850]/65 focus:border-[#B85D3B] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 sm:justify-start">
+              <select
+                aria-label="Sort menu items"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className="h-10 flex-1 rounded-lg border border-[#2C1E1A]/18 bg-white px-2.5 text-xs font-medium text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:flex-none"
+              >
+                <option value="menu">Popular Order</option>
+                <option value="price_asc">Price: Low to High</option>
+                <option value="price_desc">Price: High to Low</option>
+              </select>
+
+              <div className="inline-flex h-10 shrink-0 rounded-lg border border-[#2C1E1A]/18 bg-white p-0.5">
+                <button
+                  type="button"
+                  aria-label="Gallery card view"
+                  aria-pressed={displayMode === 'cards'}
+                  onClick={() => setDisplayMode('cards')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    displayMode === 'cards'
+                      ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                      : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Menu</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Menu rate card ledger view"
+                  aria-pressed={displayMode === 'ledger'}
+                  onClick={() => setDisplayMode('ledger')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    displayMode === 'ledger'
+                      ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                      : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                  }`}
+                >
+                  <List className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Rates</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Sticky Lag-Free Filter Bar with Mouse Drag-to-Scroll + Flanking Chevron Navigation */}
+        <div className="sticky top-14 z-30 -mx-4 mt-4 border-y border-[#2C1E1A]/10 bg-[#FAF7F2]/98 px-4 py-3 shadow-[0_1px_0_rgba(44,30,26,0.04)] sm:static sm:mx-0 sm:mt-6 sm:bg-transparent sm:px-0 sm:py-4 sm:shadow-none">
+          <div className="flex items-center gap-1.5">
+            {canScrollLeft && (
+              <button
+                type="button"
+                aria-label="Scroll categories left"
+                onClick={() => scrollCategoryRailBy(-180)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#2C1E1A]/18 bg-white text-[#2C1E1A] shadow-xs transition-colors hover:border-[#B85D3B] hover:text-[#B85D3B] cursor-pointer lg:hidden"
+              >
+                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+
+            <div
+              ref={categoryRailRef}
+              role="tablist"
+              aria-label="Bakery categories"
+              onMouseDown={handleRailMouseDown}
+              onMouseMove={handleRailMouseMove}
+              onMouseUp={endRailDrag}
+              onMouseLeave={endRailDrag}
+              className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar select-none ${
+                isDraggingRail ? 'cursor-grabbing' : 'cursor-grab'
+              } lg:flex-wrap lg:overflow-visible lg:cursor-default`}
+            >
+              <button
+                role="tab"
+                type="button"
+                aria-selected={category === 'all'}
+                onClick={(e) => handleCategoryTabClick('all', e.currentTarget)}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                  category === 'all'
+                    ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                    : 'border border-[#2C1E1A]/12 bg-white text-[#6A5850] hover:bg-[#F3EDE3] hover:text-[#2C1E1A] lg:border-transparent lg:bg-transparent'
+                }`}
+              >
+                All ({categoryCounts.all ?? 0})
+              </button>
+              {CATEGORY_ORDER.map((cat) => {
+                const active = category === cat;
+                return (
+                  <button
+                    key={cat}
+                    role="tab"
+                    type="button"
+                    aria-selected={active}
+                    onClick={(e) => handleCategoryTabClick(cat, e.currentTarget)}
+                    className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                      active
+                        ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                        : 'border border-[#2C1E1A]/12 bg-white text-[#6A5850] hover:bg-[#F3EDE3] hover:text-[#2C1E1A] lg:border-transparent lg:bg-transparent'
+                    }`}
+                  >
+                    {CATEGORY_META[cat].shortLabel} ({categoryCounts[cat] ?? 0})
+                  </button>
+                );
+              })}
+            </div>
+
+            {canScrollRight && (
+              <button
+                type="button"
+                aria-label="Scroll categories right"
+                onClick={() => scrollCategoryRailBy(180)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#2C1E1A]/18 bg-white text-[#2C1E1A] shadow-xs transition-colors hover:border-[#B85D3B] hover:text-[#B85D3B] cursor-pointer lg:hidden"
+              >
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" aria-label="Dietary filters">
+              {DIETARY_FILTERS.map((f) => {
+                const active = dietary === f.key;
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setDietary(f.key)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-[#4F614C] text-[#FAF7F2]'
+                        : 'border border-[#2C1E1A]/15 bg-white text-[#6A5850] hover:border-[#4F614C] hover:text-[#2C1E1A]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="shrink-0 text-xs text-[#6A5850] tabular-nums">
+              {filteredProducts.length} item{filteredProducts.length === 1 ? '' : 's'}
+            </span>
+          </div>
+        </div>
+
+        {/* Active Category Editorial Note */}
+        {category !== 'all' && (
+          <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2 sm:mt-5">
+            <p className="text-xs text-[#6A5850] sm:text-sm">
+              <span className="font-serif-editorial text-base font-semibold text-[#2C1E1A] mr-2 sm:text-lg">
+                {CATEGORY_META[category].label}
+              </span>
+              {CATEGORY_META[category].description}
+            </p>
+          </div>
+        )}
+
+        {/* Product Grid / Ledger States */}
+        {loading ? (
+          <div className="mt-6 grid grid-cols-1 gap-6 sm:mt-10 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-12 lg:grid-cols-3">
+            {[1, 2, 3, 4, 5, 6].map((n) => (
+              <div key={n} className="animate-pulse">
+                <div className="h-28 w-full rounded-xl bg-[#EFE8DC] sm:aspect-[4/5] sm:h-auto" />
+                <div className="mt-3 h-4 w-1/3 rounded bg-[#EFE8DC]" />
+                <div className="mt-2 h-5 w-3/4 rounded bg-[#EFE8DC]" />
+              </div>
+            ))}
+          </div>
+        ) : error ? (
+          <div className="mt-8 rounded-xl border border-[#A63A24]/25 bg-white p-8 text-center">
+            <p className="font-serif-editorial text-xl text-[#2C1E1A]">Could not load today’s menu</p>
+            <p className="mt-2 text-sm text-[#6A5850]">{error}</p>
+            <button
+              type="button"
+              onClick={onRetryLoad}
+              className="mt-5 rounded-lg bg-[#B85D3B] px-5 py-2.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer"
+            >
+              Retry
+            </button>
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="mt-4 pb-24 sm:mt-6 sm:pb-0">
+            <div className="rounded-xl border border-[#2C1E1A]/10 bg-[#F3EDE3]/55 px-5 py-7 text-center sm:px-6 sm:py-10">
+              <p className="font-serif-editorial text-xl text-[#2C1E1A]">
+                No bakes match those filters
+              </p>
+              <p className="mx-auto mt-2 max-w-md text-sm text-[#6A5850]">
+                {category !== 'all' && dietary !== 'all'
+                  ? `No ${DIETARY_FILTERS.find((f) => f.key === dietary)?.label.toLowerCase()} items in ${CATEGORY_META[category].label}. Clear the dietary filter or browse all ${products.length} fresh bakes.`
+                  : `Try clearing your search or switching categories to see all ${products.length} fresh items.`}
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                {category !== 'all' && dietary !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setDietary('all')}
+                    className="rounded-lg bg-[#B85D3B] px-5 py-2.5 text-xs font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] cursor-pointer"
+                  >
+                    Show all {CATEGORY_META[category].shortLabel}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategory('all');
+                    setDietary('all');
+                    setSearchQuery('');
+                  }}
+                  className="rounded-lg border border-[#2C1E1A]/25 bg-white px-5 py-2.5 text-xs font-semibold text-[#2C1E1A] transition-colors hover:border-[#2C1E1A] cursor-pointer"
+                >
+                  Reset Filters
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : displayMode === 'ledger' ? (
+          /* Editorial Menu Rate Card Table (Direct Net Counter Rates) */
+          <div className="mt-6 overflow-x-auto rounded-xl border border-[#2C1E1A]/12 bg-white sm:mt-8">
+            <table className="w-full border-collapse text-left text-xs sm:text-sm">
+              <thead>
+                <tr className="border-b border-[#2C1E1A]/15 bg-[#F3EDE3]/80 text-xs font-semibold text-[#2C1E1A]">
+                  <th className="px-3 py-3 sm:px-4">Item Name</th>
+                  <th className="px-3 py-3 sm:px-4">Variant</th>
+                  <th className="hidden px-4 py-3 md:table-cell">Category</th>
+                  <th className="px-3 py-3 text-right sm:px-4">Price (₹)</th>
+                  <th className="px-3 py-3 text-right sm:px-4">Order</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#2C1E1A]/10">
+                {filteredProducts.flatMap((product) =>
+                  product.variants.map((variant) => {
+                    const soldOut =
+                      !product.isAvailable ||
+                      (variant.stockRemaining !== null && variant.stockRemaining <= 0);
+                    return (
+                      <tr key={variant.id} className="hover:bg-[#FAF7F2]">
+                        <td className="px-3 py-3 sm:px-4">
+                          <button
+                            type="button"
+                            onClick={() => onSelectProduct(product)}
+                            className="font-serif-editorial text-sm font-medium text-[#2C1E1A] hover:text-[#B85D3B] cursor-pointer text-left sm:text-base"
+                          >
+                            {product.name}
+                          </button>
+                          <p className="text-[10px] text-[#4F614C] sm:text-[11px]">
+                            {product.isVegan
+                              ? 'Vegan'
+                              : product.isEgglessAvailable
+                                ? 'Eggless'
+                                : product.name.toLowerCase().includes('chicken')
+                                  ? 'Non-Veg'
+                                  : 'With Egg'}
+                          </p>
+                        </td>
+                        <td className="px-3 py-3 text-xs text-[#6A5850] whitespace-nowrap sm:px-4">
+                          {variant.label}
+                        </td>
+                        <td className="hidden px-4 py-3 text-xs text-[#6A5850] whitespace-nowrap md:table-cell">
+                          {CATEGORY_META[product.category]?.shortLabel}
+                        </td>
+                        <td className="px-3 py-3 text-right font-semibold text-[#2C1E1A] tabular-nums whitespace-nowrap sm:px-4">
+                          {formatINR(variant.pricePaise)}
+                        </td>
+                        <td className="px-3 py-3 text-right whitespace-nowrap sm:px-4">
+                          <button
+                            type="button"
+                            disabled={soldOut}
+                            onClick={() => onQuickAdd(product, variant)}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                              soldOut
+                                ? 'border border-[#2C1E1A]/15 text-[#6A5850] cursor-not-allowed'
+                                : 'bg-[#B85D3B] text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer'
+                            }`}
+                          >
+                            {soldOut ? 'Sold Out' : '+ Add'}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <>
+            <div className="mt-5 grid grid-cols-1 gap-y-5 sm:mt-9 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-12 lg:grid-cols-3">
+              {visibleProducts.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  onSelect={onSelectProduct}
+                  onQuickAdd={onQuickAdd}
+                />
+              ))}
+            </div>
+
+            {shouldPaginate && (
+              <div className="mt-10 flex flex-col items-center border-t border-[#2C1E1A]/10 pt-8 text-center">
+                <p className="text-xs text-[#6A5850] tabular-nums">
+                  Showing {visibleProducts.length} of {filteredProducts.length} fresh bakes
+                </p>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllInAllTab(true)}
+                    className="rounded-lg bg-[#2C1E1A] px-6 py-3 text-xs font-semibold tracking-wide text-[#FAF7F2] transition-colors hover:bg-[#B85D3B] cursor-pointer"
+                  >
+                    Show All {filteredProducts.length} Items
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDisplayMode('ledger')}
+                    className="rounded-lg border border-[#2C1E1A]/25 bg-white px-6 py-3 text-xs font-semibold tracking-wide text-[#2C1E1A] transition-colors hover:border-[#2C1E1A] cursor-pointer"
+                  >
+                    Open Full Rate Card
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* SECTION 3: Visit Gurukrupa Bakery, Chirala */}
+      <section
+        id="craft"
+        aria-labelledby="craft-heading"
+        className="scroll-mt-16 border-t border-[#2C1E1A]/10 bg-[#F3EDE3]/55"
+      >
+        <div className="mx-auto grid max-w-6xl grid-cols-1 items-stretch gap-8 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8 lg:py-20">
+          <div className="lg:col-span-5">
+            <div className="h-[260px] overflow-hidden rounded-2xl bg-[#EFE8DC] sm:h-[340px] lg:h-full">
+              <img
+                src={HERO_FEATURE_IMAGES.secondary}
+                alt="Fresh golden puffs baked hot at Gurukrupa Bakery Chirala"
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col justify-center lg:col-span-7">
+            <p className="text-xs font-medium text-[#6A5850]">{SHOP_INFO.name} · Chirala</p>
+            <h2
+              id="craft-heading"
+              className="mt-2 font-serif-editorial text-2xl font-semibold text-[#2C1E1A] sm:text-4xl"
+            >
+              Fresh batches from dawn, honest rates at every counter.
+            </h2>
+
+            <div className="mt-6 space-y-5 border-t border-[#2C1E1A]/10 pt-5 sm:mt-8 sm:space-y-6 sm:pt-6">
+              <div>
+                <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+                  01. Chilled Cool Cakes & 100% Eggless Celebration Sponges
+                </h3>
+                <p className="mt-1 text-sm leading-relaxed text-[#6A5850]">
+                  Red Velvet, Black Forest, Blueberry, Mango, Green Apple, Butterscotch, and Chocolate cool cakes whipped fresh in 500g and 1 Kg with dedicated eggless options.
+                </p>
+              </div>
+              <div>
+                <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+                  02. Hot Oven Puffs, Osmania Biscuits & Evening Snacks
+                </h3>
+                <p className="mt-1 text-sm leading-relaxed text-[#6A5850]">
+                  Flaky paneer, curry, egg, chicken, boost, and sweet puffs leave the deck hot every hour alongside Osmania, Karachi, ragi, butter biscuits, dilpasand, tea rusks, and crispy gottalu.
+                </p>
+              </div>
+              <div>
+                <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+                  03. Visit or Call Our Chirala Counter
+                </h3>
+                <p className="mt-1 text-sm leading-relaxed text-[#6A5850]">
+                  {SHOP_INFO.fullAddress}
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-medium text-[#2C1E1A]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-[#B85D3B]" aria-hidden="true" />
+                    <span>Open daily {SHOP_INFO.hours}</span>
+                  </span>
+                  <a
+                    href={`tel:+91${SHOP_INFO.phoneRaw}`}
+                    className="inline-flex items-center gap-1.5 font-semibold text-[#B85D3B] hover:underline tabular-nums"
+                  >
+                    <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{SHOP_INFO.phone}</span>
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  );
+}

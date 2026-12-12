@@ -1,0 +1,144 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateOrderPricing,
+  computeAdjustedPricePaise,
+  computeVariantFinalPricePaise,
+  computeVariantTaxPaise,
+  DELIVERY_FEE_PAISE,
+  formatINR,
+  getAvailableDeliverySlots,
+  isDeliverySlotValid,
+  sanitizeInscription,
+  validatePinCode,
+} from './pricing';
+
+test('formatINR formats integer paise cleanly in Indian numbering system', () => {
+  assert.equal(formatINR(37500), '₹375');
+  assert.equal(formatINR(39375), '₹393.75');
+  assert.equal(formatINR(125000, { showDecimals: true }), '₹1,250.00');
+  assert.equal(formatINR(12500000), '₹1,25,000');
+});
+
+test('variant tax helpers default to zero GST and still compute explicit tax rates when provided', () => {
+  // Default direct bakery pricing (0% GST)
+  assert.equal(computeVariantTaxPaise(37500), 0);
+  assert.equal(computeVariantFinalPricePaise(37500), 37500);
+
+  // Explicit tax rate calculation still works cleanly when supplied
+  assert.equal(computeVariantTaxPaise(37500, 500), 1875);
+  assert.equal(computeVariantFinalPricePaise(37500, 500), 39375);
+});
+
+test('computeAdjustedPricePaise supports bulk percentage and flat INR rate updates with rounding', () => {
+  // +10% on ₹375 rounded to nearest ₹5 -> ₹412.50 -> ₹415
+  assert.equal(
+    computeAdjustedPricePaise({
+      currentPricePaise: 37500,
+      mode: 'percent',
+      amount: 10,
+      roundToNearestRupee: 5,
+    }),
+    41500
+  );
+
+  // +₹15 flat on ₹40 Paneer Puff -> ₹55
+  assert.equal(
+    computeAdjustedPricePaise({
+      currentPricePaise: 4000,
+      mode: 'flat_rupees',
+      amount: 15,
+      roundToNearestRupee: 1,
+    }),
+    5500
+  );
+
+  // Floor protection: never drops below ₹5 (500 paise)
+  assert.equal(
+    computeAdjustedPricePaise({
+      currentPricePaise: 1500,
+      mode: 'flat_rupees',
+      amount: -50,
+      roundToNearestRupee: 1,
+    }),
+    500
+  );
+});
+
+test('calculateOrderPricing enforces integer paise math, zero default GST, promo codes, and free delivery threshold', () => {
+  // Below ₹499 threshold with DELIVERY -> ₹40 delivery fee applies, ₹0 GST
+  const smallDelivery = calculateOrderPricing({
+    items: [{ unitPricePaise: 37500, quantity: 1 }],
+    fulfillmentType: 'DELIVERY',
+  });
+  assert.equal(smallDelivery.subtotalPaise, 37500);
+  assert.equal(smallDelivery.discountPaise, 0);
+  assert.equal(smallDelivery.taxPaise, 0);
+  assert.equal(smallDelivery.deliveryFeePaise, DELIVERY_FEE_PAISE);
+  assert.equal(smallDelivery.totalPaise, 37500 + DELIVERY_FEE_PAISE);
+
+  // Above ₹499 threshold with FRESH10 promo -> 10% discount, complimentary delivery, ₹0 GST
+  const promoOrder = calculateOrderPricing({
+    items: [{ unitPricePaise: 90000, quantity: 1 }],
+    fulfillmentType: 'DELIVERY',
+    promoCode: 'fresh10',
+  });
+  assert.equal(promoOrder.appliedPromo, 'FRESH10');
+  assert.equal(promoOrder.discountPaise, 9000);
+  assert.equal(promoOrder.taxablePaise, 81000);
+  assert.equal(promoOrder.taxPaise, 0);
+  assert.equal(promoOrder.deliveryFeePaise, 0);
+  assert.equal(promoOrder.totalPaise, 81000);
+
+  // Pickup always waives delivery fee
+  const pickupOrder = calculateOrderPricing({
+    items: [{ unitPricePaise: 5500, quantity: 2 }],
+    fulfillmentType: 'PICKUP',
+  });
+  assert.equal(pickupOrder.deliveryFeePaise, 0);
+  assert.equal(pickupOrder.taxPaise, 0);
+  assert.equal(pickupOrder.totalPaise, 11000);
+});
+
+test('calculateOrderPricing rejects invalid promo codes without crashing', () => {
+  const res = calculateOrderPricing({
+    items: [{ unitPricePaise: 45000, quantity: 1 }],
+    fulfillmentType: 'DELIVERY',
+    promoCode: 'FAKE99',
+  });
+  assert.equal(res.appliedPromo, null);
+  assert.equal(res.discountPaise, 0);
+  assert.match(res.promoError ?? '', /not valid/i);
+});
+
+test('validatePinCode checks 6-digit format and Chirala local delivery zones', () => {
+  const valid = validatePinCode('523155');
+  assert.equal(valid.serviceable, true);
+  assert.equal(valid.area, 'Muntha Vari Centre & Chirala Town');
+
+  const outOfRange = validatePinCode('110001');
+  assert.equal(outOfRange.serviceable, false);
+
+  const malformed = validatePinCode('5231');
+  assert.equal(malformed.serviceable, false);
+});
+
+test('sanitizeInscription trims and enforces 40 character ceiling', () => {
+  const longText = 'Happy 30th Birthday to our dearest Ananya Sharma from everyone';
+  const cleaned = sanitizeInscription(longText);
+  assert.equal(cleaned.length, 40);
+  assert.equal(sanitizeInscription('  Happy\nBirthday!  '), 'Happy Birthday!');
+});
+
+test('lead time enforcement blocks same-day slots for 24h custom cakes while allowing pastries', () => {
+  const morningNow = new Date(2026, 11, 12, 8, 0, 0, 0);
+  const pastrySlots = getAvailableDeliverySlots(2, morningNow);
+  assert.ok(pastrySlots.some((s) => s.dayLabel === 'Today'));
+
+  const cakeSlots = getAvailableDeliverySlots(24, morningNow);
+  assert.equal(cakeSlots.some((s) => s.dayLabel === 'Today'), false);
+  assert.ok(cakeSlots.some((s) => s.dayLabel === 'Tomorrow'));
+
+  assert.equal(isDeliverySlotValid(pastrySlots[0].iso, 24, morningNow), false);
+  assert.equal(isDeliverySlotValid(cakeSlots[0].iso, 24, morningNow), true);
+});
