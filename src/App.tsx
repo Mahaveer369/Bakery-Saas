@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Shield, ShoppingBag } from 'lucide-react';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutView } from './components/CheckoutView';
@@ -29,6 +29,7 @@ export function App() {
 
   const [trackedOrderNumber, setTrackedOrderNumber] = useState('');
   const [trackedToken, setTrackedToken] = useState('');
+  const lastCatalogVersionRef = useRef<number | null>(null);
 
   const { items, isDrawerOpen, fulfillmentType, promoCode, openDrawer, addItem } = useCartStore();
   const cartItemCount = items.reduce((sum, item) => sum + item.quantity, 0);
@@ -64,8 +65,11 @@ export function App() {
     try {
       const resp = await fetch('/api/products', { cache: 'no-store' });
       if (!resp.ok) throw new Error('Unable to fetch daily bake menu.');
-      const data = (await resp.json()) as { products: Product[] };
+      const data = (await resp.json()) as { products: Product[]; version?: number };
       const freshProducts = data.products ?? [];
+      if (typeof data.version === 'number') {
+        lastCatalogVersionRef.current = data.version;
+      }
       setProducts(freshProducts);
       useCartStore.getState().syncCatalogPrices(freshProducts);
     } catch (err) {
@@ -83,35 +87,108 @@ export function App() {
     void fetchCatalog();
   }, [fetchCatalog]);
 
-  // Subscribe to Server-Sent Events so Admin rate & stock updates propagate live to all screens
+  // Hybrid live menu sync: SSE on persistent Node servers + lightweight version check on Vercel serverless
   useEffect(() => {
-    if (typeof EventSource === 'undefined') return;
-    const source = new EventSource('/api/events/menu');
     let hideTimer: number | undefined;
+    let pollTimer: number | undefined;
+    let source: EventSource | null = null;
+    let cancelled = false;
 
-    const handleMenuUpdate = (event: MessageEvent) => {
-      void fetchCatalog({ silent: true });
+    const showBanner = (notice: string) => {
+      setLiveSyncBanner(notice);
+      window.clearTimeout(hideTimer);
+      hideTimer = window.setTimeout(() => setLiveSyncBanner(null), 5000);
+    };
+
+    const checkVersionAndRefresh = async () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
       try {
-        const parsed = JSON.parse(String(event.data || '{}')) as {
-          summary?: string;
-          reason?: string;
-        };
-        const notice = parsed.summary || parsed.reason;
-        if (notice) {
-          setLiveSyncBanner(notice);
-          window.clearTimeout(hideTimer);
-          hideTimer = window.setTimeout(() => setLiveSyncBanner(null), 5000);
+        const resp = await fetch('/api/menu-version', { cache: 'no-store' });
+        if (!resp.ok) return;
+        const data = (await resp.json()) as { version?: number };
+        if (
+          typeof data.version === 'number' &&
+          lastCatalogVersionRef.current !== null &&
+          data.version > lastCatalogVersionRef.current
+        ) {
+          lastCatalogVersionRef.current = data.version;
+          await fetchCatalog({ silent: true });
+          showBanner('Daily rates and stock refreshed');
         }
       } catch {
-        // Ignore malformed payloads
+        // Ignore transient offline errors during background check
       }
     };
 
-    source.addEventListener('menu_updated', handleMenuUpdate as EventListener);
+    const startPollingFallback = () => {
+      if (pollTimer !== undefined) return;
+      pollTimer = window.setInterval(() => {
+        void checkVersionAndRefresh();
+      }, 20000);
+    };
+
+    if (typeof EventSource !== 'undefined') {
+      source = new EventSource('/api/events/menu');
+
+      const handleConnected = (event: MessageEvent) => {
+        try {
+          const parsed = JSON.parse(String(event.data || '{}')) as {
+            mode?: string;
+            version?: number;
+          };
+          if (typeof parsed.version === 'number' && lastCatalogVersionRef.current === null) {
+            lastCatalogVersionRef.current = parsed.version;
+          }
+          // In serverless deployments (Vercel), close EventSource cleanly and poll /api/menu-version
+          if (parsed.mode === 'poll') {
+            source?.close();
+            source = null;
+            startPollingFallback();
+          }
+        } catch {
+          // Ignore malformed payloads
+        }
+      };
+
+      const handleMenuUpdate = (event: MessageEvent) => {
+        void fetchCatalog({ silent: true });
+        try {
+          const parsed = JSON.parse(String(event.data || '{}')) as {
+            summary?: string;
+            reason?: string;
+            version?: number;
+          };
+          if (typeof parsed.version === 'number') {
+            lastCatalogVersionRef.current = parsed.version;
+          }
+          const notice = parsed.summary || parsed.reason;
+          if (notice) showBanner(notice);
+        } catch {
+          // Ignore malformed payloads
+        }
+      };
+
+      source.addEventListener('connected', handleConnected as EventListener);
+      source.addEventListener('menu_updated', handleMenuUpdate as EventListener);
+    } else {
+      startPollingFallback();
+    }
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkVersionAndRefresh();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
     return () => {
+      cancelled = true;
       window.clearTimeout(hideTimer);
-      source.removeEventListener('menu_updated', handleMenuUpdate as EventListener);
-      source.close();
+      if (pollTimer !== undefined) window.clearInterval(pollTimer);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      source?.close();
     };
   }, [fetchCatalog]);
 

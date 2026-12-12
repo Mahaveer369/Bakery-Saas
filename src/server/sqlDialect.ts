@@ -1,0 +1,118 @@
+export type DatabaseMode = 'postgres' | 'sqlite';
+
+export interface ResolvedDatabaseConfig {
+  mode: DatabaseMode;
+  connectionString?: string;
+}
+
+export interface PostgresPoolConfig {
+  connectionString: string;
+  ssl: false | { rejectUnauthorized: boolean };
+  max: number;
+  idleTimeoutMillis: number;
+  connectionTimeoutMillis: number;
+}
+
+/**
+ * Converts SQLite-style `?` parameter placeholders to PostgreSQL `$1, $2, ...`
+ * while safely ignoring `?` inside single-quoted string literals.
+ */
+export function toPgPlaceholders(sql: string): string {
+  let out = '';
+  let paramIndex = 0;
+  let inSingleQuote = false;
+
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'") {
+      out += ch;
+      if (inSingleQuote && sql[i + 1] === "'") {
+        // Escaped single quote inside SQL literal
+        out += "'";
+        i += 1;
+      } else {
+        inSingleQuote = !inSingleQuote;
+      }
+      continue;
+    }
+
+    if (ch === '?' && !inSingleQuote) {
+      paramIndex += 1;
+      out += `$${paramIndex}`;
+      continue;
+    }
+
+    out += ch;
+  }
+
+  return out;
+}
+
+/**
+ * Resolves the database connection URL from standard Vercel / Neon / Supabase / Postgres env vars.
+ */
+export function getPostgresConnectionString(env: Record<string, string | undefined>): string {
+  const candidates = [
+    env.DATABASE_URL,
+    env.POSTGRES_URL,
+    env.POSTGRES_PRISMA_URL,
+    env.POSTGRES_URL_NON_POOLING,
+  ];
+  for (const candidate of candidates) {
+    const trimmed = (candidate ?? '').trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return '';
+}
+
+export function resolveDatabaseMode(env: Record<string, string | undefined>): ResolvedDatabaseConfig {
+  const connectionString = getPostgresConnectionString(env);
+  if (connectionString) {
+    return { mode: 'postgres', connectionString };
+  }
+
+  // On Vercel serverless, the local filesystem is read-only/ephemeral so SQLite cannot persist.
+  if (env.VERCEL === '1' || env.VERCEL === 'true') {
+    throw new Error(
+      'PostgreSQL connection string missing. Set DATABASE_URL or POSTGRES_URL in your Vercel Project Environment Variables.'
+    );
+  }
+
+  return { mode: 'sqlite' };
+}
+
+export function resolvePostgresPoolConfig(
+  connectionString: string,
+  env: Record<string, string | undefined>
+): PostgresPoolConfig {
+  let hostname = '';
+  let sslMode = '';
+  try {
+    const parsed = new URL(connectionString);
+    hostname = parsed.hostname.toLowerCase();
+    sslMode = (parsed.searchParams.get('sslmode') ?? '').toLowerCase();
+  } catch {
+    // Allow non-URL DSNs to fall through with safe defaults
+  }
+
+  const isLocalHost =
+    hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+
+  const forceDisableSsl =
+    sslMode === 'disable' || env.DATABASE_SSL === 'false' || (isLocalHost && sslMode === '');
+
+  const rejectUnauthorized =
+    env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true' || sslMode === 'verify-full';
+
+  const isServerless = env.VERCEL === '1' || env.VERCEL === 'true';
+
+  return {
+    connectionString,
+    ssl: forceDisableSsl ? false : { rejectUnauthorized },
+    max: isServerless ? 5 : 10,
+    idleTimeoutMillis: isServerless ? 10000 : 30000,
+    connectionTimeoutMillis: 10000,
+  };
+}
