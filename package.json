@@ -9,7 +9,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate-postgres.ts",
-    "test": "tsx --test src/lib/pricing.test.ts src/lib/razorpay.test.ts src/server/sqlDialect.test.ts src/server/db.integration.test.ts"
+    "test": "tsx --test src/lib/pricing.test.ts src/lib/razorpay.test.ts src/server/sqlDialect.test.ts src/server/keepalive.test.ts src/server/db.integration.test.ts"
   },
   "dependencies": {
     "@types/pg": "^8.23.1",

@@ -796,6 +796,28 @@ export async function checkDatabaseHealth(): Promise<{
   };
 }
 
+export async function pingDatabase(): Promise<{
+  ok: boolean;
+  database: DatabaseMode;
+  latencyMs: number;
+  catalogVersion: number;
+}> {
+  const startedAt = Date.now();
+  const exec = await getRootExecutor();
+  await exec.queryOne<{ alive: number }>(`SELECT 1 AS alive`);
+  const versionRow = await exec.queryOne<{ value: string }>(
+    `SELECT value FROM admin_settings WHERE key = ?`,
+    ['catalog_version']
+  );
+  const parsedVersion = Number(versionRow?.value ?? '1');
+  return {
+    ok: true,
+    database: activeMode ?? 'sqlite',
+    latencyMs: Math.max(0, Date.now() - startedAt),
+    catalogVersion: Number.isFinite(parsedVersion) && parsedVersion > 0 ? parsedVersion : 1,
+  };
+}
+
 export async function getCatalogVersion(): Promise<number> {
   const val = await getAdminSetting('catalog_version');
   const parsed = Number(val ?? '1');

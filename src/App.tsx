@@ -44,6 +44,23 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Keep canonical URL accurate for SEO and block search indexing on standalone /adminmama route
+  useEffect(() => {
+    const canonicalUrl = `${window.location.origin}${adminRoute ? '/adminmama' : '/'}`;
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.rel = 'canonical';
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.href = canonicalUrl;
+
+    const robotsMeta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (robotsMeta) {
+      robotsMeta.content = adminRoute ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
+    }
+  }, [adminRoute]);
+
   const navigatePath = useCallback((nextPath: string) => {
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath);

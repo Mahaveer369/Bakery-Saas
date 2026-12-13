@@ -42,6 +42,7 @@ import {
   listAdminOrders,
   listPriceAuditLogs,
   listProducts,
+  pingDatabase,
   processRazorpayWebhookEvent,
   setAdminSettingIfMissing,
   toggleProductAvailability,
@@ -49,9 +50,11 @@ import {
   updateVariantPricing,
   updateVariantStock,
 } from './db.ts';
+import { isAuthorizedKeepaliveRequest, KeepaliveThrottle } from './keepalive.ts';
 
 const SANDBOX_KEY_ID = 'rzp_test_gurukrupa';
 const IS_SERVERLESS = Boolean(process.env.VERCEL);
+const keepaliveThrottle = new KeepaliveThrottle(10_000);
 
 // Real-time Server-Sent Events (SSE) hub used in persistent Node runtimes.
 // On Vercel serverless, clients automatically switch to lightweight /api/menu-version sync.
@@ -227,6 +230,44 @@ export function createApiApp(): express.Express {
       sendRouteError(res, error, 'Health check failed.');
     }
   });
+
+  // Lightweight PostgreSQL keep-alive pinger (prevents Supabase 7-day pause & reduces Neon cold starts)
+  const handleKeepalive = async (req: Request, res: Response) => {
+    try {
+      const authorized = isAuthorizedKeepaliveRequest({
+        cronSecret: process.env.CRON_SECRET,
+        authorizationHeader: req.header('authorization'),
+        cronSecretHeader: req.header('x-cron-secret'),
+      });
+      if (!authorized) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(401).json({ ok: false, error: 'Unauthorized keepalive request.' });
+        return;
+      }
+
+      const result = await keepaliveThrottle.run(async () => {
+        const ping = await pingDatabase();
+        return {
+          ...ping,
+          timestamp: new Date().toISOString(),
+        };
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'HEAD') {
+        res.status(200).end();
+        return;
+      }
+      res.status(200).json(result);
+    } catch (error) {
+      sendRouteError(res, error, 'Database keepalive ping failed.');
+    }
+  };
+
+  app.get('/api/cron/keepalive', handleKeepalive);
+  app.head('/api/cron/keepalive', handleKeepalive);
+  app.get('/api/ping', handleKeepalive);
+  app.head('/api/ping', handleKeepalive);
 
   // ---------------------------------------------------------------------------
   // 1. RAZORPAY WEBHOOK ENDPOINT (Raw body BEFORE express.json!)

@@ -22,6 +22,7 @@ import {
   getVariantWithProduct,
   listPriceAuditLogs,
   listProducts,
+  pingDatabase,
   processRazorpayWebhookEvent,
   resetDbForTests,
   updateVariantPricing,
@@ -50,6 +51,12 @@ test('bootstraps schema and seeds all 84 Gurukrupa Bakery products with 0% GST',
   assert.equal(health.ok, true);
   assert.equal(health.database, 'sqlite');
   assert.equal(health.catalogItems, 84);
+
+  const ping = await pingDatabase();
+  assert.equal(ping.ok, true);
+  assert.equal(ping.database, 'sqlite');
+  assert.ok(ping.latencyMs >= 0);
+  assert.ok(ping.catalogVersion >= 1);
 
   const products = await listProducts();
   assert.equal(products.length, 84);

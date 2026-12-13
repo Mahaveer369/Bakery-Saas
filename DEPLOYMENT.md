@@ -43,10 +43,29 @@ Configure these in **Vercel Project Settings → Environment Variables** (Produc
 | `RAZORPAY_WEBHOOK_SECRET` | For Live Payments | Razorpay Webhook signing secret for HMAC-SHA256 verification. |
 | `DATABASE_SSL_REJECT_UNAUTHORIZED` | Optional | Set to `false` only if your Postgres provider uses a self-signed certificate. |
 | `SEED_DEMO_ORDERS` | Optional | Default `false` in production so the kitchen board starts clean. Set `true` only on staging/preview if you want 3 sample orders seeded. |
+| `CRON_SECRET` | Recommended | Secret token authenticating `/api/cron/keepalive` & `/api/ping`. Vercel Cron automatically sends `Authorization: Bearer <CRON_SECRET>`. |
 
 ---
 
-## 4. Configuring Razorpay Webhooks
+## 4. PostgreSQL Keep-Alive Pinger (Anti-Cold-Start & Anti-Pause)
+
+- **Built-in Vercel Daily Cron** (`vercel.json`): Automatically hits `GET /api/cron/keepalive` every day at `04:00 UTC` (`09:30 AM IST`). Works on **both Vercel Hobby (free) and Pro plans**, preventing Supabase free-tier 7-day auto-pause.
+- **24/7 Zero-Cold-Start for Neon / SEO Crawlers** *(Optional)*: Neon free tier suspends compute after 5 minutes idle. To keep Postgres warm 24/7 for instant Googlebot/crawler TTFB, point a free external monitor (**cron-job.org** or **UptimeRobot**) every **4 minutes** at:
+  - URL: `https://<your-domain>/api/ping` (or `/api/cron/keepalive`, supports both `GET` and `HEAD`)
+  - Header *(if `CRON_SECRET` is set)*: `Authorization: Bearer <CRON_SECRET>` (or `x-cron-secret: <CRON_SECRET>`)
+- The endpoint runs a lightweight `SELECT 1` + `catalog_version` read with a 10-second burst throttle (zero DB writes, zero bloat).
+
+---
+
+## 5. SEO & AEO (Answer Engine Optimization) Built-In
+
+- **Structured Data (JSON-LD)** in `index.html`: `Schema.org/Bakery` (Chirala address, phone `+91-92900-88397`, hours, INR price range, menu sections) + `FAQPage` (5 local Q&As for Google AI Overviews, ChatGPT Search & Perplexity).
+- **Crawler & AI Discovery Files**: `/robots.txt` (allows search + AI bots on `/`, blocks `/adminmama` and `/api/`), `/sitemap.xml`, and `/llms.txt` (concise structured store & menu reference for LLM answer engines).
+- **Admin Noindex**: `/adminmama` emits `X-Robots-Tag: noindex, nofollow` + client `<meta name="robots" content="noindex, nofollow">`.
+
+---
+
+## 6. Configuring Razorpay Webhooks
 
 In your Razorpay Dashboard → **Account & Settings → Webhooks → Add New Webhook**:
 
@@ -61,18 +80,19 @@ All webhook events are verified with timing-safe HMAC-SHA256 against the raw req
 
 ---
 
-## 5. Post-Deploy Smoke Test
+## 7. Post-Deploy Smoke Test
 
 After deploying to Vercel:
 
 1. `GET https://<your-domain>/api/health` → expect `200 OK` with `{"ok":true,"database":"postgres","catalogItems":84,...}`.
-2. Visit `https://<your-domain>/` → verify 84 menu items load with zero GST, phone `+91 92900 88397`, and Chirala address.
-3. Visit `https://<your-domain>/adminmama` → sign in with `ADMIN_PASSCODE` (or claim initial password), update one variant price, and confirm the storefront reflects the updated rate.
-4. Place a test order and verify it appears in `/adminmama` → Kitchen Orders once payment completes.
+2. `GET https://<your-domain>/api/ping` (with `Authorization: Bearer <CRON_SECRET>` if configured) → expect `200 OK` with `{"ok":true,"database":"postgres","latencyMs":...}`.
+3. Verify `https://<your-domain>/robots.txt`, `/sitemap.xml`, and `/llms.txt` return `200 OK`.
+4. Visit `https://<your-domain>/` → verify 84 menu items load with zero GST, phone `+91 92900 88397`, and Chirala address.
+5. Visit `https://<your-domain>/adminmama` → sign in with `ADMIN_PASSCODE` (or claim initial password), update one variant price, and confirm the storefront reflects the updated rate.
 
 ---
 
-## 6. Rollback Plan
+## 8. Rollback Plan
 
 - **Application Rollback**: In Vercel Dashboard → **Deployments**, click **Promote to Production** on the previous healthy deployment (instant zero-downtime rollback).
 - **Database Safety**: All DDL statements in `/db/schema.postgres.sql` are additive (`CREATE TABLE IF NOT EXISTS`, `ON CONFLICT DO NOTHING`) and never drop tables or overwrite admin-edited prices. Always take a database snapshot/branch in Neon/Supabase before running manual SQL changes via Postgres MCP.

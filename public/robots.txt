@@ -1,0 +1,21 @@
+User-agent: *
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+Sitemap: /sitemap.xml
