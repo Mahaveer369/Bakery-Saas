@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import {
   getPostgresConnectionString,
   resolveDatabaseMode,
   resolvePostgresPoolConfig,
   toPgPlaceholders,
-} from './sqlDialect.ts';
+} from './sqlDialect.js';
+
+const require = createRequire(import.meta.url);
 
 test('toPgPlaceholders converts positional ? placeholders to $1..$n and ignores literals', () => {
   const input = `SELECT * FROM products WHERE category = ? AND name LIKE ? AND note != 'why?' AND note != 'it''s ?' AND id = ?`;
@@ -13,7 +16,7 @@ test('toPgPlaceholders converts positional ? placeholders to $1..$n and ignores 
   assert.equal(toPgPlaceholders(input), expected);
 });
 
-test('getPostgresConnectionString checks DATABASE_URL then Vercel POSTGRES_URL fallbacks', () => {
+test('getPostgresConnectionString checks DATABASE_URL then Vercel/Supabase fallbacks', () => {
   assert.equal(
     getPostgresConnectionString({
       DATABASE_URL: 'postgres://user:pass@ep-123.neon.tech/neondb',
@@ -27,6 +30,12 @@ test('getPostgresConnectionString checks DATABASE_URL then Vercel POSTGRES_URL f
       POSTGRES_URL: 'postgres://vercel-user:pass@host/db?sslmode=require',
     }),
     'postgres://vercel-user:pass@host/db?sslmode=require'
+  );
+  assert.equal(
+    getPostgresConnectionString({
+      SUPABASE_DB_URL: 'postgres://postgres:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres',
+    }),
+    'postgres://postgres:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres'
   );
 });
 
@@ -42,13 +51,19 @@ test('resolveDatabaseMode selects postgres when URL present, sqlite locally, and
   );
 });
 
-test('resolvePostgresPoolConfig enables SSL for cloud hosts and disables for localhost by default', () => {
-  const cloud = resolvePostgresPoolConfig(
-    'postgresql://u:p@ep-cool-cake.us-east-2.aws.neon.tech/neondb?sslmode=require',
-    { VERCEL: '1' }
-  );
-  assert.deepEqual(cloud.ssl, { rejectUnauthorized: false });
-  assert.equal(cloud.max, 5);
+test('resolvePostgresPoolConfig prevents pg v8 sslmode=require from overriding rejectUnauthorized: false on Supabase pooler', () => {
+  const supabasePoolerUrl =
+    'postgres://postgres.projref:secret@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&supa=base-pooler.x';
+  const cfg = resolvePostgresPoolConfig(supabasePoolerUrl, { VERCEL: '1' });
+  assert.deepEqual(cfg.ssl, { rejectUnauthorized: false });
+  assert.equal(cfg.max, 5);
+  assert.equal(cfg.connectionString.includes('sslmode='), false);
+  assert.equal(cfg.connectionString.includes('supa=base-pooler.x'), true);
+
+  // Verify actual pg ConnectionParameters does NOT clobber rejectUnauthorized: false
+  const ConnectionParameters = require('pg/lib/connection-parameters');
+  const resolvedPgParams = new ConnectionParameters(cfg);
+  assert.deepEqual(resolvedPgParams.ssl, { rejectUnauthorized: false });
 
   const strictCloud = resolvePostgresPoolConfig(
     'postgresql://u:p@db.supabase.co:5432/postgres?sslmode=verify-full',

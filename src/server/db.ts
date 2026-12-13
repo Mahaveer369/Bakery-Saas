@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
-import { computeAdjustedPricePaise, GST_RATE_BPS } from '../lib/pricing.ts';
+import { computeAdjustedPricePaise, GST_RATE_BPS } from '../lib/pricing.js';
 import type {
   DeliveryAddress,
   FulfillmentStatus,
@@ -14,14 +14,14 @@ import type {
   Product,
   ProductCategory,
   ProductVariant,
-} from '../lib/types.ts';
-import { FULL_PDF_MENU } from './menuSeed.ts';
+} from '../lib/types.js';
+import { FULL_PDF_MENU } from './menuSeed.js';
 import {
   type DatabaseMode,
   resolveDatabaseMode,
   resolvePostgresPoolConfig,
   toPgPlaceholders,
-} from './sqlDialect.ts';
+} from './sqlDialect.js';
 
 const CATALOG_SEED_VERSION = 'gurukrupa-chirala-v3';
 
@@ -704,21 +704,19 @@ export async function ensureDbReady(): Promise<void> {
       const pool = await getPgPool(resolved.connectionString!);
       const client = await pool.connect();
       try {
-        // Advisory lock avoids concurrent cold-start DDL/seed races across Vercel serverless instances
-        await client.query('SELECT pg_advisory_lock(84396408)');
+        // Use transaction-scoped pg_advisory_xact_lock inside BEGIN/COMMIT so it is 100% compatible
+        // with Supabase Supavisor Transaction Pooler (port 6543) and auto-releases on commit/rollback.
+        await client.query('BEGIN');
+        await client.query('SELECT pg_advisory_xact_lock(84396408)');
         for (const stmt of POSTGRES_SCHEMA_STATEMENTS) {
           await client.query(stmt);
         }
-        await client.query('BEGIN');
-        try {
-          await seedCatalogAndOptionalDemoOrders(makePgExecutor(client));
-          await client.query('COMMIT');
-        } catch (err) {
-          await client.query('ROLLBACK');
-          throw err;
-        }
+        await seedCatalogAndOptionalDemoOrders(makePgExecutor(client));
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => undefined);
+        throw err;
       } finally {
-        await client.query('SELECT pg_advisory_unlock(84396408)').catch(() => undefined);
         client.release();
       }
       return;

@@ -57,6 +57,7 @@ export function getPostgresConnectionString(env: Record<string, string | undefin
     env.POSTGRES_URL,
     env.POSTGRES_PRISMA_URL,
     env.POSTGRES_URL_NON_POOLING,
+    env.SUPABASE_DB_URL,
   ];
   for (const candidate of candidates) {
     const trimmed = (candidate ?? '').trim();
@@ -89,10 +90,11 @@ export function resolvePostgresPoolConfig(
 ): PostgresPoolConfig {
   let hostname = '';
   let sslMode = '';
+  let parsedUrl: URL | null = null;
   try {
-    const parsed = new URL(connectionString);
-    hostname = parsed.hostname.toLowerCase();
-    sslMode = (parsed.searchParams.get('sslmode') ?? '').toLowerCase();
+    parsedUrl = new URL(connectionString);
+    hostname = parsedUrl.hostname.toLowerCase();
+    sslMode = (parsedUrl.searchParams.get('sslmode') ?? '').toLowerCase();
   } catch {
     // Allow non-URL DSNs to fall through with safe defaults
   }
@@ -106,10 +108,20 @@ export function resolvePostgresPoolConfig(
   const rejectUnauthorized =
     env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'true' || sslMode === 'verify-full';
 
+  // In pg v8.13+ / pg-connection-string, ?sslmode=require inside connectionString overrides
+  // ssl: { rejectUnauthorized: false } and enforces verify-full, which fails on Supabase pooler certs.
+  // Strip sslmode/uselibpqcompat when using explicit ssl config so our ssl option is respected.
+  let sanitizedConnectionString = connectionString;
+  if (parsedUrl && !forceDisableSsl && !rejectUnauthorized && sslMode) {
+    parsedUrl.searchParams.delete('sslmode');
+    parsedUrl.searchParams.delete('uselibpqcompat');
+    sanitizedConnectionString = parsedUrl.toString();
+  }
+
   const isServerless = env.VERCEL === '1' || env.VERCEL === 'true';
 
   return {
-    connectionString,
+    connectionString: sanitizedConnectionString,
     ssl: forceDisableSsl ? false : { rejectUnauthorized },
     max: isServerless ? 5 : 10,
     idleTimeoutMillis: isServerless ? 10000 : 30000,

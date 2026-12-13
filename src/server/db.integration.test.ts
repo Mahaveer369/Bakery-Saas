@@ -9,7 +9,7 @@ import {
   isValidAdminBearer,
   loginAdmin,
   revokeAdminSession,
-} from './adminAuth.ts';
+} from './adminAuth.js';
 import {
   bumpCatalogVersion,
   checkDatabaseHealth,
@@ -26,7 +26,7 @@ import {
   processRazorpayWebhookEvent,
   resetDbForTests,
   updateVariantPricing,
-} from './db.ts';
+} from './db.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gurukrupa-db-test-'));
 const tmpDbPath = path.join(tmpDir, 'test.db');

@@ -8,15 +8,15 @@ import {
   MAX_LINE_QUANTITY,
   sanitizeInscription,
   validatePinCode,
-} from '../lib/pricing.ts';
+} from '../lib/pricing.js';
 import {
   computeHmacSha256,
   isValidAdminTransition,
   sanitizeCsvCell,
   verifyRazorpayCheckoutSignature,
   verifyRazorpayWebhookSignature,
-} from '../lib/razorpay.ts';
-import type { FulfillmentStatus, FulfillmentType, ProductCategory } from '../lib/types.ts';
+} from '../lib/razorpay.js';
+import type { FulfillmentStatus, FulfillmentType, ProductCategory } from '../lib/types.js';
 import {
   claimInitialAdminPassword,
   getAdminAuthStatus,
@@ -24,7 +24,7 @@ import {
   loginAdmin,
   requireAdminAuth,
   revokeAdminSession,
-} from './adminAuth.ts';
+} from './adminAuth.js';
 import {
   bulkAdjustCategoryPricing,
   bumpCatalogVersion,
@@ -49,8 +49,8 @@ import {
   updateOrderFulfillmentStatus,
   updateVariantPricing,
   updateVariantStock,
-} from './db.ts';
-import { isAuthorizedKeepaliveRequest, KeepaliveThrottle } from './keepalive.ts';
+} from './db.js';
+import { isAuthorizedKeepaliveRequest, KeepaliveThrottle } from './keepalive.js';
 
 const SANDBOX_KEY_ID = 'rzp_test_gurukrupa';
 const IS_SERVERLESS = Boolean(process.env.VERCEL);
@@ -132,27 +132,65 @@ function sendRouteError(res: Response, error: unknown, fallbackMessage: string):
       ? String((error as { code?: unknown }).code ?? '')
       : '';
 
-  // Never leak raw connection strings, SQL, or stack traces to API callers
-  const isDatabaseUnavailable =
-    message.includes('PostgreSQL connection string is required') ||
+  // Never leak raw connection strings, SQL, or stack traces to API callers.
+  // Classify safe diagnostic reason codes so /api/health pinpoints Vercel/Supabase setup issues.
+  const isMissingEnv = message.includes('PostgreSQL connection string missing');
+  const isSslError =
+    code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
+    code === 'DEPTH_ZERO_SELF_SIGNED_CERT' ||
+    code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' ||
+    message.toLowerCase().includes('self-signed certificate');
+  const isAuthError = code === '28P01' || code === '28000';
+  const isConnUnavailable =
     code === 'ECONNREFUSED' ||
     code === 'ENOTFOUND' ||
     code === 'ETIMEDOUT' ||
     code === '57P01' ||
     code === '57P03' ||
-    code === '28P01';
+    code === '08006' ||
+    code === '08001';
 
   console.error(fallbackMessage, { code: code || undefined, message });
 
-  if (isDatabaseUnavailable) {
+  if (isMissingEnv) {
     res.status(503).json({
+      ok: false,
+      code: 'DB_MISSING_ENV',
       error:
-        'Database connection is not ready. Verify DATABASE_URL / POSTGRES_URL is configured and reachable.',
+        'Database URL is missing. Connect Supabase/Postgres in Vercel Environment Variables and redeploy.',
     });
     return;
   }
 
-  res.status(500).json({ error: fallbackMessage });
+  if (isSslError) {
+    res.status(503).json({
+      ok: false,
+      code: 'DB_SSL_ERROR',
+      error: 'Database TLS verification failed. Check DATABASE_SSL_REJECT_UNAUTHORIZED and connection string.',
+    });
+    return;
+  }
+
+  if (isAuthError) {
+    res.status(503).json({
+      ok: false,
+      code: 'DB_AUTH_FAILED',
+      error: 'Database credentials were rejected. Re-sync Supabase credentials in Vercel and redeploy.',
+    });
+    return;
+  }
+
+  if (isConnUnavailable) {
+    res.status(503).json({
+      ok: false,
+      code: 'DB_UNREACHABLE',
+      error:
+        'Database connection is not reachable. Verify Supabase project is active and POSTGRES_URL/DATABASE_URL is configured.',
+    });
+    return;
+  }
+
+  res.status(500).json({ ok: false, error: fallbackMessage });
 }
 
 function isSafeImageUrl(url: string): boolean {

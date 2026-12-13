@@ -4,7 +4,7 @@ import {
   isAuthorizedKeepaliveRequest,
   KeepaliveThrottle,
   type KeepaliveResult,
-} from './keepalive.ts';
+} from './keepalive.js';
 
 test('isAuthorizedKeepaliveRequest allows requests when CRON_SECRET is unset', () => {
   assert.equal(isAuthorizedKeepaliveRequest({}), true);

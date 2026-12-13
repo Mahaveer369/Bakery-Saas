@@ -7,7 +7,7 @@ import {
   hasValidAdminSession,
   setAdminSettingIfMissing,
   upsertAdminSetting,
-} from './db.ts';
+} from './db.js';
 
 const ADMIN_HASH_KEY = 'admin_password_hash';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours

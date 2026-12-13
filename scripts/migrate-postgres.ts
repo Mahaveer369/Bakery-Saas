@@ -4,8 +4,8 @@ import {
   closeDbConnections,
   ensureDbReady,
   getCatalogVersion,
-} from '../src/server/db.ts';
-import { resolveDatabaseMode } from '../src/server/sqlDialect.ts';
+} from '../src/server/db.js';
+import { resolveDatabaseMode } from '../src/server/sqlDialect.js';
 
 async function main() {
   const mode = resolveDatabaseMode(process.env);

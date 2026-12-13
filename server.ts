@@ -2,8 +2,8 @@ import 'dotenv/config';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import { createApiApp } from './src/server/app.ts';
-import { closeDbConnections, ensureDbReady } from './src/server/db.ts';
+import { createApiApp } from './src/server/app.js';
+import { closeDbConnections, ensureDbReady } from './src/server/db.js';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
