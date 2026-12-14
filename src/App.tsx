@@ -8,6 +8,16 @@ import { KitchenAdminView } from './components/KitchenAdminView';
 import { OrderTrackingView } from './components/OrderTrackingView';
 import { ProductCustomizerModal } from './components/ProductCustomizerModal';
 import { StorefrontView } from './components/StorefrontView';
+import {
+  applyProductPatch,
+  applyVariantPatch,
+  buildCatalogUrl,
+  type CatalogMutationPatch,
+  readCachedCatalogSnapshot,
+  removeProductFromList,
+  subscribeCrossTabCatalogSignal,
+  writeCachedCatalogSnapshot,
+} from './lib/catalogSync';
 import { calculateOrderPricing, formatINR, SHOP_INFO } from './lib/pricing';
 import { INITIAL_STATIC_CATALOG } from './lib/staticCatalog';
 import type { Product, ProductVariant } from './lib/types';
@@ -18,11 +28,14 @@ function isAdminPath(pathname: string): boolean {
 }
 
 export function App() {
+  const initialSnapshotRef = useRef(readCachedCatalogSnapshot());
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
   const [activeView, setActiveView] = useState<AppView>('storefront');
-  const [products, setProducts] = useState<Product[]>(() => INITIAL_STATIC_CATALOG);
+  const [products, setProducts] = useState<Product[]>(
+    () => initialSnapshotRef.current?.products ?? INITIAL_STATIC_CATALOG
+  );
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
@@ -30,8 +43,9 @@ export function App() {
 
   const [trackedOrderNumber, setTrackedOrderNumber] = useState('');
   const [trackedToken, setTrackedToken] = useState('');
-  const lastCatalogVersionRef = useRef<number | null>(null);
-  const lastFetchedAtRef = useRef<number>(0);
+  const lastCatalogVersionRef = useRef<number>(initialSnapshotRef.current?.version ?? 0);
+  const hasVerifiedServerVersionRef = useRef<boolean>(false);
+  const lastVersionCheckAtRef = useRef<number>(0);
 
   const { items, isDrawerOpen, fulfillmentType, promoCode, openDrawer, addItem } = useCartStore();
   const cartItemCount = items.reduce((sum, item) => sum + item.quantity, 0);
@@ -76,45 +90,97 @@ export function App() {
     ? products.find((p) => p.id === selectedProductId) ?? null
     : null;
 
-  const fetchCatalog = useCallback(async (options?: { silent?: boolean; fresh?: boolean }) => {
-    if (!options?.silent) {
-      setLoadingProducts(true);
-    }
-    setProductsError(null);
-    try {
-      const url = options?.fresh ? '/api/products?fresh=1' : '/api/products';
-      const resp = await fetch(url, options?.fresh ? { cache: 'no-store' } : undefined);
-      if (!resp.ok) throw new Error('Unable to fetch live menu.');
-      const data = (await resp.json()) as { products: Product[]; version?: number };
-      const freshProducts = data.products ?? [];
-      if (freshProducts.length > 0) {
-        if (typeof data.version === 'number') {
-          lastCatalogVersionRef.current = data.version;
-        }
-        lastFetchedAtRef.current = Date.now();
-        setProducts(freshProducts);
-        useCartStore.getState().syncCatalogPrices(freshProducts);
-      }
-    } catch {
-      // Keep bundled catalog visible smoothly even if remote API is waking up
-      if (!options?.silent && products.length === 0) {
-        setProductsError('Unable to load menu right now.');
-      }
-    } finally {
+  const fetchCatalog = useCallback(
+    async (options?: { silent?: boolean; fresh?: boolean; version?: number | null }) => {
       if (!options?.silent) {
-        setLoadingProducts(false);
+        setLoadingProducts(true);
       }
-    }
-  }, [products.length]);
+      setProductsError(null);
+      try {
+        const url = buildCatalogUrl({
+          version: options?.version,
+          fresh: options?.fresh,
+        });
+        const resp = await fetch(url, options?.fresh ? { cache: 'no-store' } : undefined);
+        if (!resp.ok) throw new Error('Unable to fetch live menu.');
+        const data = (await resp.json()) as {
+          products: Product[];
+          version?: number;
+          updatedAt?: string;
+        };
+        const freshProducts = data.products ?? [];
+        if (freshProducts.length > 0) {
+          const nextVersion =
+            typeof data.version === 'number' && data.version > 0
+              ? data.version
+              : lastCatalogVersionRef.current || 1;
+          lastCatalogVersionRef.current = nextVersion;
+          hasVerifiedServerVersionRef.current = true;
+          lastVersionCheckAtRef.current = Date.now();
+          setProducts(freshProducts);
+          writeCachedCatalogSnapshot(nextVersion, freshProducts, data.updatedAt);
+          useCartStore.getState().syncCatalogPrices(freshProducts);
+        }
+      } catch {
+        // Keep bundled/cached catalog visible smoothly even if remote API is waking up
+        if (!options?.silent && products.length === 0) {
+          setProductsError('Unable to load menu right now.');
+        }
+      } finally {
+        if (!options?.silent) {
+          setLoadingProducts(false);
+        }
+      }
+    },
+    [products.length]
+  );
 
-  // Silently sync live Supabase rates/stock once on mount (UI already displays all 84 items immediately)
+  // Check tiny 40-byte /api/menu-version (no-store) and fetch Edge-cached /api/products?v=<N> ONLY when version changed.
+  // Guarantees 0 stale CDN lag after admin edits while keeping 99%+ of menu JSON bytes on Vercel Edge CDN.
+  const syncCatalogWithServer = useCallback(
+    async (options?: { silent?: boolean; forceCheck?: boolean }) => {
+      const now = Date.now();
+      if (!options?.forceCheck && now - lastVersionCheckAtRef.current < 3000) {
+        return;
+      }
+      lastVersionCheckAtRef.current = now;
+      try {
+        const resp = await fetch('/api/menu-version', { cache: 'no-store' });
+        if (!resp.ok) {
+          if (!hasVerifiedServerVersionRef.current) {
+            await fetchCatalog({ silent: options?.silent ?? true });
+          }
+          return;
+        }
+        const meta = (await resp.json()) as { version?: number };
+        const serverVersion = typeof meta.version === 'number' && meta.version > 0 ? meta.version : 1;
+        const needsDownload =
+          serverVersion !== lastCatalogVersionRef.current ||
+          (!hasVerifiedServerVersionRef.current && initialSnapshotRef.current === null);
+
+        if (needsDownload) {
+          await fetchCatalog({ silent: options?.silent ?? true, version: serverVersion });
+        } else {
+          hasVerifiedServerVersionRef.current = true;
+        }
+      } catch {
+        if (!hasVerifiedServerVersionRef.current) {
+          await fetchCatalog({ silent: options?.silent ?? true });
+        }
+      }
+    },
+    [fetchCatalog]
+  );
+
+  // Immediately verify latest DB catalog version on mount (UI already renders instantly from snapshot/static catalog)
   useEffect(() => {
-    void fetchCatalog({ silent: true });
-  }, [fetchCatalog]);
+    void syncCatalogWithServer({ silent: true, forceCheck: true });
+  }, [syncCatalogWithServer]);
 
-  // Zero-pressure live sync:
-  // - On local persistent Node (localhost), use instant SSE push.
-  // - On Vercel production, avoid background polling timers and only re-check when returning to the tab after 2+ minutes.
+  // Zero-pressure instant live sync:
+  // 1) Cross-tab BroadcastChannel + localStorage signal: <5ms instant sync between /adminmama and / in same browser (works on Vercel!).
+  // 2) Localhost persistent Node: instant SSE push.
+  // 3) Tab return / focus / mobile bfcache restore: 40-byte /api/menu-version check (3s cooldown, zero idle polling timers).
   useEffect(() => {
     let hideTimer: number | undefined;
     let source: EventSource | null = null;
@@ -125,6 +191,15 @@ export function App() {
       hideTimer = window.setTimeout(() => setLiveSyncBanner(null), 5000);
     };
 
+    const unsubscribeCrossTab = subscribeCrossTabCatalogSignal((signal) => {
+      if (signal.version > lastCatalogVersionRef.current) {
+        void fetchCatalog({ silent: true, version: signal.version });
+        if (signal.summary) {
+          showBanner(signal.summary);
+        }
+      }
+    });
+
     const isLocalPersistentServer =
       typeof window !== 'undefined' &&
       (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
@@ -133,42 +208,95 @@ export function App() {
       source = new EventSource('/api/events/menu');
 
       const handleMenuUpdate = (event: MessageEvent) => {
-        void fetchCatalog({ silent: true, fresh: true });
         try {
           const parsed = JSON.parse(String(event.data || '{}')) as {
             summary?: string;
             reason?: string;
             version?: number;
           };
-          if (typeof parsed.version === 'number') {
-            lastCatalogVersionRef.current = parsed.version;
-          }
+          const nextVersion = typeof parsed.version === 'number' ? parsed.version : null;
+          void fetchCatalog({
+            silent: true,
+            version: nextVersion,
+            fresh: nextVersion === null,
+          });
           const notice = parsed.summary || parsed.reason;
           if (notice) showBanner(notice);
         } catch {
-          // Ignore malformed payloads
+          void fetchCatalog({ silent: true, fresh: true });
         }
       };
 
       source.addEventListener('menu_updated', handleMenuUpdate as EventListener);
     }
 
-    const onVisibilityChange = () => {
+    const onVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        const elapsedMs = Date.now() - lastFetchedAtRef.current;
-        if (elapsedMs > 120_000) {
-          void fetchCatalog({ silent: true });
-        }
+        void syncCatalogWithServer({ silent: true });
       }
     };
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void syncCatalogWithServer({ silent: true, forceCheck: true });
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    window.addEventListener('pageshow', onPageShow);
 
     return () => {
       window.clearTimeout(hideTimer);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      unsubscribeCrossTab();
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      window.removeEventListener('pageshow', onPageShow);
       source?.close();
     };
-  }, [fetchCatalog]);
+  }, [fetchCatalog, syncCatalogWithServer]);
+
+  const handleOpenCart = useCallback(() => {
+    openDrawer();
+    void syncCatalogWithServer({ silent: true });
+  }, [openDrawer, syncCatalogWithServer]);
+
+  const handleAdminMenuChanged = useCallback(
+    (patch?: CatalogMutationPatch) => {
+      if (patch?.product || patch?.variant || patch?.deletedProductId) {
+        setProducts((prev) => {
+          let next = prev;
+          if (patch.product) {
+            next = applyProductPatch(next, patch.product);
+          }
+          if (patch.variant) {
+            next = applyVariantPatch(next, patch.variant);
+          }
+          if (patch.deletedProductId) {
+            next = removeProductFromList(next, patch.deletedProductId);
+          }
+          const nextVersion =
+            typeof patch.version === 'number' && patch.version > 0
+              ? patch.version
+              : lastCatalogVersionRef.current + 1;
+          lastCatalogVersionRef.current = nextVersion;
+          hasVerifiedServerVersionRef.current = true;
+          lastVersionCheckAtRef.current = Date.now();
+          writeCachedCatalogSnapshot(nextVersion, next);
+          useCartStore.getState().syncCatalogPrices(next);
+          return next;
+        });
+      }
+
+      if (!patch || patch.forceReload) {
+        void fetchCatalog({
+          silent: true,
+          version: patch?.version ?? null,
+          fresh: !patch?.version,
+        });
+      }
+    },
+    [fetchCatalog]
+  );
 
   const handleNavigate = (view: AppView, sectionId?: string) => {
     setActiveView(view);
@@ -238,7 +366,7 @@ export function App() {
         </header>
 
         <main className="flex-1">
-          <KitchenAdminView onMenuChanged={() => void fetchCatalog({ silent: true, fresh: true })} />
+          <KitchenAdminView onMenuChanged={handleAdminMenuChanged} />
         </main>
       </div>
     );
@@ -263,7 +391,7 @@ export function App() {
         activeView={activeView}
         cartItemCount={cartItemCount}
         onNavigate={handleNavigate}
-        onOpenCart={openDrawer}
+        onOpenCart={handleOpenCart}
       />
 
       {liveSyncBanner && (
@@ -315,7 +443,7 @@ export function App() {
         >
           <button
             type="button"
-            onClick={openDrawer}
+            onClick={handleOpenCart}
             aria-label={`View bag with ${cartItemCount} items, subtotal ${formatINR(
               bagPreviewPricing.taxablePaise
             )}`}

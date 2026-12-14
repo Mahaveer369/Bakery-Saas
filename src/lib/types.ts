@@ -24,8 +24,9 @@ export interface ProductVariant {
   productId: string;
   label: string;
   pricePaise: number; // Base price excluding tax (Column A)
-  taxRateBps: number; // Tax rate in basis points, e.g. 500 = 5% (Column B)
+  taxRateBps: number; // Tax rate in basis points, e.g. 0 = 0% (Column B)
   stockRemaining: number | null; // null means unlimited / made-to-order
+  rowVersion?: number;
   updatedAt?: string;
 }
 
@@ -43,6 +44,8 @@ export interface Product {
   isAvailable: boolean;
   tastingNotes: string;
   isFeatured?: boolean;
+  rowVersion?: number;
+  updatedAt?: string;
   variants: ProductVariant[];
 }
 
@@ -62,6 +65,7 @@ export interface CartItem {
   customMessage: string;
   leadTimeHours: number;
   stockRemaining: number | null;
+  isAvailable?: boolean;
 }
 
 export interface DeliveryAddress {

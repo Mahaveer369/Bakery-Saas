@@ -27,18 +27,19 @@ import {
 } from './adminAuth.js';
 import {
   bulkAdjustCategoryPricing,
-  bumpCatalogVersion,
   checkDatabaseHealth,
+  ConcurrencyConflictError,
   createDraftOrder,
   createProduct,
   deleteProduct,
   generateNextOrderNumber,
   getAdminSetting,
+  getCatalogMeta,
   getCatalogVersion,
   getOrderById,
   getOrderByOrderNumber,
   getOrderByRazorpayOrderId,
-  getVariantWithProduct,
+  getVariantsWithProductsByIds,
   listAdminOrders,
   listPriceAuditLogs,
   listProducts,
@@ -105,8 +106,7 @@ async function getRazorpayRuntimeConfig() {
   };
 }
 
-async function publishMenuUpdate(summary: string): Promise<number> {
-  const version = await bumpCatalogVersion();
+function broadcastMenuUpdate(version: number, summary: string): void {
   if (!IS_SERVERLESS && sseClients.size > 0) {
     const payload = JSON.stringify({
       type: 'menu_updated',
@@ -122,10 +122,27 @@ async function publishMenuUpdate(summary: string): Promise<number> {
       }
     }
   }
-  return version;
+}
+
+function parseOptionalExpectedVersion(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 1) return undefined;
+  return parsed;
 }
 
 function sendRouteError(res: Response, error: unknown, fallbackMessage: string): void {
+  if (error instanceof ConcurrencyConflictError) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(409).json({
+      ok: false,
+      code: 'CONCURRENCY_CONFLICT',
+      currentVersion: error.currentVersion,
+      error: error.message,
+    });
+    return;
+  }
+
   const message = error instanceof Error ? error.message : String(error);
   const code =
     typeof error === 'object' && error !== null && 'code' in error
@@ -377,14 +394,15 @@ export function createApiApp(): express.Express {
           razorpayPaymentId,
         });
 
-        if (eventType === 'order.paid' && !result.deduplicated) {
-          await publishMenuUpdate('Stock updated after confirmed order');
+        if (eventType === 'order.paid' && !result.deduplicated && result.catalogVersion !== null) {
+          broadcastMenuUpdate(result.catalogVersion, 'Stock updated after confirmed order');
         }
 
         res.status(200).json({
           received: true,
           deduplicated: result.deduplicated,
           orderNumber: result.updatedOrderNumber,
+          version: result.catalogVersion,
         });
       } catch (error) {
         sendRouteError(res, error, 'Webhook processing failed.');
@@ -395,13 +413,23 @@ export function createApiApp(): express.Express {
   app.use(express.json({ limit: '100kb' }));
 
   // ---------------------------------------------------------------------------
-  // 2. LIVE MENU VERSION, SSE STREAM & PUBLIC CATALOG
+  // 2. LIVE MENU VERSION, SSE STREAM & VERSION-ADDRESSED PUBLIC CATALOG
   // ---------------------------------------------------------------------------
-  app.get('/api/menu-version', async (_req: Request, res: Response) => {
+  app.get('/api/menu-version', async (req: Request, res: Response) => {
     try {
-      const version = await getCatalogVersion();
+      const meta = await getCatalogMeta();
+      const etag = `W/"menu-v${meta.version}"`;
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ version, liveStream: !IS_SERVERLESS });
+      res.setHeader('ETag', etag);
+      if (req.header('if-none-match') === etag) {
+        res.status(304).end();
+        return;
+      }
+      res.json({
+        version: meta.version,
+        updatedAt: meta.updatedAt,
+        liveStream: !IS_SERVERLESS,
+      });
     } catch (error) {
       sendRouteError(res, error, 'Unable to check menu version.');
     }
@@ -419,7 +447,7 @@ export function createApiApp(): express.Express {
         res.write(
           `retry: 30000\nevent: connected\ndata: ${JSON.stringify({
             version,
-            mode: 'poll',
+            mode: 'versioned-cdn',
             connectedAt: new Date().toISOString(),
           })}\n\n`
         );
@@ -468,20 +496,46 @@ export function createApiApp(): express.Express {
       const dietary = typeof req.query.dietary === 'string' ? req.query.dietary : undefined;
       const search = typeof req.query.search === 'string' ? req.query.search : undefined;
       const bypassCache = req.query.fresh === '1';
-      const [products, version] = await Promise.all([
-        listProducts({ category, dietary, search, includeUnavailable: true }),
-        getCatalogVersion(),
-      ]);
-      if (bypassCache) {
-        res.setHeader('Cache-Control', 'no-store');
-      } else {
-        // Offload public storefront catalog traffic to Vercel Edge CDN to eliminate serverless & DB pressure
-        res.setHeader(
-          'Cache-Control',
-          'public, max-age=30, s-maxage=120, stale-while-revalidate=600'
-        );
+      const rawRequestedVersion = typeof req.query.v === 'string' ? Number(req.query.v) : NaN;
+      const requestedVersion =
+        Number.isInteger(rawRequestedVersion) && rawRequestedVersion > 0
+          ? rawRequestedVersion
+          : null;
+
+      const meta = await getCatalogMeta();
+      const filterKey = `${category ?? 'all'}:${dietary ?? 'all'}:${(search ?? '').trim().toLowerCase()}`;
+      const etag = `"catalog-v${meta.version}-${crypto.createHash('sha1').update(filterKey).digest('hex').slice(0, 8)}"`;
+
+      // Version-addressed requests (/api/products?v=<current>) are immutable at the Edge CDN
+      // so admin edits immediately switch every client to ?v=<current+1> with zero stale lag
+      // while 99%+ of public traffic still hits Vercel Edge CDN with zero DB/lambda pressure.
+      const setCatalogCacheHeaders = () => {
+        res.setHeader('ETag', etag);
+        res.setHeader('X-Catalog-Version', String(meta.version));
+        if (bypassCache) {
+          res.setHeader('Cache-Control', 'no-store');
+        } else if (requestedVersion !== null && requestedVersion === meta.version) {
+          res.setHeader(
+            'Cache-Control',
+            'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400'
+          );
+        } else if (requestedVersion !== null) {
+          // Requested version does not match current DB revision: never poison CDN cache for that key
+          res.setHeader('Cache-Control', 'no-store');
+        } else {
+          // Direct unversioned /api/products hits revalidate fast so stale rates never linger
+          res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10, must-revalidate');
+        }
+      };
+
+      setCatalogCacheHeaders();
+      if (!bypassCache && req.header('if-none-match') === etag) {
+        res.status(304).end();
+        return;
       }
-      res.json({ products, version });
+
+      const products = await listProducts({ category, dietary, search, includeUnavailable: true });
+      res.json({ products, version: meta.version, updatedAt: meta.updatedAt });
     } catch (error) {
       sendRouteError(res, error, 'Unable to load bakery menu.');
     }
@@ -561,8 +615,12 @@ export function createApiApp(): express.Express {
         customMessage: string | null;
       }> = [];
 
-      const requestedQtyByVariant = new Map<string, number>();
-      let maxLeadTimeHours = 2;
+      const parsedRequestedItems: Array<{
+        variantId: string;
+        quantity: number;
+        isEggless: boolean;
+        customMessage: string;
+      }> = [];
 
       for (const rawItem of rawItems) {
         const entry = rawItem as Record<string, unknown>;
@@ -577,8 +635,24 @@ export function createApiApp(): express.Express {
           res.status(400).json({ error: 'Invalid item or quantity in bag.' });
           return;
         }
+        parsedRequestedItems.push({
+          variantId,
+          quantity,
+          isEggless: Boolean(entry.isEggless),
+          customMessage: typeof entry.customMessage === 'string' ? entry.customMessage : '',
+        });
+      }
 
-        const found = await getVariantWithProduct(variantId);
+      // Single batch query to fetch live authoritative DB rates, availability, and stock
+      const variantLookup = await getVariantsWithProductsByIds(
+        parsedRequestedItems.map((i) => i.variantId)
+      );
+
+      const requestedQtyByVariant = new Map<string, number>();
+      let maxLeadTimeHours = 2;
+
+      for (const reqItem of parsedRequestedItems) {
+        const found = variantLookup.get(reqItem.variantId);
         if (!found) {
           res.status(400).json({ error: 'One of the items in your bag is no longer on the menu.' });
           return;
@@ -588,7 +662,7 @@ export function createApiApp(): express.Express {
           return;
         }
 
-        const totalForVariant = (requestedQtyByVariant.get(variantId) ?? 0) + quantity;
+        const totalForVariant = (requestedQtyByVariant.get(reqItem.variantId) ?? 0) + reqItem.quantity;
         if (
           found.variant.stockRemaining !== null &&
           totalForVariant > found.variant.stockRemaining
@@ -598,20 +672,16 @@ export function createApiApp(): express.Express {
           });
           return;
         }
-        requestedQtyByVariant.set(variantId, totalForVariant);
+        requestedQtyByVariant.set(reqItem.variantId, totalForVariant);
 
-        const isEggless = Boolean(entry.isEggless);
-        if (isEggless && !found.product.isEgglessAvailable) {
+        if (reqItem.isEggless && !found.product.isEgglessAvailable) {
           res.status(400).json({
             error: `${found.product.name} is not available in an eggless preparation.`,
           });
           return;
         }
 
-        const inscription = sanitizeInscription(
-          typeof entry.customMessage === 'string' ? entry.customMessage : ''
-        );
-
+        const inscription = sanitizeInscription(reqItem.customMessage);
         maxLeadTimeHours = Math.max(maxLeadTimeHours, found.product.leadTimeHours);
 
         resolvedItems.push({
@@ -621,8 +691,8 @@ export function createApiApp(): express.Express {
           variantLabelSnapshot: found.variant.label,
           unitPricePaise: found.variant.pricePaise,
           taxRateBps: found.variant.taxRateBps,
-          quantity,
-          isEggless,
+          quantity: reqItem.quantity,
+          isEggless: reqItem.isEggless,
           customMessage: inscription || null,
         });
       }
@@ -778,7 +848,7 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      await processRazorpayWebhookEvent({
+      const webhookResult = await processRazorpayWebhookEvent({
         eventId,
         eventType,
         rawPayloadJson: webhookBody,
@@ -786,8 +856,8 @@ export function createApiApp(): express.Express {
         razorpayPaymentId: paymentId,
       });
 
-      if (outcome === 'paid') {
-        await publishMenuUpdate('Stock updated after confirmed order');
+      if (outcome === 'paid' && webhookResult.catalogVersion !== null) {
+        broadcastMenuUpdate(webhookResult.catalogVersion, 'Stock updated after confirmed order');
       }
 
       const checkoutSignature = computeHmacSha256(
@@ -1062,12 +1132,14 @@ export function createApiApp(): express.Express {
       }
 
       const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
+      const expectedVersion = parseOptionalExpectedVersion(body.expectedVersion);
       const updated = await updateVariantPricing({
         variantId,
         pricePaise,
         taxRateBps,
         stockRemaining,
         reason,
+        expectedVersion,
       });
 
       if (!updated) {
@@ -1075,11 +1147,19 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const version = updated.changed
-        ? await publishMenuUpdate(`Updated rate for ${updated.productName} (${updated.variant.label})`)
-        : await getCatalogVersion();
+      if (updated.changed) {
+        broadcastMenuUpdate(
+          updated.catalogVersion,
+          `Updated rate for ${updated.productName} (${updated.variant.label})`
+        );
+      }
 
-      res.json({ variant: updated.variant, version });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        variant: updated.variant,
+        version: updated.catalogVersion,
+        auditEntry: updated.auditEntry,
+      });
     } catch (error) {
       sendRouteError(res, error, 'Unable to update variant rate.');
     }
@@ -1119,12 +1199,19 @@ export function createApiApp(): express.Express {
         reason,
       });
 
-      const version =
-        result.updatedCount > 0
-          ? await publishMenuUpdate(`Bulk rate revision applied to ${result.updatedCount} variants`)
-          : await getCatalogVersion();
+      if (result.updatedCount > 0) {
+        broadcastMenuUpdate(
+          result.catalogVersion,
+          `Bulk rate revision applied to ${result.updatedCount} variants`
+        );
+      }
 
-      res.json({ ...result, version });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        updatedCount: result.updatedCount,
+        updatedVariantIds: result.updatedVariantIds,
+        version: result.catalogVersion,
+      });
     } catch (error) {
       sendRouteError(res, error, 'Unable to apply bulk pricing.');
     }
@@ -1146,15 +1233,18 @@ export function createApiApp(): express.Express {
       try {
         const productId = String(req.params.id ?? '');
         const isAvailable = Boolean(req.body?.isAvailable);
-        const updated = await toggleProductAvailability(productId, isAvailable);
+        const expectedVersion = parseOptionalExpectedVersion(req.body?.expectedVersion);
+        const updated = await toggleProductAvailability(productId, isAvailable, expectedVersion);
         if (!updated) {
           res.status(404).json({ error: 'Product not found.' });
           return;
         }
-        const version = await publishMenuUpdate(
-          `${updated.name} marked ${isAvailable ? 'Available' : 'Sold Out Today'}`
+        broadcastMenuUpdate(
+          updated.catalogVersion,
+          `${updated.product.name} marked ${isAvailable ? 'Available' : 'Sold Out Today'}`
         );
-        res.json({ product: updated, version });
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ product: updated.product, version: updated.catalogVersion });
       } catch (error) {
         sendRouteError(res, error, 'Unable to update item availability.');
       }
@@ -1178,13 +1268,15 @@ export function createApiApp(): express.Express {
           });
           return;
         }
-        const ok = await updateVariantStock(variantId, stockRemaining);
-        if (!ok) {
+        const expectedVersion = parseOptionalExpectedVersion(req.body?.expectedVersion);
+        const updated = await updateVariantStock(variantId, stockRemaining, expectedVersion);
+        if (!updated) {
           res.status(404).json({ error: 'Variant not found.' });
           return;
         }
-        const version = await publishMenuUpdate('Variant stock updated');
-        res.json({ ok: true, version });
+        broadcastMenuUpdate(updated.catalogVersion, 'Variant stock updated');
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, variant: updated.variant, version: updated.catalogVersion });
       } catch (error) {
         sendRouteError(res, error, 'Unable to update variant stock.');
       }
@@ -1265,8 +1357,9 @@ export function createApiApp(): express.Express {
           },
         ],
       });
-      const version = await publishMenuUpdate(`Added ${created.name} to daily menu`);
-      res.status(201).json({ product: created, version });
+      broadcastMenuUpdate(created.catalogVersion, `Added ${created.product.name} to daily menu`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({ product: created.product, version: created.catalogVersion });
     } catch (error) {
       sendRouteError(res, error, 'Unable to add menu item.');
     }
@@ -1274,13 +1367,14 @@ export function createApiApp(): express.Express {
 
   app.delete('/api/admin/products/:id', requireAdminAuth, async (req: Request, res: Response) => {
     try {
-      const ok = await deleteProduct(String(req.params.id ?? ''));
-      if (!ok) {
+      const removed = await deleteProduct(String(req.params.id ?? ''));
+      if (!removed.deleted || removed.catalogVersion === null) {
         res.status(404).json({ error: 'Product not found.' });
         return;
       }
-      const version = await publishMenuUpdate('Menu item removed');
-      res.json({ ok: true, version });
+      broadcastMenuUpdate(removed.catalogVersion, 'Menu item removed');
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, version: removed.catalogVersion });
     } catch (error) {
       sendRouteError(res, error, 'Unable to remove menu item.');
     }

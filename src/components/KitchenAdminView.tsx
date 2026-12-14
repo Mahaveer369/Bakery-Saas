@@ -13,6 +13,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  applyProductPatch,
+  applyVariantPatch,
+  type CatalogMutationPatch,
+  publishCrossTabCatalogSignal,
+  removeProductFromList,
+} from '../lib/catalogSync';
+import {
   CATEGORY_META,
   CATEGORY_ORDER,
   formatINR,
@@ -29,7 +36,7 @@ import type {
 } from '../lib/types';
 
 interface KitchenAdminViewProps {
-  onMenuChanged: () => void;
+  onMenuChanged: (patch?: CatalogMutationPatch) => void;
 }
 
 const NEXT_STATUS_ACTION: Partial<
@@ -98,9 +105,12 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   const [bulkReason, setBulkReason] = useState('Seasonal ingredient rate adjustment');
   const [bulkApplying, setBulkApplying] = useState(false);
 
-  // Daily Menu & Stock filter + Add Product form state
+  // Daily Menu & Stock filter + inline mutation state + Add Product form state
   const [menuSearch, setMenuSearch] = useState('');
   const [menuCategory, setMenuCategory] = useState<'all' | ProductCategory>('all');
+  const [togglingProductId, setTogglingProductId] = useState<string | null>(null);
+  const [stockDrafts, setStockDrafts] = useState<Record<string, string>>({});
+  const [savingStockVariantId, setSavingStockVariantId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
@@ -361,30 +371,58 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           priceRupees: parsedPrice,
           taxRatePercent: 0,
           reason: rateReason.trim() || 'Admin rate update',
+          expectedVersion: variant.rowVersion,
         }),
       });
-      const data = (await resp.json()) as { error?: string };
+      const data = (await resp.json()) as {
+        variant?: ProductVariant;
+        version?: number;
+        auditEntry?: PriceAuditLogEntry | null;
+        error?: string;
+      };
       if (!resp.ok) {
         setBoardError(data.error ?? 'Could not save rate.');
+        if (resp.status === 409) {
+          await loadKitchenData();
+        }
         return;
       }
 
-      // Clear draft so row reflects fresh DB values
+      // Clear draft and immediately apply committed DB variant in-place (zero extra round trips)
       setRateDrafts((prev) => {
         const next = { ...prev };
         delete next[variant.id];
         return next;
       });
+      if (data.variant) {
+        const committedVariant = data.variant;
+        setProducts((prev) => applyVariantPatch(prev, committedVariant));
+      }
+      if (data.auditEntry) {
+        const entry = data.auditEntry;
+        setAuditLogs((prev) => [entry, ...prev.slice(0, 49)]);
+      }
+
+      const summary = `${product.name} (${variant.label}) -> ₹${parsedPrice.toFixed(parsedPrice % 1 === 0 ? 0 : 2)}`;
+      if (typeof data.version === 'number') {
+        publishCrossTabCatalogSignal({
+          version: data.version,
+          summary,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
       setSavedVariantId(variant.id);
-      setBoardNotice(
-        `Saved live rate for ${product.name} (${variant.label}) -> ₹${parsedPrice.toFixed(2)}. Storefront updated.`
-      );
+      setBoardNotice(`Saved live rate for ${summary}. Storefront synced immediately.`);
       window.setTimeout(() => {
         setSavedVariantId((cur) => (cur === variant.id ? null : cur));
       }, 2400);
 
-      await loadKitchenData();
-      onMenuChanged();
+      onMenuChanged({
+        version: data.version,
+        variant: data.variant,
+        summary,
+      });
     } catch {
       setBoardError('Network error while saving rate.');
     } finally {
@@ -418,17 +456,27 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           reason: bulkReason.trim() || 'Bulk category rate revision',
         }),
       });
-      const data = (await resp.json()) as { updatedCount?: number; error?: string };
+      const data = (await resp.json()) as {
+        updatedCount?: number;
+        version?: number;
+        error?: string;
+      };
       if (!resp.ok) {
         setBoardError(data.error ?? 'Bulk revision failed.');
         return;
       }
       setRateDrafts({});
-      setBoardNotice(
-        `Bulk rate revision applied to ${data.updatedCount ?? 0} SKU(s). All storefront screens refreshed live.`
-      );
+      const summary = `Bulk rate revision applied to ${data.updatedCount ?? 0} SKU(s)`;
+      if (typeof data.version === 'number') {
+        publishCrossTabCatalogSignal({
+          version: data.version,
+          summary,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      setBoardNotice(`${summary}. Storefront synced immediately.`);
       await loadKitchenData();
-      onMenuChanged();
+      onMenuChanged({ version: data.version, summary, forceReload: true });
     } catch {
       setBoardError('Network error while applying bulk rate revision.');
     } finally {
@@ -437,37 +485,160 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   };
 
   const handleToggleAvailability = async (product: Product) => {
+    if (!adminToken || togglingProductId === product.id) return;
+    const nextAvailable = !product.isAvailable;
+    setBoardError(null);
+    setBoardNotice(null);
+    setTogglingProductId(product.id);
+
+    // Optimistic flip for instant 0ms UI feedback
+    setProducts((prev) =>
+      prev.map((p) => (p.id === product.id ? { ...p, isAvailable: nextAvailable } : p))
+    );
+
+    try {
+      const resp = await fetch(
+        `/api/admin/products/${encodeURIComponent(product.id)}/availability`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${adminToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            isAvailable: nextAvailable,
+            expectedVersion: product.rowVersion,
+          }),
+        }
+      );
+      const data = (await resp.json()) as {
+        product?: Product;
+        version?: number;
+        error?: string;
+      };
+      if (!resp.ok) {
+        // Roll back optimistic state and surface actionable error
+        setProducts((prev) =>
+          prev.map((p) => (p.id === product.id ? product : p))
+        );
+        setBoardError(data.error ?? 'Could not update item availability.');
+        if (resp.status === 409) {
+          await loadKitchenData();
+        }
+        return;
+      }
+
+      const committedProduct = data.product ?? { ...product, isAvailable: nextAvailable };
+      setProducts((prev) => applyProductPatch(prev, committedProduct));
+
+      const statusLabel = nextAvailable ? 'Available Today' : 'Sold Out Today';
+      const summary = `${committedProduct.name} marked ${statusLabel}`;
+      if (typeof data.version === 'number') {
+        publishCrossTabCatalogSignal({
+          version: data.version,
+          summary,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      setBoardNotice(`${summary} — live on storefront immediately.`);
+      onMenuChanged({
+        version: data.version,
+        product: committedProduct,
+        summary,
+      });
+    } catch {
+      setProducts((prev) => prev.map((p) => (p.id === product.id ? product : p)));
+      setBoardError('Network error while updating item availability.');
+    } finally {
+      setTogglingProductId(null);
+    }
+  };
+
+  const getStockDraftValue = (variant: ProductVariant): string => {
+    if (Object.prototype.hasOwnProperty.call(stockDrafts, variant.id)) {
+      return stockDrafts[variant.id];
+    }
+    return variant.stockRemaining === null ? '' : String(variant.stockRemaining);
+  };
+
+  const handleStockCommit = async (product: Product, variant: ProductVariant, rawInput: string) => {
     if (!adminToken) return;
-    const resp = await fetch(
-      `/api/admin/products/${encodeURIComponent(product.id)}/availability`,
-      {
+    const trimmed = rawInput.trim();
+    const nextStock = trimmed === '' ? null : Number(trimmed);
+
+    if (nextStock === variant.stockRemaining) {
+      setStockDrafts((prev) => {
+        const next = { ...prev };
+        delete next[variant.id];
+        return next;
+      });
+      return;
+    }
+
+    if (
+      nextStock !== null &&
+      (!Number.isInteger(nextStock) || nextStock < 0 || nextStock > 999)
+    ) {
+      setBoardError('Stock must be a whole number between 0 and 999, or blank for unlimited.');
+      return;
+    }
+
+    setBoardError(null);
+    setBoardNotice(null);
+    setSavingStockVariantId(variant.id);
+    try {
+      const resp = await fetch(`/api/admin/variants/${encodeURIComponent(variant.id)}/stock`, {
         method: 'PATCH',
         headers: {
           Authorization: `Bearer ${adminToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ isAvailable: !product.isAvailable }),
+        body: JSON.stringify({
+          stockRemaining: nextStock,
+          expectedVersion: variant.rowVersion,
+        }),
+      });
+      const data = (await resp.json()) as {
+        variant?: ProductVariant;
+        version?: number;
+        error?: string;
+      };
+      if (!resp.ok) {
+        setBoardError(data.error ?? 'Could not update stock.');
+        if (resp.status === 409) {
+          await loadKitchenData();
+        }
+        return;
       }
-    );
-    if (resp.ok) {
-      await loadKitchenData();
-      onMenuChanged();
-    }
-  };
 
-  const handleStockChange = async (variantId: string, nextStock: number) => {
-    if (!adminToken) return;
-    const resp = await fetch(`/api/admin/variants/${encodeURIComponent(variantId)}/stock`, {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${adminToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ stockRemaining: Math.max(0, nextStock) }),
-    });
-    if (resp.ok) {
-      await loadKitchenData();
-      onMenuChanged();
+      setStockDrafts((prev) => {
+        const next = { ...prev };
+        delete next[variant.id];
+        return next;
+      });
+      if (data.variant) {
+        const committedVariant = data.variant;
+        setProducts((prev) => applyVariantPatch(prev, committedVariant));
+      }
+      const stockText = nextStock === null ? 'Unlimited' : `${nextStock} left`;
+      const summary = `${product.name} (${variant.label}) stock set to ${stockText}`;
+      if (typeof data.version === 'number') {
+        publishCrossTabCatalogSignal({
+          version: data.version,
+          summary,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      setBoardNotice(`${summary} — synced live.`);
+      onMenuChanged({
+        version: data.version,
+        variant: data.variant,
+        summary,
+      });
+    } catch {
+      setBoardError('Network error while updating stock.');
+    } finally {
+      setSavingStockVariantId(null);
     }
   };
 
@@ -475,6 +646,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     e.preventDefault();
     if (!adminToken) return;
     setBoardError(null);
+    setBoardNotice(null);
     const resp = await fetch('/api/admin/products', {
       method: 'POST',
       headers: {
@@ -497,29 +669,59 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
         tastingNotes: 'Fresh kitchen release',
       }),
     });
-    const data = (await resp.json()) as { error?: string };
+    const data = (await resp.json()) as {
+      product?: Product;
+      version?: number;
+      error?: string;
+    };
     if (!resp.ok) {
       setBoardError(data.error ?? 'Could not add product.');
       return;
     }
+    const createdName = data.product?.name ?? newName;
+    if (data.product) {
+      const committed = data.product;
+      setProducts((prev) => applyProductPatch(prev, committed));
+    }
+    const summary = `Added ${createdName} to daily menu`;
+    if (typeof data.version === 'number') {
+      publishCrossTabCatalogSignal({
+        version: data.version,
+        summary,
+        updatedAt: new Date().toISOString(),
+      });
+    }
     setNewName('');
     setNewDescription('');
     setShowAddForm(false);
-    setBoardNotice(`Added "${newName}" to database and published live.`);
-    await loadKitchenData();
-    onMenuChanged();
+    setBoardNotice(`${summary} — live on storefront immediately.`);
+    onMenuChanged({ version: data.version, product: data.product, summary });
   };
 
-  const handleDeleteProduct = async (productId: string) => {
+  const handleDeleteProduct = async (product: Product) => {
     if (!adminToken) return;
-    const resp = await fetch(`/api/admin/products/${encodeURIComponent(productId)}`, {
+    setBoardError(null);
+    setBoardNotice(null);
+    const resp = await fetch(`/api/admin/products/${encodeURIComponent(product.id)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
-    if (resp.ok) {
-      await loadKitchenData();
-      onMenuChanged();
+    const data = (await resp.json()) as { version?: number; error?: string };
+    if (!resp.ok) {
+      setBoardError(data.error ?? 'Could not remove product.');
+      return;
     }
+    setProducts((prev) => removeProductFromList(prev, product.id));
+    const summary = `Removed ${product.name} from menu`;
+    if (typeof data.version === 'number') {
+      publishCrossTabCatalogSignal({
+        version: data.version,
+        summary,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    setBoardNotice(`${summary} — live on storefront.`);
+    onMenuChanged({ version: data.version, deletedProductId: product.id, summary });
   };
 
   // Unauthenticated View (First-Run Setup or Password Sign-In)
@@ -923,7 +1125,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     Bulk Category Rate Revision
                   </h2>
                   <p className="mt-0.5 text-xs text-[#6A5850]">
-                    Atomically adjust base prices across a category in SQLite, log every SKU change, and push live to the storefront.
+                    Atomically adjust base prices across a category in a single row-locked ACID transaction, log every SKU change, and sync live to the storefront.
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-[#B85D3B] tabular-nums">
@@ -1179,7 +1381,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               </h2>
             </div>
             <p className="mt-1 text-xs text-[#6A5850]">
-              Every price update is recorded atomically in SQLite alongside the live storefront broadcast.
+              Every price update is recorded atomically inside the database transaction alongside the live catalog version bump.
             </p>
 
             {auditLogs.length === 0 ? (
@@ -1453,46 +1655,67 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     {product.name}
                   </h3>
                   <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#6A5850]">
-                    {product.variants.map((v) => (
-                      <div key={v.id} className="inline-flex items-center gap-2">
-                        <span>
-                          {v.label} ({formatINR(v.pricePaise)}) — Stock:
-                        </span>
-                        <input
-                          type="number"
-                          min={0}
-                          aria-label={`Stock for ${product.name} ${v.label}`}
-                          defaultValue={v.stockRemaining ?? 0}
-                          onBlur={(e) => {
-                            const val = Number(e.target.value);
-                            if (Number.isInteger(val) && val !== v.stockRemaining) {
-                              void handleStockChange(v.id, val);
+                    {product.variants.map((v) => {
+                      const stockVal = getStockDraftValue(v);
+                      const isSavingStock = savingStockVariantId === v.id;
+                      return (
+                        <div key={v.id} className="inline-flex items-center gap-2">
+                          <span>
+                            {v.label} ({formatINR(v.pricePaise)}) — Stock:
+                          </span>
+                          <input
+                            type="number"
+                            min={0}
+                            max={999}
+                            placeholder="∞"
+                            disabled={isSavingStock}
+                            aria-label={`Stock for ${product.name} ${v.label} (blank for unlimited)`}
+                            value={stockVal}
+                            onChange={(e) =>
+                              setStockDrafts((prev) => ({
+                                ...prev,
+                                [v.id]: e.target.value,
+                              }))
                             }
-                          }}
-                          className="h-7 w-16 border border-[#2C1E1A]/20 px-2 text-xs text-[#2C1E1A] tabular-nums"
-                        />
-                      </div>
-                    ))}
+                            onBlur={(e) => {
+                              void handleStockCommit(product, v, e.target.value);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleStockCommit(product, v, stockVal);
+                              }
+                            }}
+                            className="h-8 w-16 rounded border border-[#2C1E1A]/20 bg-white px-2 text-xs text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none"
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2.5 shrink-0">
                   <button
                     type="button"
+                    disabled={togglingProductId === product.id}
                     onClick={() => void handleToggleAvailability(product)}
-                    className={`px-4 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
                       product.isAvailable
                         ? 'border border-[#A63A24]/40 text-[#A63A24] hover:bg-[#A63A24] hover:text-white'
                         : 'bg-[#4F614C] text-[#FAF7F2] hover:bg-[#3D4C3A]'
                     }`}
                   >
-                    {product.isAvailable ? 'Mark Sold Out Today' : 'Restock for Today'}
+                    {togglingProductId === product.id
+                      ? 'Updating...'
+                      : product.isAvailable
+                        ? 'Mark Sold Out Today'
+                        : 'Restock for Today'}
                   </button>
                   <button
                     type="button"
                     aria-label={`Delete ${product.name}`}
-                    onClick={() => void handleDeleteProduct(product.id)}
-                    className="flex h-9 w-9 items-center justify-center border border-[#2C1E1A]/15 text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
+                    onClick={() => void handleDeleteProduct(product)}
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2C1E1A]/15 text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>

@@ -145,6 +145,7 @@ export const useCartStore = create<CartState>()(
         }
 
         let changedPriceCount = 0;
+        const removedSoldOutNames: string[] = [];
         let mutated = false;
         const nextItems: CartItem[] = [];
 
@@ -155,12 +156,30 @@ export const useCartStore = create<CartState>()(
             mutated = true;
             continue;
           }
+          if (!live.product.isAvailable || live.stockRemaining === 0) {
+            // Product marked Sold Out Today or stock reached 0; remove cleanly and notify customer
+            mutated = true;
+            removedSoldOutNames.push(live.product.name);
+            continue;
+          }
           const priceChanged =
             item.unitPricePaise !== live.pricePaise ||
             (item.taxRateBps ?? GST_RATE_BPS) !== live.taxRateBps;
           const stockChanged = item.stockRemaining !== live.stockRemaining;
+          const cappedQty =
+            live.stockRemaining !== null
+              ? Math.min(item.quantity, live.stockRemaining, MAX_LINE_QUANTITY)
+              : item.quantity;
+          const qtyChanged = cappedQty !== item.quantity;
+
           if (priceChanged) changedPriceCount += 1;
-          if (priceChanged || stockChanged || item.productName !== live.product.name) {
+          if (
+            priceChanged ||
+            stockChanged ||
+            qtyChanged ||
+            item.productName !== live.product.name ||
+            item.isAvailable !== live.product.isAvailable
+          ) {
             mutated = true;
             nextItems.push({
               ...item,
@@ -168,6 +187,8 @@ export const useCartStore = create<CartState>()(
               unitPricePaise: live.pricePaise,
               taxRateBps: live.taxRateBps,
               stockRemaining: live.stockRemaining,
+              quantity: cappedQty,
+              isAvailable: live.product.isAvailable,
             });
           } else {
             nextItems.push(item);
@@ -175,16 +196,26 @@ export const useCartStore = create<CartState>()(
         }
 
         if (mutated) {
+          const noticeParts: string[] = [];
+          if (removedSoldOutNames.length > 0) {
+            const uniqueNames = Array.from(new Set(removedSoldOutNames));
+            noticeParts.push(
+              `Removed sold-out item${uniqueNames.length > 1 ? 's' : ''}: ${uniqueNames.slice(0, 2).join(', ')}${uniqueNames.length > 2 ? ` +${uniqueNames.length - 2} more` : ''}.`
+            );
+          }
+          if (changedPriceCount > 0) {
+            noticeParts.push(
+              `Updated live kitchen rates for ${changedPriceCount} item${changedPriceCount > 1 ? 's' : ''} in your bag.`
+            );
+          }
           set({
             items: nextItems,
             lastRateSyncNotice:
-              changedPriceCount > 0
-                ? `Updated live kitchen rates for ${changedPriceCount} item${changedPriceCount > 1 ? 's' : ''} in your bag.`
-                : get().lastRateSyncNotice,
+              noticeParts.length > 0 ? noticeParts.join(' ') : get().lastRateSyncNotice,
           });
         }
 
-        return changedPriceCount;
+        return changedPriceCount + removedSoldOutNames.length;
       },
 
       dismissRateSyncNotice: () => set({ lastRateSyncNotice: null }),

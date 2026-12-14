@@ -11,21 +11,26 @@ import {
   revokeAdminSession,
 } from './adminAuth.js';
 import {
+  bulkAdjustCategoryPricing,
   bumpCatalogVersion,
   checkDatabaseHealth,
   closeDbConnections,
+  ConcurrencyConflictError,
   createDraftOrder,
   ensureDbReady,
   generateNextOrderNumber,
   getCatalogVersion,
   getOrderById,
+  getVariantsWithProductsByIds,
   getVariantWithProduct,
   listPriceAuditLogs,
   listProducts,
   pingDatabase,
   processRazorpayWebhookEvent,
   resetDbForTests,
+  toggleProductAvailability,
   updateVariantPricing,
+  updateVariantStock,
 } from './db.js';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gurukrupa-db-test-'));
@@ -65,8 +70,10 @@ test('bootstraps schema and seeds all 84 Gurukrupa Bakery products with 0% GST',
   assert.equal(variantCount, 118);
 
   for (const product of products) {
+    assert.ok((product.rowVersion ?? 0) >= 1);
     for (const variant of product.variants) {
       assert.equal(variant.taxRateBps, 0, `Expected 0% GST on ${product.name} (${variant.label})`);
+      assert.ok((variant.rowVersion ?? 0) >= 1);
     }
   }
 });
@@ -95,24 +102,48 @@ test('admin auth persists hashed session in database and revokes on logout', asy
   assert.equal(await isValidAdminBearer(`Bearer ${goodLogin.token}`), true);
 });
 
-test('variant rate update writes audit log and bumps persisted catalog version', async () => {
+test('variant rate update atomically increments row_version, catalog_version, and rejects stale expectedVersion', async () => {
   const products = await listProducts({ search: 'Boost Puff' });
   assert.ok(products.length >= 1);
   const boostVariant = products[0].variants[0];
   const oldPrice = boostVariant.pricePaise;
+  const oldRowVersion = boostVariant.rowVersion ?? 1;
 
   const vBefore = await getCatalogVersion();
   const updated = await updateVariantPricing({
     variantId: boostVariant.id,
     pricePaise: oldPrice + 500,
     reason: 'Seasonal butter adjustment',
+    expectedVersion: oldRowVersion,
   });
   assert.ok(updated);
   assert.equal(updated.changed, true);
   assert.equal(updated.variant.pricePaise, oldPrice + 500);
+  assert.equal(updated.variant.rowVersion, oldRowVersion + 1);
+  assert.equal(updated.catalogVersion, vBefore + 1);
+  assert.equal(await getCatalogVersion(), vBefore + 1);
+  assert.ok(updated.auditEntry);
+  assert.equal(updated.auditEntry?.newPricePaise, oldPrice + 500);
 
+  // Stale expectedVersion must throw ConcurrencyConflictError (409) instead of silently overwriting
+  await assert.rejects(
+    async () =>
+      updateVariantPricing({
+        variantId: boostVariant.id,
+        pricePaise: oldPrice + 900,
+        expectedVersion: oldRowVersion,
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof ConcurrencyConflictError);
+      assert.equal(err.statusCode, 409);
+      assert.equal(err.currentVersion, oldRowVersion + 1);
+      return true;
+    }
+  );
+
+  // Explicit bumpCatalogVersion remains strictly monotonic
   const vAfter = await bumpCatalogVersion();
-  assert.equal(vAfter, vBefore + 1);
+  assert.equal(vAfter, vBefore + 2);
   assert.equal(await getCatalogVersion(), vAfter);
 
   const logs = await listPriceAuditLogs(10);
@@ -121,12 +152,68 @@ test('variant rate update writes audit log and bumps persisted catalog version',
   assert.equal(logs[0].newPricePaise, oldPrice + 500);
 });
 
-test('draft order + idempotent order.paid webhook decrements stock exactly once', async () => {
+test('sold-out toggle, stock update, bulk pricing, and batch lookup enforce ACID + row_version', async () => {
+  const products = await listProducts({ search: 'Curry Puff' });
+  assert.ok(products.length >= 1);
+  const curryPuff = products[0];
+  const variant = curryPuff.variants[0];
+  const v0 = await getCatalogVersion();
+
+  const toggled = await toggleProductAvailability(curryPuff.id, false, curryPuff.rowVersion);
+  assert.ok(toggled);
+  assert.equal(toggled.product.isAvailable, false);
+  assert.equal(toggled.product.rowVersion, (curryPuff.rowVersion ?? 1) + 1);
+  assert.equal(toggled.catalogVersion, v0 + 1);
+
+  // Stale toggle must reject with ConcurrencyConflictError
+  await assert.rejects(
+    async () => toggleProductAvailability(curryPuff.id, true, curryPuff.rowVersion),
+    (err: unknown) => err instanceof ConcurrencyConflictError
+  );
+
+  // Restock with current version succeeds
+  const restocked = await toggleProductAvailability(
+    curryPuff.id,
+    true,
+    toggled.product.rowVersion
+  );
+  assert.ok(restocked);
+  assert.equal(restocked.product.isAvailable, true);
+  assert.equal(restocked.catalogVersion, v0 + 2);
+
+  // Stock update bumps variant row_version and catalog_version atomically
+  const stockRes = await updateVariantStock(variant.id, 15, variant.rowVersion);
+  assert.ok(stockRes);
+  assert.equal(stockRes.variant.stockRemaining, 15);
+  assert.equal(stockRes.variant.rowVersion, (variant.rowVersion ?? 1) + 1);
+  assert.equal(stockRes.catalogVersion, v0 + 3);
+
+  // Bulk pricing updates category atomically in 1 transaction
+  const bulkRes = await bulkAdjustCategoryPricing({
+    category: 'puffs',
+    mode: 'flat_rupees',
+    amount: 5,
+    roundToNearestRupee: 1,
+    reason: 'Test puffs adjustment',
+  });
+  assert.ok(bulkRes.updatedCount >= 1);
+  assert.equal(bulkRes.catalogVersion, v0 + 4);
+
+  // Batch lookup fetches live variants in a single query
+  const lookup = await getVariantsWithProductsByIds([variant.id]);
+  assert.equal(lookup.size, 1);
+  assert.equal(lookup.get(variant.id)?.variant.stockRemaining, 15);
+});
+
+test('draft order + idempotent order.paid webhook decrements stock once and bumps catalog version', async () => {
   const products = await listProducts({ search: 'Paneer Puff' });
   const paneerVariant = products[0].variants[0];
   await updateVariantPricing({ variantId: paneerVariant.id, stockRemaining: 10 });
 
   const orderNumber = await generateNextOrderNumber();
+  const secondOrderNumber = await generateNextOrderNumber();
+  assert.notEqual(orderNumber, secondOrderNumber);
+
   const razorpayOrderId = 'order_test_idempotent_001';
   const draft = await createDraftOrder({
     orderNumber,
@@ -160,6 +247,7 @@ test('draft order + idempotent order.paid webhook decrements stock exactly once'
   });
 
   assert.equal(draft.paymentStatus, 'PENDING_PAYMENT');
+  const vBeforePaid = await getCatalogVersion();
 
   const firstEvent = await processRazorpayWebhookEvent({
     eventId: 'evt_idempotent_001',
@@ -170,6 +258,7 @@ test('draft order + idempotent order.paid webhook decrements stock exactly once'
   });
   assert.equal(firstEvent.deduplicated, false);
   assert.equal(firstEvent.updatedOrderNumber, orderNumber);
+  assert.equal(firstEvent.catalogVersion, vBeforePaid + 1);
 
   // Replay exact same event ID: must deduplicate and NOT decrement stock a second time
   const replayEvent = await processRazorpayWebhookEvent({
@@ -180,6 +269,7 @@ test('draft order + idempotent order.paid webhook decrements stock exactly once'
     razorpayPaymentId: 'pay_test_001',
   });
   assert.equal(replayEvent.deduplicated, true);
+  assert.equal(replayEvent.catalogVersion, null);
 
   const paidOrder = await getOrderById(draft.id);
   assert.equal(paidOrder?.paymentStatus, 'PAID');

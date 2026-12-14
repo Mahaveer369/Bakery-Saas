@@ -24,6 +24,18 @@ import {
 } from './sqlDialect.js';
 
 const CATALOG_SEED_VERSION = 'gurukrupa-chirala-v3';
+const SCHEMA_MIGRATION_VERSION = 'row-ver-rls-v1';
+
+export class ConcurrencyConflictError extends Error {
+  readonly statusCode = 409;
+  readonly currentVersion: number;
+
+  constructor(message: string, currentVersion: number) {
+    super(message);
+    this.name = 'ConcurrencyConflictError';
+    this.currentVersion = currentVersion;
+  }
+}
 
 interface SqlExecutor {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -111,7 +123,7 @@ async function getSqliteDb(): Promise<SqliteSyncLike> {
     DatabaseSync: new (filename: string) => SqliteSyncLike;
   };
   const instance = new sqliteMod.DatabaseSync(dbPath);
-  instance.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  instance.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   globalCache.__gurukrupaSqliteDb = instance;
   globalCache.__gurukrupaSqlitePath = dbPath;
   return instance;
@@ -167,27 +179,54 @@ async function getRootExecutor(): Promise<SqlExecutor> {
   return makeSqliteExecutor(sqlite);
 }
 
-async function withTransaction<T>(fn: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+function forUpdateClause(alias?: string): string {
+  if (!isPostgres()) return '';
+  return alias ? ` FOR UPDATE OF ${alias}` : ' FOR UPDATE';
+}
+
+function isRetryablePgConcurrencyError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null || !('code' in err)) return false;
+  const code = String((err as { code?: unknown }).code ?? '');
+  // 40001 = serialization_failure, 40P01 = deadlock_detected
+  return code === '40001' || code === '40P01';
+}
+
+async function withTransaction<T>(
+  fn: (tx: SqlExecutor) => Promise<T>,
+  options?: { isolation?: 'READ COMMITTED' | 'SERIALIZABLE'; maxRetries?: number }
+): Promise<T> {
   await ensureDbReady();
+  const maxRetries = options?.maxRetries ?? 3;
+  const isolation = options?.isolation ?? 'READ COMMITTED';
+
   if (activeMode === 'postgres') {
     const resolved = resolveDatabaseMode(process.env);
     const pool = await getPgPool(resolved.connectionString!);
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const result = await fn(makePgExecutor(client));
-      await client.query('COMMIT');
-      return result;
-    } catch (err) {
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const client = await pool.connect();
       try {
-        await client.query('ROLLBACK');
-      } catch {
-        // ignore rollback error
+        await client.query(`BEGIN ISOLATION LEVEL ${isolation}`);
+        const result = await fn(makePgExecutor(client));
+        await client.query('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          // ignore rollback error
+        }
+        if (isRetryablePgConcurrencyError(err) && attempt < maxRetries) {
+          const jitterMs = 15 + Math.floor(Math.random() * 35) * attempt;
+          await new Promise((resolve) => setTimeout(resolve, jitterMs));
+          continue;
+        }
+        throw err;
+      } finally {
+        client.release();
       }
-      throw err;
-    } finally {
-      client.release();
     }
+    throw new Error('Transaction failed after maximum concurrency retries.');
   }
 
   const sqlite = await getSqliteDb();
@@ -223,7 +262,9 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
     is_available BOOLEAN NOT NULL DEFAULT TRUE,
     is_featured BOOLEAN NOT NULL DEFAULT FALSE,
     tasting_notes TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE TABLE IF NOT EXISTS product_variants (
     id TEXT PRIMARY KEY,
@@ -232,6 +273,7 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
     price_paise INTEGER NOT NULL CHECK (price_paise >= 0),
     tax_rate_bps INTEGER NOT NULL DEFAULT 0 CHECK (tax_rate_bps >= 0 AND tax_rate_bps <= 2800),
     stock_remaining INTEGER CHECK (stock_remaining IS NULL OR stock_remaining >= 0),
+    row_version INTEGER NOT NULL DEFAULT 1 CHECK (row_version >= 1),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`,
   `CREATE TABLE IF NOT EXISTS orders (
@@ -301,7 +343,11 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at TIMESTAMPTZ NOT NULL
   )`,
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+  `ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1`,
   `CREATE INDEX IF NOT EXISTS idx_products_category ON products(category)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_available ON products(is_available)`,
   `CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants(product_id)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_payment_slot ON orders(payment_status, delivery_slot)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_order_number_upper ON orders(UPPER(order_number))`,
@@ -309,6 +355,34 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_price_audit_logs_changed_at ON price_audit_logs(changed_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at)`,
 ];
+
+const POSTGRES_RLS_MIGRATION_SQL = `
+DO $$
+BEGIN
+  ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE product_variants ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE order_items ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE webhook_events ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE price_audit_logs ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE admin_settings ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE admin_sessions ENABLE ROW LEVEL SECURITY;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    DROP POLICY IF EXISTS public_read_products ON products;
+    CREATE POLICY public_read_products ON products
+      FOR SELECT TO anon, authenticated USING (true);
+
+    DROP POLICY IF EXISTS public_read_product_variants ON product_variants;
+    CREATE POLICY public_read_product_variants ON product_variants
+      FOR SELECT TO anon, authenticated USING (true);
+  END IF;
+EXCEPTION
+  WHEN insufficient_privilege THEN
+    NULL;
+END
+$$;
+`;
 
 const SQLITE_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS products (
@@ -325,7 +399,9 @@ const SQLITE_SCHEMA_SQL = `
     is_available INTEGER NOT NULL DEFAULT 1,
     is_featured INTEGER NOT NULL DEFAULT 0,
     tasting_notes TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL
+    row_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS product_variants (
@@ -335,6 +411,7 @@ const SQLITE_SCHEMA_SQL = `
     price_paise INTEGER NOT NULL CHECK (price_paise >= 0),
     tax_rate_bps INTEGER NOT NULL DEFAULT 0 CHECK (tax_rate_bps >= 0 AND tax_rate_bps <= 2800),
     stock_remaining INTEGER,
+    row_version INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL DEFAULT ''
   );
 
@@ -708,6 +785,24 @@ async function seedCatalogAndOptionalDemoOrders(exec: SqlExecutor): Promise<void
   ]);
 }
 
+function ensureSqliteColumns(sqlite: SqliteSyncLike): void {
+  const productCols = (sqlite.prepare(`PRAGMA table_info(products)`).all() as Array<{ name: string }>).map(
+    (c) => c.name
+  );
+  if (!productCols.includes('row_version')) {
+    sqlite.exec(`ALTER TABLE products ADD COLUMN row_version INTEGER NOT NULL DEFAULT 1`);
+  }
+  if (!productCols.includes('updated_at')) {
+    sqlite.exec(`ALTER TABLE products ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''`);
+  }
+  const variantCols = (
+    sqlite.prepare(`PRAGMA table_info(product_variants)`).all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!variantCols.includes('row_version')) {
+    sqlite.exec(`ALTER TABLE product_variants ADD COLUMN row_version INTEGER NOT NULL DEFAULT 1`);
+  }
+}
+
 export async function ensureDbReady(): Promise<void> {
   if (initPromise) return initPromise;
 
@@ -718,12 +813,16 @@ export async function ensureDbReady(): Promise<void> {
     if (resolved.mode === 'postgres') {
       const pool = await getPgPool(resolved.connectionString!);
 
-      // Fast path: 1 lightweight read skips DDL + advisory lock on every cold start after initial seed
+      // Fast path: 1 lightweight read skips DDL + advisory lock on every cold start once seed & schema migration match
       try {
-        const check = await pool.query<{ value: string }>(
-          `SELECT value FROM admin_settings WHERE key = 'catalog_seed_version' LIMIT 1`
+        const check = await pool.query<{ key: string; value: string }>(
+          `SELECT key, value FROM admin_settings WHERE key IN ('catalog_seed_version', 'schema_migration_version')`
         );
-        if (check.rows[0]?.value === CATALOG_SEED_VERSION) {
+        const byKey = new Map(check.rows.map((r) => [r.key, r.value]));
+        if (
+          byKey.get('catalog_seed_version') === CATALOG_SEED_VERSION &&
+          byKey.get('schema_migration_version') === SCHEMA_MIGRATION_VERSION
+        ) {
           return;
         }
       } catch {
@@ -737,7 +836,15 @@ export async function ensureDbReady(): Promise<void> {
         await client.query('BEGIN');
         await client.query('SELECT pg_advisory_xact_lock(84396408)');
         await client.query(POSTGRES_SCHEMA_STATEMENTS.join(';\n'));
+        await client.query(POSTGRES_RLS_MIGRATION_SQL);
         await seedCatalogAndOptionalDemoOrders(makePgExecutor(client));
+        const nowIso = new Date().toISOString();
+        await client.query(
+          `INSERT INTO admin_settings (key, value, updated_at)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+          ['schema_migration_version', SCHEMA_MIGRATION_VERSION, nowIso]
+        );
         await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK').catch(() => undefined);
@@ -750,9 +857,18 @@ export async function ensureDbReady(): Promise<void> {
 
     const sqlite = await getSqliteDb();
     sqlite.exec(SQLITE_SCHEMA_SQL);
+    ensureSqliteColumns(sqlite);
     sqlite.exec('BEGIN IMMEDIATE');
     try {
       await seedCatalogAndOptionalDemoOrders(makeSqliteExecutor(sqlite));
+      const nowIso = new Date().toISOString();
+      sqlite
+        .prepare(
+          `INSERT INTO admin_settings (key, value, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`
+        )
+        .run('schema_migration_version', SCHEMA_MIGRATION_VERSION, nowIso);
       sqlite.exec('COMMIT');
     } catch (err) {
       sqlite.exec('ROLLBACK');
@@ -842,28 +958,64 @@ export async function pingDatabase(): Promise<{
   };
 }
 
+export async function getCatalogMeta(): Promise<{ version: number; updatedAt: string }> {
+  const exec = await getRootExecutor();
+  const row = await exec.queryOne<{ value: string; updated_at: string }>(
+    `SELECT value, updated_at FROM admin_settings WHERE key = ?`,
+    ['catalog_version']
+  );
+  const parsed = Number(row?.value ?? '1');
+  return {
+    version: Number.isFinite(parsed) && parsed > 0 ? parsed : 1,
+    updatedAt: row?.updated_at ? toIsoString(row.updated_at) : new Date(0).toISOString(),
+  };
+}
+
 export async function getCatalogVersion(): Promise<number> {
-  const val = await getAdminSetting('catalog_version');
-  const parsed = Number(val ?? '1');
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+  const meta = await getCatalogMeta();
+  return meta.version;
+}
+
+/**
+ * Atomically increments `catalog_version` inside the caller's active ACID transaction.
+ * Uses SQL-level atomic increment so concurrent writers can never lose a version bump.
+ */
+async function incrementCatalogVersionTx(tx: SqlExecutor, nowIso: string): Promise<number> {
+  const sql = isPostgres()
+    ? `INSERT INTO admin_settings (key, value, updated_at)
+       VALUES (?, '2', ?)
+       ON CONFLICT (key) DO UPDATE
+       SET value = CAST(COALESCE(NULLIF(admin_settings.value, ''), '1')::BIGINT + 1 AS TEXT),
+           updated_at = EXCLUDED.updated_at
+       RETURNING value`
+    : `INSERT INTO admin_settings (key, value, updated_at)
+       VALUES (?, '2', ?)
+       ON CONFLICT (key) DO UPDATE
+       SET value = CAST(CAST(admin_settings.value AS INTEGER) + 1 AS TEXT),
+           updated_at = EXCLUDED.updated_at
+       RETURNING value`;
+  const row = await tx.queryOne<{ value: string }>(sql, ['catalog_version', nowIso]);
+  const parsed = Number(row?.value ?? '2');
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 2;
 }
 
 export async function bumpCatalogVersion(): Promise<number> {
   return withTransaction(async (tx) => {
-    const existing = await tx.queryOne<{ value: string }>(
-      `SELECT value FROM admin_settings WHERE key = ?`,
-      ['catalog_version']
-    );
-    const next = (Number(existing?.value ?? '1') || 1) + 1;
-    const nowIso = new Date().toISOString();
-    await tx.execute(
-      `INSERT INTO admin_settings (key, value, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
-      ['catalog_version', String(next), nowIso]
-    );
-    return next;
+    return incrementCatalogVersionTx(tx, new Date().toISOString());
   });
+}
+
+function mapVariantRow(v: Record<string, unknown>): ProductVariant {
+  return {
+    id: String(v.id),
+    productId: String(v.product_id),
+    label: String(v.label),
+    pricePaise: Number(v.price_paise),
+    taxRateBps: Number(v.tax_rate_bps ?? GST_RATE_BPS),
+    stockRemaining: v.stock_remaining === null ? null : Number(v.stock_remaining),
+    rowVersion: Number(v.row_version ?? 1),
+    updatedAt: toIsoString(v.updated_at),
+  };
 }
 
 function mapProductRow(row: Record<string, unknown>, variants: ProductVariant[]): Product {
@@ -881,8 +1033,22 @@ function mapProductRow(row: Record<string, unknown>, variants: ProductVariant[])
     isAvailable: toBool(row.is_available),
     isFeatured: toBool(row.is_featured),
     tastingNotes: String(row.tasting_notes ?? ''),
+    rowVersion: Number(row.row_version ?? 1),
+    updatedAt: toIsoString(row.updated_at || row.created_at),
     variants,
   };
+}
+
+async function getProductByIdTx(tx: SqlExecutor, productId: string): Promise<Product | null> {
+  const row = await tx.queryOne<Record<string, unknown>>(`SELECT * FROM products WHERE id = ?`, [
+    productId,
+  ]);
+  if (!row) return null;
+  const variantRows = await tx.query<Record<string, unknown>>(
+    `SELECT * FROM product_variants WHERE product_id = ? ORDER BY price_paise ASC`,
+    [productId]
+  );
+  return mapProductRow(row, variantRows.map(mapVariantRow));
 }
 
 export async function listProducts(filters?: {
@@ -931,18 +1097,10 @@ export async function listProducts(filters?: {
 
   const variantsByProduct = new Map<string, ProductVariant[]>();
   for (const v of variantRows) {
-    const productId = String(v.product_id);
-    const list = variantsByProduct.get(productId) ?? [];
-    list.push({
-      id: String(v.id),
-      productId,
-      label: String(v.label),
-      pricePaise: Number(v.price_paise),
-      taxRateBps: Number(v.tax_rate_bps ?? GST_RATE_BPS),
-      stockRemaining: v.stock_remaining === null ? null : Number(v.stock_remaining),
-      updatedAt: toIsoString(v.updated_at),
-    });
-    variantsByProduct.set(productId, list);
+    const mapped = mapVariantRow(v);
+    const list = variantsByProduct.get(mapped.productId) ?? [];
+    list.push(mapped);
+    variantsByProduct.set(mapped.productId, list);
   }
 
   return productRows.map((row) =>
@@ -960,12 +1118,13 @@ export async function getVariantWithProduct(variantId: string): Promise<{
     SELECT
       v.id AS v_id, v.product_id AS v_product_id, v.label AS v_label,
       v.price_paise AS v_price_paise, v.tax_rate_bps AS v_tax_rate_bps,
-      v.stock_remaining AS v_stock_remaining, v.updated_at AS v_updated_at,
+      v.stock_remaining AS v_stock_remaining, v.row_version AS v_row_version, v.updated_at AS v_updated_at,
       p.id AS p_id, p.slug AS p_slug, p.name AS p_name, p.description AS p_description,
       p.category AS p_category, p.image_url AS p_image_url,
       p.is_eggless_available AS p_eggless, p.is_vegan AS p_vegan,
       p.is_gluten_free AS p_gf, p.lead_time_hours AS p_lead,
-      p.is_available AS p_avail, p.is_featured AS p_featured, p.tasting_notes AS p_notes
+      p.is_available AS p_avail, p.is_featured AS p_featured, p.tasting_notes AS p_notes,
+      p.row_version AS p_row_version, p.updated_at AS p_updated_at
     FROM product_variants v
     INNER JOIN products p ON p.id = v.product_id
     WHERE v.id = ?
@@ -983,6 +1142,7 @@ export async function getVariantWithProduct(variantId: string): Promise<{
       pricePaise: Number(row.v_price_paise),
       taxRateBps: Number(row.v_tax_rate_bps ?? GST_RATE_BPS),
       stockRemaining: row.v_stock_remaining === null ? null : Number(row.v_stock_remaining),
+      rowVersion: Number(row.v_row_version ?? 1),
       updatedAt: toIsoString(row.v_updated_at),
     },
     product: {
@@ -999,8 +1159,77 @@ export async function getVariantWithProduct(variantId: string): Promise<{
       isAvailable: toBool(row.p_avail),
       isFeatured: toBool(row.p_featured),
       tastingNotes: String(row.p_notes ?? ''),
+      rowVersion: Number(row.p_row_version ?? 1),
+      updatedAt: toIsoString(row.p_updated_at),
     },
   };
+}
+
+/**
+ * Single-query batch lookup for checkout validation (eliminates N+1 round trips to Supabase).
+ */
+export async function getVariantsWithProductsByIds(
+  variantIds: string[]
+): Promise<Map<string, { variant: ProductVariant; product: Omit<Product, 'variants'> }>> {
+  const uniqueIds = Array.from(new Set(variantIds.filter(Boolean)));
+  const map = new Map<string, { variant: ProductVariant; product: Omit<Product, 'variants'> }>();
+  if (uniqueIds.length === 0) return map;
+
+  const exec = await getRootExecutor();
+  const placeholders = uniqueIds.map(() => '?').join(', ');
+  const rows = await exec.query<Record<string, unknown>>(
+    `
+    SELECT
+      v.id AS v_id, v.product_id AS v_product_id, v.label AS v_label,
+      v.price_paise AS v_price_paise, v.tax_rate_bps AS v_tax_rate_bps,
+      v.stock_remaining AS v_stock_remaining, v.row_version AS v_row_version, v.updated_at AS v_updated_at,
+      p.id AS p_id, p.slug AS p_slug, p.name AS p_name, p.description AS p_description,
+      p.category AS p_category, p.image_url AS p_image_url,
+      p.is_eggless_available AS p_eggless, p.is_vegan AS p_vegan,
+      p.is_gluten_free AS p_gf, p.lead_time_hours AS p_lead,
+      p.is_available AS p_avail, p.is_featured AS p_featured, p.tasting_notes AS p_notes,
+      p.row_version AS p_row_version, p.updated_at AS p_updated_at
+    FROM product_variants v
+    INNER JOIN products p ON p.id = v.product_id
+    WHERE v.id IN (${placeholders})
+    ORDER BY v.id ASC
+    `,
+    uniqueIds
+  );
+
+  for (const row of rows) {
+    const id = String(row.v_id);
+    map.set(id, {
+      variant: {
+        id,
+        productId: String(row.v_product_id),
+        label: String(row.v_label),
+        pricePaise: Number(row.v_price_paise),
+        taxRateBps: Number(row.v_tax_rate_bps ?? GST_RATE_BPS),
+        stockRemaining: row.v_stock_remaining === null ? null : Number(row.v_stock_remaining),
+        rowVersion: Number(row.v_row_version ?? 1),
+        updatedAt: toIsoString(row.v_updated_at),
+      },
+      product: {
+        id: String(row.p_id),
+        slug: String(row.p_slug),
+        name: String(row.p_name),
+        description: String(row.p_description),
+        category: row.p_category as ProductCategory,
+        imageUrl: String(row.p_image_url),
+        isEgglessAvailable: toBool(row.p_eggless),
+        isVegan: toBool(row.p_vegan),
+        isGlutenFree: toBool(row.p_gf),
+        leadTimeHours: Number(row.p_lead),
+        isAvailable: toBool(row.p_avail),
+        isFeatured: toBool(row.p_featured),
+        tastingNotes: String(row.p_notes ?? ''),
+        rowVersion: Number(row.p_row_version ?? 1),
+        updatedAt: toIsoString(row.p_updated_at),
+      },
+    });
+  }
+  return map;
 }
 
 export async function updateVariantPricing(params: {
@@ -1009,32 +1238,95 @@ export async function updateVariantPricing(params: {
   taxRateBps?: number;
   stockRemaining?: number | null;
   reason?: string;
+  expectedVersion?: number;
 }): Promise<{
   variant: ProductVariant;
   productName: string;
   changed: boolean;
+  catalogVersion: number;
+  auditEntry: PriceAuditLogEntry | null;
 } | null> {
-  const existing = await getVariantWithProduct(params.variantId);
-  if (!existing) return null;
+  return withTransaction(async (tx) => {
+    // Row-level lock serializes concurrent updates to this SKU
+    const existing = await tx.queryOne<Record<string, unknown>>(
+      `
+      SELECT
+        v.id AS v_id, v.product_id AS v_product_id, v.label AS v_label,
+        v.price_paise AS v_price_paise, v.tax_rate_bps AS v_tax_rate_bps,
+        v.stock_remaining AS v_stock_remaining, v.row_version AS v_row_version,
+        p.name AS p_name
+      FROM product_variants v
+      INNER JOIN products p ON p.id = v.product_id
+      WHERE v.id = ?${forUpdateClause('v')}
+      `,
+      [params.variantId]
+    );
+    if (!existing) return null;
 
-  const nextPrice = params.pricePaise ?? existing.variant.pricePaise;
-  const nextTax = params.taxRateBps ?? existing.variant.taxRateBps;
-  const nextStock =
-    params.stockRemaining !== undefined ? params.stockRemaining : existing.variant.stockRemaining;
-  const nowIso = new Date().toISOString();
+    const currentRowVersion = Number(existing.v_row_version ?? 1);
+    if (
+      params.expectedVersion !== undefined &&
+      params.expectedVersion !== currentRowVersion
+    ) {
+      throw new ConcurrencyConflictError(
+        'This item was just updated by another session. Reloaded latest rate.',
+        currentRowVersion
+      );
+    }
 
-  const priceOrTaxChanged =
-    nextPrice !== existing.variant.pricePaise || nextTax !== existing.variant.taxRateBps;
+    const oldPrice = Number(existing.v_price_paise);
+    const oldTax = Number(existing.v_tax_rate_bps ?? GST_RATE_BPS);
+    const oldStock =
+      existing.v_stock_remaining === null ? null : Number(existing.v_stock_remaining);
+    const productName = String(existing.p_name);
+    const variantLabel = String(existing.v_label);
 
-  await withTransaction(async (tx) => {
+    const nextPrice = params.pricePaise ?? oldPrice;
+    const nextTax = params.taxRateBps ?? oldTax;
+    const nextStock =
+      params.stockRemaining !== undefined ? params.stockRemaining : oldStock;
+    const nowIso = new Date().toISOString();
+
+    const priceOrTaxChanged = nextPrice !== oldPrice || nextTax !== oldTax;
+    const stockChanged = nextStock !== oldStock;
+    const changed = priceOrTaxChanged || stockChanged;
+
+    if (!changed) {
+      const versionRow = await tx.queryOne<{ value: string }>(
+        `SELECT value FROM admin_settings WHERE key = ?`,
+        ['catalog_version']
+      );
+      const currentCatalogVersion = Math.max(1, Number(versionRow?.value ?? '1') || 1);
+      return {
+        variant: {
+          id: String(existing.v_id),
+          productId: String(existing.v_product_id),
+          label: variantLabel,
+          pricePaise: oldPrice,
+          taxRateBps: oldTax,
+          stockRemaining: oldStock,
+          rowVersion: currentRowVersion,
+          updatedAt: nowIso,
+        },
+        productName,
+        changed: false,
+        catalogVersion: currentCatalogVersion,
+        auditEntry: null,
+      };
+    }
+
+    const nextRowVersion = currentRowVersion + 1;
     await tx.execute(
       `UPDATE product_variants
-       SET price_paise = ?, tax_rate_bps = ?, stock_remaining = ?, updated_at = ?
+       SET price_paise = ?, tax_rate_bps = ?, stock_remaining = ?, row_version = ?, updated_at = ?
        WHERE id = ?`,
-      [nextPrice, nextTax, nextStock, nowIso, params.variantId]
+      [nextPrice, nextTax, nextStock, nextRowVersion, nowIso, params.variantId]
     );
 
+    let auditEntry: PriceAuditLogEntry | null = null;
     if (priceOrTaxChanged) {
+      const auditId = crypto.randomUUID();
+      const reason = (params.reason ?? 'Admin rate card update').slice(0, 120);
       await tx.execute(
         `INSERT INTO price_audit_logs (
           id, variant_id, product_name, variant_label,
@@ -1042,28 +1334,50 @@ export async function updateVariantPricing(params: {
           reason, changed_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          crypto.randomUUID(),
+          auditId,
           params.variantId,
-          existing.product.name,
-          existing.variant.label,
-          existing.variant.pricePaise,
+          productName,
+          variantLabel,
+          oldPrice,
           nextPrice,
-          existing.variant.taxRateBps,
+          oldTax,
           nextTax,
-          (params.reason ?? 'Admin rate card update').slice(0, 120),
+          reason,
           nowIso,
         ]
       );
+      auditEntry = {
+        id: auditId,
+        variantId: params.variantId,
+        productName,
+        variantLabel,
+        oldPricePaise: oldPrice,
+        newPricePaise: nextPrice,
+        oldTaxRateBps: oldTax,
+        newTaxRateBps: nextTax,
+        reason,
+        changedAt: nowIso,
+      };
     }
-  });
 
-  const updated = await getVariantWithProduct(params.variantId);
-  if (!updated) return null;
-  return {
-    variant: updated.variant,
-    productName: updated.product.name,
-    changed: priceOrTaxChanged || nextStock !== existing.variant.stockRemaining,
-  };
+    const catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
+    return {
+      variant: {
+        id: String(existing.v_id),
+        productId: String(existing.v_product_id),
+        label: variantLabel,
+        pricePaise: nextPrice,
+        taxRateBps: nextTax,
+        stockRemaining: nextStock,
+        rowVersion: nextRowVersion,
+        updatedAt: nowIso,
+      },
+      productName,
+      changed: true,
+      catalogVersion,
+      auditEntry,
+    };
+  });
 }
 
 export async function bulkAdjustCategoryPricing(params: {
@@ -1072,16 +1386,16 @@ export async function bulkAdjustCategoryPricing(params: {
   amount: number;
   roundToNearestRupee: number;
   reason?: string;
-}): Promise<{ updatedCount: number; updatedVariantIds: string[] }> {
+}): Promise<{ updatedCount: number; updatedVariantIds: string[]; catalogVersion: number }> {
   const nowIso = new Date().toISOString();
-  const updatedVariantIds: string[] = [];
   const defaultReason =
     params.mode === 'percent'
       ? `Bulk ${params.amount >= 0 ? '+' : ''}${params.amount}% (${params.category})`
       : `Bulk ${params.amount >= 0 ? '+₹' : '-₹'}${Math.abs(params.amount)} (${params.category})`;
   const reason = (params.reason?.trim() || defaultReason).slice(0, 120);
 
-  await withTransaction(async (tx) => {
+  return withTransaction(async (tx) => {
+    // Deterministic ORDER BY v.id ASC + FOR UPDATE OF v prevents deadlocks across concurrent bulk updates
     const rows =
       params.category === 'all'
         ? await tx.query<{
@@ -1092,7 +1406,9 @@ export async function bulkAdjustCategoryPricing(params: {
             product_name: string;
           }>(
             `SELECT v.id, v.label, v.price_paise, v.tax_rate_bps, p.name AS product_name
-             FROM product_variants v INNER JOIN products p ON p.id = v.product_id`
+             FROM product_variants v
+             INNER JOIN products p ON p.id = v.product_id
+             ORDER BY v.id ASC${forUpdateClause('v')}`
           )
         : await tx.query<{
             id: string;
@@ -1102,10 +1418,16 @@ export async function bulkAdjustCategoryPricing(params: {
             product_name: string;
           }>(
             `SELECT v.id, v.label, v.price_paise, v.tax_rate_bps, p.name AS product_name
-             FROM product_variants v INNER JOIN products p ON p.id = v.product_id
-             WHERE p.category = ?`,
+             FROM product_variants v
+             INNER JOIN products p ON p.id = v.product_id
+             WHERE p.category = ?
+             ORDER BY v.id ASC${forUpdateClause('v')}`,
             [params.category]
           );
+
+    const updatedVariantIds: string[] = [];
+    const auditPlaceholders: string[] = [];
+    const auditParams: unknown[] = [];
 
     for (const row of rows) {
       const currentPaise = Number(row.price_paise);
@@ -1117,34 +1439,48 @@ export async function bulkAdjustCategoryPricing(params: {
       });
       if (nextPrice !== currentPaise) {
         await tx.execute(
-          `UPDATE product_variants SET price_paise = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE product_variants
+           SET price_paise = ?, row_version = row_version + 1, updated_at = ?
+           WHERE id = ?`,
           [nextPrice, nowIso, row.id]
         );
-        await tx.execute(
-          `INSERT INTO price_audit_logs (
-            id, variant_id, product_name, variant_label,
-            old_price_paise, new_price_paise, old_tax_rate_bps, new_tax_rate_bps,
-            reason, changed_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            crypto.randomUUID(),
-            row.id,
-            row.product_name,
-            row.label,
-            currentPaise,
-            nextPrice,
-            Number(row.tax_rate_bps),
-            Number(row.tax_rate_bps),
-            reason,
-            nowIso,
-          ]
+        auditPlaceholders.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        auditParams.push(
+          crypto.randomUUID(),
+          row.id,
+          row.product_name,
+          row.label,
+          currentPaise,
+          nextPrice,
+          Number(row.tax_rate_bps),
+          Number(row.tax_rate_bps),
+          reason,
+          nowIso
         );
         updatedVariantIds.push(row.id);
       }
     }
-  });
 
-  return { updatedCount: updatedVariantIds.length, updatedVariantIds };
+    if (auditPlaceholders.length > 0) {
+      await tx.execute(
+        `INSERT INTO price_audit_logs (
+          id, variant_id, product_name, variant_label,
+          old_price_paise, new_price_paise, old_tax_rate_bps, new_tax_rate_bps,
+          reason, changed_at
+        ) VALUES ${auditPlaceholders.join(', ')}`,
+        auditParams
+      );
+      const catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
+      return { updatedCount: updatedVariantIds.length, updatedVariantIds, catalogVersion };
+    }
+
+    const versionRow = await tx.queryOne<{ value: string }>(
+      `SELECT value FROM admin_settings WHERE key = ?`,
+      ['catalog_version']
+    );
+    const catalogVersion = Math.max(1, Number(versionRow?.value ?? '1') || 1);
+    return { updatedCount: 0, updatedVariantIds, catalogVersion };
+  });
 }
 
 export async function listPriceAuditLogs(limit = 40): Promise<PriceAuditLogEntry[]> {
@@ -1173,26 +1509,33 @@ export async function generateNextOrderNumber(): Promise<string> {
   const year = new Date().getFullYear();
   return withTransaction(async (tx) => {
     const seqKey = `order_seq_${year}`;
-    const existing = await tx.queryOne<{ value: string }>(
-      `SELECT value FROM admin_settings WHERE key = ?`,
-      [seqKey]
+    const nowIso = new Date().toISOString();
+
+    // Ensure row exists first, then row-lock it so concurrent checkouts serialize cleanly
+    await tx.execute(
+      `INSERT INTO admin_settings (key, value, updated_at)
+       VALUES (?, '40', ?)
+       ON CONFLICT (key) DO NOTHING`,
+      [seqKey, nowIso]
     );
 
+    const existing = await tx.queryOne<{ value: string }>(
+      `SELECT value FROM admin_settings WHERE key = ?${forUpdateClause()}`,
+      [seqKey]
+    );
     const countRow = await tx.queryOne<{ count: string | number }>(
       `SELECT COUNT(*) AS count FROM orders WHERE order_number LIKE ?`,
       [`BAK-${year}-%`]
     );
     const minFromOrders = 40 + Number(countRow?.count ?? 0);
-    const prevSeq = Number(existing?.value ?? '0') || 0;
+    const prevSeq = Number(existing?.value ?? '40') || 40;
     const nextSeq = Math.max(prevSeq, minFromOrders) + 1;
-    const nowIso = new Date().toISOString();
 
-    await tx.execute(
-      `INSERT INTO admin_settings (key, value, updated_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
-      [seqKey, String(nextSeq), nowIso]
-    );
+    await tx.execute(`UPDATE admin_settings SET value = ?, updated_at = ? WHERE key = ?`, [
+      String(nextSeq),
+      nowIso,
+      seqKey,
+    ]);
     return `BAK-${year}-${String(nextSeq).padStart(4, '0')}`;
   });
 }
@@ -1422,7 +1765,11 @@ export async function processRazorpayWebhookEvent(params: {
   rawPayloadJson: string;
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
-}): Promise<{ deduplicated: boolean; updatedOrderNumber: string | null }> {
+}): Promise<{
+  deduplicated: boolean;
+  updatedOrderNumber: string | null;
+  catalogVersion: number | null;
+}> {
   return withTransaction(async (tx) => {
     const existingEvent = await tx.queryOne<{ id: string }>(
       `SELECT id FROM webhook_events WHERE razorpay_event_id = ?`,
@@ -1430,7 +1777,7 @@ export async function processRazorpayWebhookEvent(params: {
     );
 
     if (existingEvent) {
-      return { deduplicated: true, updatedOrderNumber: null };
+      return { deduplicated: true, updatedOrderNumber: null, catalogVersion: null };
     }
 
     const nowIso = new Date().toISOString();
@@ -1448,19 +1795,21 @@ export async function processRazorpayWebhookEvent(params: {
     );
 
     if (insertedEvent.rowCount === 0) {
-      return { deduplicated: true, updatedOrderNumber: null };
+      return { deduplicated: true, updatedOrderNumber: null, catalogVersion: null };
     }
 
     let updatedOrderNumber: string | null = null;
+    let catalogVersion: number | null = null;
 
     if (params.eventType === 'order.paid' && params.razorpayOrderId) {
       const orderRow = await tx.queryOne<{
         id: string;
         order_number: string;
         payment_status: string;
-      }>(`SELECT id, order_number, payment_status FROM orders WHERE razorpay_order_id = ?`, [
-        params.razorpayOrderId,
-      ]);
+      }>(
+        `SELECT id, order_number, payment_status FROM orders WHERE razorpay_order_id = ?${forUpdateClause()}`,
+        [params.razorpayOrderId]
+      );
 
       if (orderRow && orderRow.payment_status === 'PENDING_PAYMENT') {
         const updateRes = await tx.execute(
@@ -1475,11 +1824,13 @@ export async function processRazorpayWebhookEvent(params: {
 
         if (updateRes.rowCount > 0) {
           updatedOrderNumber = orderRow.order_number;
+          // Deterministic ORDER BY variant_id prevents lock-ordering deadlocks across concurrent paid orders
           const lineItems = await tx.query<{ variant_id: string | null; quantity: number }>(
-            `SELECT variant_id, quantity FROM order_items WHERE order_id = ?`,
+            `SELECT variant_id, quantity FROM order_items WHERE order_id = ? ORDER BY variant_id ASC`,
             [orderRow.id]
           );
 
+          let stockTouched = false;
           for (const item of lineItems) {
             if (item.variant_id) {
               await tx.execute(
@@ -1488,17 +1839,24 @@ export async function processRazorpayWebhookEvent(params: {
                    WHEN stock_remaining IS NULL THEN NULL
                    WHEN stock_remaining - ? < 0 THEN 0
                    ELSE stock_remaining - ?
-                 END
+                 END,
+                 row_version = row_version + 1,
+                 updated_at = ?
                  WHERE id = ?`,
-                [item.quantity, item.quantity, item.variant_id]
+                [item.quantity, item.quantity, nowIso, item.variant_id]
               );
+              stockTouched = true;
             }
+          }
+
+          if (stockTouched) {
+            catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
           }
         }
       }
     } else if (params.eventType === 'payment.failed' && params.razorpayOrderId) {
       const orderRow = await tx.queryOne<{ id: string; order_number: string }>(
-        `SELECT id, order_number FROM orders WHERE razorpay_order_id = ?`,
+        `SELECT id, order_number FROM orders WHERE razorpay_order_id = ?${forUpdateClause()}`,
         [params.razorpayOrderId]
       );
 
@@ -1516,12 +1874,12 @@ export async function processRazorpayWebhookEvent(params: {
     } else if (params.eventType === 'refund.processed') {
       const orderRow = params.razorpayOrderId
         ? await tx.queryOne<{ id: string; order_number: string }>(
-            `SELECT id, order_number FROM orders WHERE razorpay_order_id = ?`,
+            `SELECT id, order_number FROM orders WHERE razorpay_order_id = ?${forUpdateClause()}`,
             [params.razorpayOrderId]
           )
         : params.razorpayPaymentId
           ? await tx.queryOne<{ id: string; order_number: string }>(
-              `SELECT id, order_number FROM orders WHERE razorpay_payment_id = ?`,
+              `SELECT id, order_number FROM orders WHERE razorpay_payment_id = ?${forUpdateClause()}`,
               [params.razorpayPaymentId]
             )
           : null;
@@ -1539,34 +1897,100 @@ export async function processRazorpayWebhookEvent(params: {
       }
     }
 
-    return { deduplicated: false, updatedOrderNumber };
+    return { deduplicated: false, updatedOrderNumber, catalogVersion };
   });
 }
 
 export async function toggleProductAvailability(
   productId: string,
-  isAvailable: boolean
-): Promise<Product | null> {
-  const exec = await getRootExecutor();
-  const res = await exec.execute(`UPDATE products SET is_available = ? WHERE id = ?`, [
-    toSqlBool(isAvailable),
-    productId,
-  ]);
-  if (res.rowCount === 0) return null;
-  const all = await listProducts({ includeUnavailable: true });
-  return all.find((p) => p.id === productId) ?? null;
+  isAvailable: boolean,
+  expectedVersion?: number
+): Promise<{ product: Product; catalogVersion: number } | null> {
+  return withTransaction(async (tx) => {
+    const existing = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM products WHERE id = ?${forUpdateClause()}`,
+      [productId]
+    );
+    if (!existing) return null;
+
+    const currentRowVersion = Number(existing.row_version ?? 1);
+    if (expectedVersion !== undefined && expectedVersion !== currentRowVersion) {
+      throw new ConcurrencyConflictError(
+        'Product availability was modified by another session. Reloaded latest status.',
+        currentRowVersion
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextRowVersion = currentRowVersion + 1;
+    await tx.execute(
+      `UPDATE products
+       SET is_available = ?, row_version = ?, updated_at = ?
+       WHERE id = ?`,
+      [toSqlBool(isAvailable), nextRowVersion, nowIso, productId]
+    );
+
+    const catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
+    const variantRows = await tx.query<Record<string, unknown>>(
+      `SELECT * FROM product_variants WHERE product_id = ? ORDER BY price_paise ASC`,
+      [productId]
+    );
+
+    return {
+      product: mapProductRow(
+        {
+          ...existing,
+          is_available: toSqlBool(isAvailable),
+          row_version: nextRowVersion,
+          updated_at: nowIso,
+        },
+        variantRows.map(mapVariantRow)
+      ),
+      catalogVersion,
+    };
+  });
 }
 
 export async function updateVariantStock(
   variantId: string,
-  stockRemaining: number | null
-): Promise<boolean> {
-  const exec = await getRootExecutor();
-  const res = await exec.execute(
-    `UPDATE product_variants SET stock_remaining = ?, updated_at = ? WHERE id = ?`,
-    [stockRemaining, new Date().toISOString(), variantId]
-  );
-  return res.rowCount > 0;
+  stockRemaining: number | null,
+  expectedVersion?: number
+): Promise<{ variant: ProductVariant; catalogVersion: number } | null> {
+  return withTransaction(async (tx) => {
+    const existing = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM product_variants WHERE id = ?${forUpdateClause()}`,
+      [variantId]
+    );
+    if (!existing) return null;
+
+    const currentRowVersion = Number(existing.row_version ?? 1);
+    if (expectedVersion !== undefined && expectedVersion !== currentRowVersion) {
+      throw new ConcurrencyConflictError(
+        'Variant stock was modified by another session. Reloaded latest stock.',
+        currentRowVersion
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextRowVersion = currentRowVersion + 1;
+    await tx.execute(
+      `UPDATE product_variants
+       SET stock_remaining = ?, row_version = ?, updated_at = ?
+       WHERE id = ?`,
+      [stockRemaining, nextRowVersion, nowIso, variantId]
+    );
+
+    const catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
+    return {
+      variant: mapVariantRow({
+        ...existing,
+        stock_remaining: stockRemaining,
+        row_version: nextRowVersion,
+        updated_at: nowIso,
+      }),
+      catalogVersion,
+    };
+  });
 }
 
 export interface CreateProductInput {
@@ -1587,7 +2011,9 @@ export interface CreateProductInput {
   }>;
 }
 
-export async function createProduct(input: CreateProductInput): Promise<Product> {
+export async function createProduct(
+  input: CreateProductInput
+): Promise<{ product: Product; catalogVersion: number }> {
   const id = `prod-${crypto.randomUUID().slice(0, 8)}`;
   const slugBase = input.name
     .toLowerCase()
@@ -1597,13 +2023,13 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
   const slug = `${slugBase}-${crypto.randomBytes(2).toString('hex')}`;
   const nowIso = new Date().toISOString();
 
-  await withTransaction(async (tx) => {
+  return withTransaction(async (tx) => {
     await tx.execute(
       `INSERT INTO products (
         id, slug, name, description, category, image_url,
         is_eggless_available, is_vegan, is_gluten_free,
-        lead_time_hours, is_available, is_featured, tasting_notes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        lead_time_hours, is_available, is_featured, tasting_notes, row_version, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       [
         id,
         slug,
@@ -1619,13 +2045,14 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
         toSqlBool(false),
         input.tastingNotes,
         nowIso,
+        nowIso,
       ]
     );
 
     for (const v of input.variants) {
       await tx.execute(
-        `INSERT INTO product_variants (id, product_id, label, price_paise, tax_rate_bps, stock_remaining, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO product_variants (id, product_id, label, price_paise, tax_rate_bps, stock_remaining, row_version, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
         [
           `var-${crypto.randomUUID().slice(0, 8)}`,
           id,
@@ -1637,18 +2064,25 @@ export async function createProduct(input: CreateProductInput): Promise<Product>
         ]
       );
     }
-  });
 
-  const all = await listProducts({ includeUnavailable: true });
-  const created = all.find((p) => p.id === id);
-  if (!created) throw new Error('Failed to load newly created product.');
-  return created;
+    const catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
+    const created = await getProductByIdTx(tx, id);
+    if (!created) throw new Error('Failed to load newly created product.');
+    return { product: created, catalogVersion };
+  });
 }
 
-export async function deleteProduct(productId: string): Promise<boolean> {
-  const exec = await getRootExecutor();
-  const res = await exec.execute(`DELETE FROM products WHERE id = ?`, [productId]);
-  return res.rowCount > 0;
+export async function deleteProduct(
+  productId: string
+): Promise<{ deleted: boolean; catalogVersion: number | null }> {
+  return withTransaction(async (tx) => {
+    const res = await tx.execute(`DELETE FROM products WHERE id = ?`, [productId]);
+    if (res.rowCount === 0) {
+      return { deleted: false, catalogVersion: null };
+    }
+    const catalogVersion = await incrementCatalogVersionTx(tx, new Date().toISOString());
+    return { deleted: true, catalogVersion };
+  });
 }
 
 export async function getAdminSetting(key: string): Promise<string | null> {
