@@ -319,10 +319,10 @@ export function App() {
             aria-label={`View bag with ${cartItemCount} items, subtotal ${formatINR(
               bagPreviewPricing.taxablePaise
             )}`}
-            className="flex w-full items-center justify-between gap-4 rounded-xl bg-[#2C1E1A] px-4 py-3 text-[#FAF7F2] shadow-xl ring-1 ring-[#FAF7F2]/12 transition-colors duration-150 hover:bg-[#B85D3B] active:scale-[0.99] sm:w-auto sm:min-w-[300px] sm:px-5 cursor-pointer"
+            className="flex h-[52px] w-full items-center justify-between gap-4 rounded-2xl bg-[#2C1E1A] px-4 text-[#FAF7F2] shadow-xl ring-1 ring-[#FAF7F2]/12 transition-colors duration-150 hover:bg-[#B85D3B] active:scale-[0.98] sm:h-auto sm:w-auto sm:min-w-[300px] sm:rounded-xl sm:px-5 sm:py-3 cursor-pointer"
           >
             <div className="flex items-center gap-3 text-left">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#B85D3B] text-xs font-bold text-[#FAF7F2] tabular-nums">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#B85D3B] text-xs font-bold text-[#FAF7F2] tabular-nums sm:rounded-lg">
                 {cartItemCount}
               </span>
               <div className="leading-tight">

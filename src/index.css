@@ -24,6 +24,20 @@
     color: var(--color-espresso);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
   }
 
   h1, h2, h3, .font-serif-editorial {
@@ -60,7 +74,7 @@
 /* Lag-free virtualization for large product menus */
 .product-card-perf {
   content-visibility: auto;
-  contain-intrinsic-size: 1px 144px;
+  contain-intrinsic-size: 1px 136px;
 }
 
 @media (min-width: 640px) {
@@ -77,4 +91,9 @@
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+.sheet-scroll {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }

@@ -64,10 +64,14 @@ export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps)
   const supportsCustomInscription =
     product.category === 'cool_cakes' || product.category === 'cakes';
 
-  const renderActionControl = () => {
+  const renderActionControl = (mobileCompact = false) => {
     if (allOutOfStock || activeVariantOut || !activeVariant) {
       return (
-        <span className="rounded-lg border border-[#2C1E1A]/15 px-3 py-1.5 text-[11px] font-semibold text-[#6A5850]">
+        <span
+          className={`inline-flex items-center justify-center rounded-xl border border-[#2C1E1A]/15 bg-[#FAF7F2] px-3 text-[11px] font-semibold text-[#6A5850] ${
+            mobileCompact ? 'h-9 w-full' : 'py-1.5'
+          }`}
+        >
           Sold Out
         </span>
       );
@@ -76,7 +80,9 @@ export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps)
     if (qtyInCart > 0 && cartLine) {
       return (
         <div
-          className="inline-flex h-9 items-center overflow-hidden rounded-lg border border-[#B85D3B] bg-[#B85D3B] text-[#FAF7F2]"
+          className={`inline-flex items-center justify-between overflow-hidden rounded-xl border border-[#B85D3B] bg-[#B85D3B] text-[#FAF7F2] shadow-xs sm:rounded-lg ${
+            mobileCompact ? 'h-9 w-full' : 'h-9'
+          }`}
           role="group"
           aria-label={`Quantity for ${product.name} ${activeVariant.label}`}
         >
@@ -84,18 +90,18 @@ export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps)
             type="button"
             aria-label={`Decrease quantity for ${product.name}`}
             onClick={() => updateQuantity(cartLine.key, -1)}
-            className="flex h-full w-8 items-center justify-center transition-colors hover:bg-[#9B4B2E] cursor-pointer"
+            className="flex h-full w-9 items-center justify-center transition-colors hover:bg-[#9B4B2E] active:bg-[#9B4B2E] cursor-pointer sm:w-8"
           >
             <Minus className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <span className="min-w-[1.75rem] text-center text-xs font-bold tabular-nums">
+          <span className="min-w-[1.5rem] text-center text-xs font-bold tabular-nums">
             {qtyInCart}
           </span>
           <button
             type="button"
             aria-label={`Increase quantity for ${product.name}`}
             onClick={() => updateQuantity(cartLine.key, 1)}
-            className="flex h-full w-8 items-center justify-center transition-colors hover:bg-[#9B4B2E] cursor-pointer"
+            className="flex h-full w-9 items-center justify-center transition-colors hover:bg-[#9B4B2E] active:bg-[#9B4B2E] cursor-pointer sm:w-8"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -108,7 +114,9 @@ export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps)
         type="button"
         onClick={() => onQuickAdd(product, activeVariant)}
         aria-label={`Add ${product.name} (${activeVariant.label}) to bag`}
-        className="inline-flex h-9 items-center justify-center gap-1 rounded-lg bg-[#B85D3B] px-4 text-xs font-semibold tracking-wide text-[#FAF7F2] transition-colors duration-150 hover:bg-[#9B4B2E] active:scale-[0.98] cursor-pointer whitespace-nowrap"
+        className={`inline-flex items-center justify-center gap-1 rounded-xl bg-[#B85D3B] text-xs font-semibold tracking-wide text-[#FAF7F2] shadow-xs transition-colors duration-150 hover:bg-[#9B4B2E] active:scale-[0.98] cursor-pointer whitespace-nowrap sm:rounded-lg ${
+          mobileCompact ? 'h-9 w-full px-3' : 'h-9 px-4'
+        }`}
       >
         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
         <span>Add</span>
@@ -117,45 +125,15 @@ export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps)
   };
 
   return (
-    <article className="product-card-perf group border-b border-[#2C1E1A]/10 pb-5 sm:border-b-0 sm:pb-0 sm:flex sm:flex-col sm:bg-[#FAF7F2]">
-      {/* MOBILE HORIZONTAL ORDERING CARD (< sm): crisp thumbnail + instant size toggle + thumb-friendly + Add / stepper */}
-      <div className="flex gap-3.5 sm:hidden">
-        <button
-          type="button"
-          onClick={() => onSelect(product)}
-          aria-label={`Customize ${product.name}`}
-          className="relative h-28 w-24 shrink-0 overflow-hidden rounded-xl bg-[#F3EDE3] text-left cursor-pointer"
-        >
-          {!imgFailed ? (
-            <img
-              src={resolveProductImage(product.imageUrl)}
-              alt={product.name}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className={`h-full w-full object-cover ${
-                allOutOfStock ? 'opacity-65 grayscale-[35%]' : ''
-              }`}
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center bg-[#EFE8DC] p-2 text-center">
-              <span className="font-serif-editorial text-xs text-[#2C1E1A]">{product.name}</span>
-            </div>
-          )}
-          {allOutOfStock && (
-            <div className="absolute inset-x-0 bottom-0 bg-[#2C1E1A]/80 px-1.5 py-1 text-center text-[10px] font-semibold text-[#FAF7F2]">
-              Sold Out
-            </div>
-          )}
-        </button>
-
+    <article className="product-card-perf group rounded-2xl border border-[#2C1E1A]/8 bg-white p-3 shadow-[0_1px_2px_rgba(44,30,26,0.03)] sm:rounded-none sm:border-0 sm:bg-[#FAF7F2] sm:p-0 sm:shadow-none sm:flex sm:flex-col">
+      {/* MOBILE THUMB-FIRST ORDERING CARD (< sm): info left + appetizing square thumbnail & anchored Add/stepper on right thumb edge */}
+      <div className="flex items-start gap-3 sm:hidden">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex items-center gap-1.5 text-[11px] text-[#6A5850]">
             {/* Classic Indian Veg / Non-Veg dietary square marker */}
             <span
               aria-hidden="true"
-              className={`inline-flex h-3 w-3 shrink-0 items-center justify-center rounded-[2px] border ${
+              className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
                 isVeg ? 'border-[#4F614C]' : 'border-[#A63A24]'
               }`}
             >
@@ -172,7 +150,7 @@ export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps)
             <span className="truncate">{categoryShort}</span>
           </div>
 
-          <h3 className="mt-1 font-serif-editorial text-base font-semibold leading-snug text-[#2C1E1A]">
+          <h3 className="mt-1 font-serif-editorial text-[16px] font-semibold leading-snug text-[#2C1E1A]">
             <button
               type="button"
               onClick={() => onSelect(product)}
@@ -182,59 +160,98 @@ export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps)
             </button>
           </h3>
 
-          <p className="mt-0.5 line-clamp-1 text-xs text-[#6A5850]">{product.description}</p>
+          <div className="mt-1 flex items-baseline gap-2">
+            <p className="text-[15px] font-bold text-[#2C1E1A] tabular-nums leading-none">
+              {formatINR(netPricePaise)}
+            </p>
+            {product.variants.length === 1 && activeVariant?.label && activeVariant.label !== 'Standard' && (
+              <span className="text-[11px] text-[#6A5850]">{activeVariant.label}</span>
+            )}
+          </div>
 
-          {product.variants.length > 1 && (
-            <div
-              className="mt-2 flex flex-wrap gap-1.5"
-              role="group"
-              aria-label={`Sizes for ${product.name}`}
-            >
-              {product.variants.map((variant) => {
-                const selected = activeVariant?.id === variant.id;
-                const variantOut = variant.stockRemaining !== null && variant.stockRemaining <= 0;
-                return (
-                  <button
-                    key={variant.id}
-                    type="button"
-                    disabled={variantOut}
-                    onClick={() => setActiveVariantId(variant.id)}
-                    className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      variantOut
-                        ? 'border-[#2C1E1A]/10 text-[#6A5850]/50 line-through cursor-not-allowed'
-                        : selected
-                          ? 'border-[#2C1E1A] bg-[#2C1E1A] text-[#FAF7F2] cursor-pointer'
-                          : 'border-[#2C1E1A]/20 bg-white text-[#2C1E1A] cursor-pointer'
-                    }`}
-                  >
-                    {variant.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#6A5850]">
+            {product.description}
+          </p>
 
-          <div className="mt-auto flex items-end justify-between gap-2 pt-2.5">
-            <div className="min-w-0">
-              <p className="text-base font-bold text-[#2C1E1A] tabular-nums leading-none">
-                {formatINR(netPricePaise)}
-              </p>
-              {product.variants.length === 1 && activeVariant?.label && activeVariant.label !== 'Standard' && (
-                <p className="mt-1 text-[10px] text-[#6A5850]">{activeVariant.label}</p>
+          {(product.variants.length > 1 || (supportsCustomInscription && !allOutOfStock)) && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {product.variants.length > 1 && (
+                <div
+                  className="flex flex-wrap gap-1.5"
+                  role="group"
+                  aria-label={`Sizes for ${product.name}`}
+                >
+                  {product.variants.map((variant) => {
+                    const selected = activeVariant?.id === variant.id;
+                    const variantOut = variant.stockRemaining !== null && variant.stockRemaining <= 0;
+                    return (
+                      <button
+                        key={variant.id}
+                        type="button"
+                        disabled={variantOut}
+                        onClick={() => setActiveVariantId(variant.id)}
+                        className={`min-h-[32px] rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                          variantOut
+                            ? 'border-[#2C1E1A]/10 text-[#6A5850]/50 line-through cursor-not-allowed'
+                            : selected
+                              ? 'border-[#2C1E1A] bg-[#2C1E1A] text-[#FAF7F2] cursor-pointer'
+                              : 'border-[#2C1E1A]/18 bg-[#FAF7F2] text-[#2C1E1A] cursor-pointer'
+                        }`}
+                      >
+                        {variant.label}
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-            </div>
-            <div className="flex flex-col items-end gap-1 shrink-0">
-              {renderActionControl()}
+
               {supportsCustomInscription && !allOutOfStock && (
                 <button
                   type="button"
                   onClick={() => onSelect(product)}
-                  className="text-[10px] font-medium text-[#6A5850] underline decoration-[#2C1E1A]/25 underline-offset-2 cursor-pointer"
+                  className="min-h-[32px] rounded-lg border border-dashed border-[#B85D3B]/45 bg-[#B85D3B]/[0.05] px-2.5 py-1 text-[11px] font-semibold text-[#B85D3B] cursor-pointer whitespace-nowrap"
                 >
                   + Cake Note
                 </button>
               )}
             </div>
+          )}
+        </div>
+
+        {/* Right Thumb Column: square photo + anchored Add / Stepper */}
+        <div className="flex w-[108px] shrink-0 flex-col items-center">
+          <button
+            type="button"
+            onClick={() => onSelect(product)}
+            aria-label={`Customize ${product.name}`}
+            className="relative h-[104px] w-[108px] overflow-hidden rounded-xl bg-[#F3EDE3] text-left cursor-pointer"
+          >
+            {!imgFailed ? (
+              <img
+                src={resolveProductImage(product.imageUrl)}
+                alt={product.name}
+                loading="lazy"
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onError={() => setImgFailed(true)}
+                className={`h-full w-full object-cover ${
+                  allOutOfStock ? 'opacity-65 grayscale-[35%]' : ''
+                }`}
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center bg-[#EFE8DC] p-2 text-center">
+                <span className="font-serif-editorial text-xs text-[#2C1E1A]">{product.name}</span>
+              </div>
+            )}
+            {allOutOfStock && (
+              <div className="absolute inset-x-0 bottom-0 bg-[#2C1E1A]/80 px-1.5 py-1 text-center text-[10px] font-semibold text-[#FAF7F2]">
+                Sold Out
+              </div>
+            )}
+          </button>
+
+          <div className="-mt-3.5 z-10 w-[96px]">
+            {renderActionControl(true)}
           </div>
         </div>
       </div>

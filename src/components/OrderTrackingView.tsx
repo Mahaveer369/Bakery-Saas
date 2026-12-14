@@ -117,7 +117,7 @@ export function OrderTrackingView({
           Enter your order number to check live payment confirmation, kitchen baking stage, and order receipt.
         </p>
 
-        <form onSubmit={handleLookup} className="mt-6 flex flex-col gap-3 sm:flex-row">
+        <form onSubmit={handleLookup} className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:gap-3">
           <div className="relative flex-1">
             <Search
               className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
@@ -132,7 +132,7 @@ export function OrderTrackingView({
                 setActiveToken('');
               }}
               placeholder="e.g., BAK-2026-0041"
-              className="h-11 w-full border border-[#2C1E1A]/20 bg-white pl-10 pr-4 font-mono text-sm uppercase text-[#2C1E1A] placeholder:font-sans placeholder:normal-case placeholder:text-[#6A5850]/65 focus:border-[#B85D3B] focus:outline-none"
+              className="h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white pl-10 pr-4 font-mono text-base uppercase text-[#2C1E1A] placeholder:font-sans placeholder:normal-case placeholder:text-[#6A5850]/65 focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
             />
           </div>
 
@@ -143,14 +143,14 @@ export function OrderTrackingView({
               value={contactInput}
               onChange={(e) => setContactInput(e.target.value)}
               placeholder="Checkout email or 10-digit phone"
-              className="h-11 border border-[#2C1E1A]/20 bg-white px-3.5 text-sm text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:w-64"
+              className="h-12 rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:w-64 sm:rounded-lg sm:text-sm"
             />
           )}
 
           <button
             type="submit"
             disabled={loading}
-            className="h-11 bg-[#B85D3B] px-6 text-sm font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] cursor-pointer whitespace-nowrap"
+            className="h-12 rounded-xl bg-[#B85D3B] px-6 text-sm font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] active:scale-[0.98] cursor-pointer whitespace-nowrap sm:h-11 sm:rounded-lg"
           >
             {loading ? 'Checking...' : 'Track Order'}
           </button>

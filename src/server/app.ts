@@ -478,7 +478,7 @@ export function createApiApp(): express.Express {
         // Offload public storefront catalog traffic to Vercel Edge CDN to eliminate serverless & DB pressure
         res.setHeader(
           'Cache-Control',
-          'public, max-age=15, s-maxage=60, stale-while-revalidate=300'
+          'public, max-age=30, s-maxage=120, stale-while-revalidate=600'
         );
       }
       res.json({ products, version });
