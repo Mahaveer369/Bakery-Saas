@@ -467,11 +467,20 @@ export function createApiApp(): express.Express {
       const category = typeof req.query.category === 'string' ? req.query.category : undefined;
       const dietary = typeof req.query.dietary === 'string' ? req.query.dietary : undefined;
       const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const bypassCache = req.query.fresh === '1';
       const [products, version] = await Promise.all([
         listProducts({ category, dietary, search, includeUnavailable: true }),
         getCatalogVersion(),
       ]);
-      res.setHeader('Cache-Control', 'no-store');
+      if (bypassCache) {
+        res.setHeader('Cache-Control', 'no-store');
+      } else {
+        // Offload public storefront catalog traffic to Vercel Edge CDN to eliminate serverless & DB pressure
+        res.setHeader(
+          'Cache-Control',
+          'public, max-age=15, s-maxage=60, stale-while-revalidate=300'
+        );
+      }
       res.json({ products, version });
     } catch (error) {
       sendRouteError(res, error, 'Unable to load bakery menu.');

@@ -139,7 +139,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
         fetch(`/api/admin/orders?includeUnpaid=${includeUnpaid ? 'true' : 'false'}`, {
           headers: { Authorization: `Bearer ${adminToken}` },
         }),
-        fetch('/api/products', { cache: 'no-store' }),
+        fetch('/api/products?fresh=1', { cache: 'no-store' }),
         fetch('/api/admin/pricing/audit', {
           headers: { Authorization: `Bearer ${adminToken}` },
         }),

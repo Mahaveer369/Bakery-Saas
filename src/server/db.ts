@@ -447,51 +447,66 @@ async function seedCatalogAndOptionalDemoOrders(exec: SqlExecutor): Promise<void
       await exec.execute(`UPDATE product_variants SET tax_rate_bps = 0`);
     } else {
       const baseTime = Date.now();
+      const productPlaceholders: string[] = [];
+      const productParams: unknown[] = [];
+      const variantPlaceholders: string[] = [];
+      const variantParams: unknown[] = [];
+
       for (let idx = 0; idx < FULL_PDF_MENU.length; idx++) {
         const product = FULL_PDF_MENU[idx];
         const createdIso = new Date(baseTime + idx).toISOString();
+        productPlaceholders.push('(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        productParams.push(
+          product.id,
+          product.slug,
+          product.name,
+          product.description,
+          product.category,
+          product.imageUrl,
+          toSqlBool(product.isEgglessAvailable),
+          toSqlBool(product.isVegan),
+          toSqlBool(product.isGlutenFree),
+          product.leadTimeHours,
+          toSqlBool(true),
+          toSqlBool(Boolean(product.isFeatured)),
+          product.tastingNotes,
+          createdIso
+        );
+
+        for (const variant of product.variants) {
+          variantPlaceholders.push('(?, ?, ?, ?, ?, ?, ?)');
+          variantParams.push(
+            variant.id,
+            product.id,
+            variant.label,
+            variant.pricePaise,
+            variant.taxRateBps,
+            variant.stockRemaining,
+            nowIso
+          );
+        }
+      }
+
+      if (productPlaceholders.length > 0) {
         await exec.execute(
           `INSERT INTO products (
             id, slug, name, description, category, image_url,
             is_eggless_available, is_vegan, is_gluten_free,
             lead_time_hours, is_available, is_featured, tasting_notes, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES ${productPlaceholders.join(', ')}
           ON CONFLICT (id) DO NOTHING`,
-          [
-            product.id,
-            product.slug,
-            product.name,
-            product.description,
-            product.category,
-            product.imageUrl,
-            toSqlBool(product.isEgglessAvailable),
-            toSqlBool(product.isVegan),
-            toSqlBool(product.isGlutenFree),
-            product.leadTimeHours,
-            toSqlBool(true),
-            toSqlBool(Boolean(product.isFeatured)),
-            product.tastingNotes,
-            createdIso,
-          ]
+          productParams
         );
+      }
 
-        for (const variant of product.variants) {
-          await exec.execute(
-            `INSERT INTO product_variants (
-              id, product_id, label, price_paise, tax_rate_bps, stock_remaining, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (id) DO NOTHING`,
-            [
-              variant.id,
-              product.id,
-              variant.label,
-              variant.pricePaise,
-              variant.taxRateBps,
-              variant.stockRemaining,
-              nowIso,
-            ]
-          );
-        }
+      if (variantPlaceholders.length > 0) {
+        await exec.execute(
+          `INSERT INTO product_variants (
+            id, product_id, label, price_paise, tax_rate_bps, stock_remaining, updated_at
+          ) VALUES ${variantPlaceholders.join(', ')}
+          ON CONFLICT (id) DO NOTHING`,
+          variantParams
+        );
       }
     }
 
@@ -702,15 +717,26 @@ export async function ensureDbReady(): Promise<void> {
 
     if (resolved.mode === 'postgres') {
       const pool = await getPgPool(resolved.connectionString!);
+
+      // Fast path: 1 lightweight read skips DDL + advisory lock on every cold start after initial seed
+      try {
+        const check = await pool.query<{ value: string }>(
+          `SELECT value FROM admin_settings WHERE key = 'catalog_seed_version' LIMIT 1`
+        );
+        if (check.rows[0]?.value === CATALOG_SEED_VERSION) {
+          return;
+        }
+      } catch {
+        // Fresh database without tables yet -> proceed to atomic schema bootstrap below
+      }
+
       const client = await pool.connect();
       try {
         // Use transaction-scoped pg_advisory_xact_lock inside BEGIN/COMMIT so it is 100% compatible
         // with Supabase Supavisor Transaction Pooler (port 6543) and auto-releases on commit/rollback.
         await client.query('BEGIN');
         await client.query('SELECT pg_advisory_xact_lock(84396408)');
-        for (const stmt of POSTGRES_SCHEMA_STATEMENTS) {
-          await client.query(stmt);
-        }
+        await client.query(POSTGRES_SCHEMA_STATEMENTS.join(';\n'));
         await seedCatalogAndOptionalDemoOrders(makePgExecutor(client));
         await client.query('COMMIT');
       } catch (err) {

@@ -9,6 +9,7 @@ import { OrderTrackingView } from './components/OrderTrackingView';
 import { ProductCustomizerModal } from './components/ProductCustomizerModal';
 import { StorefrontView } from './components/StorefrontView';
 import { calculateOrderPricing, formatINR, SHOP_INFO } from './lib/pricing';
+import { INITIAL_STATIC_CATALOG } from './lib/staticCatalog';
 import type { Product, ProductVariant } from './lib/types';
 import { useCartStore } from './store/useCartStore';
 
@@ -21,8 +22,8 @@ export function App() {
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
   const [activeView, setActiveView] = useState<AppView>('storefront');
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loadingProducts, setLoadingProducts] = useState(true);
+  const [products, setProducts] = useState<Product[]>(() => INITIAL_STATIC_CATALOG);
+  const [loadingProducts, setLoadingProducts] = useState(false);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [liveSyncBanner, setLiveSyncBanner] = useState<string | null>(null);
@@ -30,6 +31,7 @@ export function App() {
   const [trackedOrderNumber, setTrackedOrderNumber] = useState('');
   const [trackedToken, setTrackedToken] = useState('');
   const lastCatalogVersionRef = useRef<number | null>(null);
+  const lastFetchedAtRef = useRef<number>(0);
 
   const { items, isDrawerOpen, fulfillmentType, promoCode, openDrawer, addItem } = useCartStore();
   const cartItemCount = items.reduce((sum, item) => sum + item.quantity, 0);
@@ -74,42 +76,48 @@ export function App() {
     ? products.find((p) => p.id === selectedProductId) ?? null
     : null;
 
-  const fetchCatalog = useCallback(async (options?: { silent?: boolean }) => {
+  const fetchCatalog = useCallback(async (options?: { silent?: boolean; fresh?: boolean }) => {
     if (!options?.silent) {
       setLoadingProducts(true);
     }
     setProductsError(null);
     try {
-      const resp = await fetch('/api/products', { cache: 'no-store' });
-      if (!resp.ok) throw new Error('Unable to fetch daily bake menu.');
+      const url = options?.fresh ? '/api/products?fresh=1' : '/api/products';
+      const resp = await fetch(url, options?.fresh ? { cache: 'no-store' } : undefined);
+      if (!resp.ok) throw new Error('Unable to fetch live menu.');
       const data = (await resp.json()) as { products: Product[]; version?: number };
       const freshProducts = data.products ?? [];
-      if (typeof data.version === 'number') {
-        lastCatalogVersionRef.current = data.version;
+      if (freshProducts.length > 0) {
+        if (typeof data.version === 'number') {
+          lastCatalogVersionRef.current = data.version;
+        }
+        lastFetchedAtRef.current = Date.now();
+        setProducts(freshProducts);
+        useCartStore.getState().syncCatalogPrices(freshProducts);
       }
-      setProducts(freshProducts);
-      useCartStore.getState().syncCatalogPrices(freshProducts);
-    } catch (err) {
-      if (!options?.silent) {
-        setProductsError(err instanceof Error ? err.message : 'Unable to load menu.');
+    } catch {
+      // Keep bundled catalog visible smoothly even if remote API is waking up
+      if (!options?.silent && products.length === 0) {
+        setProductsError('Unable to load menu right now.');
       }
     } finally {
       if (!options?.silent) {
         setLoadingProducts(false);
       }
     }
-  }, []);
+  }, [products.length]);
 
+  // Silently sync live Supabase rates/stock once on mount (UI already displays all 84 items immediately)
   useEffect(() => {
-    void fetchCatalog();
+    void fetchCatalog({ silent: true });
   }, [fetchCatalog]);
 
-  // Hybrid live menu sync: SSE on persistent Node servers + lightweight version check on Vercel serverless
+  // Zero-pressure live sync:
+  // - On local persistent Node (localhost), use instant SSE push.
+  // - On Vercel production, avoid background polling timers and only re-check when returning to the tab after 2+ minutes.
   useEffect(() => {
     let hideTimer: number | undefined;
-    let pollTimer: number | undefined;
     let source: EventSource | null = null;
-    let cancelled = false;
 
     const showBanner = (notice: string) => {
       setLiveSyncBanner(notice);
@@ -117,58 +125,15 @@ export function App() {
       hideTimer = window.setTimeout(() => setLiveSyncBanner(null), 5000);
     };
 
-    const checkVersionAndRefresh = async () => {
-      if (cancelled || document.visibilityState === 'hidden') return;
-      try {
-        const resp = await fetch('/api/menu-version', { cache: 'no-store' });
-        if (!resp.ok) return;
-        const data = (await resp.json()) as { version?: number };
-        if (
-          typeof data.version === 'number' &&
-          lastCatalogVersionRef.current !== null &&
-          data.version > lastCatalogVersionRef.current
-        ) {
-          lastCatalogVersionRef.current = data.version;
-          await fetchCatalog({ silent: true });
-          showBanner('Daily rates and stock refreshed');
-        }
-      } catch {
-        // Ignore transient offline errors during background check
-      }
-    };
+    const isLocalPersistentServer =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
-    const startPollingFallback = () => {
-      if (pollTimer !== undefined) return;
-      pollTimer = window.setInterval(() => {
-        void checkVersionAndRefresh();
-      }, 20000);
-    };
-
-    if (typeof EventSource !== 'undefined') {
+    if (isLocalPersistentServer && typeof EventSource !== 'undefined') {
       source = new EventSource('/api/events/menu');
 
-      const handleConnected = (event: MessageEvent) => {
-        try {
-          const parsed = JSON.parse(String(event.data || '{}')) as {
-            mode?: string;
-            version?: number;
-          };
-          if (typeof parsed.version === 'number' && lastCatalogVersionRef.current === null) {
-            lastCatalogVersionRef.current = parsed.version;
-          }
-          // In serverless deployments (Vercel), close EventSource cleanly and poll /api/menu-version
-          if (parsed.mode === 'poll') {
-            source?.close();
-            source = null;
-            startPollingFallback();
-          }
-        } catch {
-          // Ignore malformed payloads
-        }
-      };
-
       const handleMenuUpdate = (event: MessageEvent) => {
-        void fetchCatalog({ silent: true });
+        void fetchCatalog({ silent: true, fresh: true });
         try {
           const parsed = JSON.parse(String(event.data || '{}')) as {
             summary?: string;
@@ -185,26 +150,22 @@ export function App() {
         }
       };
 
-      source.addEventListener('connected', handleConnected as EventListener);
       source.addEventListener('menu_updated', handleMenuUpdate as EventListener);
-    } else {
-      startPollingFallback();
     }
 
-    const onVisibilityOrFocus = () => {
+    const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        void checkVersionAndRefresh();
+        const elapsedMs = Date.now() - lastFetchedAtRef.current;
+        if (elapsedMs > 120_000) {
+          void fetchCatalog({ silent: true });
+        }
       }
     };
-    window.addEventListener('focus', onVisibilityOrFocus);
-    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      cancelled = true;
       window.clearTimeout(hideTimer);
-      if (pollTimer !== undefined) window.clearInterval(pollTimer);
-      window.removeEventListener('focus', onVisibilityOrFocus);
-      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       source?.close();
     };
   }, [fetchCatalog]);
@@ -246,7 +207,7 @@ export function App() {
     setTrackedOrderNumber(orderNumber);
     setTrackedToken(trackingToken);
     setActiveView('track');
-    void fetchCatalog({ silent: true });
+    void fetchCatalog({ silent: true, fresh: true });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -277,7 +238,7 @@ export function App() {
         </header>
 
         <main className="flex-1">
-          <KitchenAdminView onMenuChanged={() => void fetchCatalog({ silent: true })} />
+          <KitchenAdminView onMenuChanged={() => void fetchCatalog({ silent: true, fresh: true })} />
         </main>
       </div>
     );
