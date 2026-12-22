@@ -1,6 +1,20 @@
 @import "tailwindcss";
+@import "./storefront.css";
+@source not "../.taste-skill";
 
-@theme {
+@theme static {
+  /* Strawberry Whip. Darker ink tints keep small labels above 4.5:1. */
+  --color-whip: #FDE9EE;
+  --color-petal: #F7B7C9;
+  --color-rose: #EB6B8F;
+  --color-strawberry: #D44A74;
+  --color-ink: color-mix(in srgb, var(--color-strawberry) 37%, black);
+  --color-muted: color-mix(in srgb, var(--color-ink) 79%, var(--color-whip));
+  --color-berry: color-mix(in srgb, var(--color-strawberry) 66%, var(--color-ink));
+  --color-blush: color-mix(in srgb, var(--color-petal) 45%, var(--color-whip));
+  --color-paper: color-mix(in srgb, var(--color-whip) 38%, white);
+  --font-bake: "Anybody", "Familjen Grotesk", sans-serif;
+
   --color-alabaster: #FAF7F2;
   --color-alabaster-deep: #F3EDE3;
   --color-espresso: #2C1E1A;
@@ -66,20 +80,22 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-fade-up {
-    animation: none;
+  html { scroll-behavior: auto; }
+  .animate-fade-up, .shop *, .shop *::before, .shop *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }
 
 /* Lag-free virtualization for large product menus */
 .product-card-perf {
   content-visibility: auto;
-  contain-intrinsic-size: 1px 136px;
+  contain-intrinsic-size: auto 1px auto 240px;
 }
 
 @media (min-width: 640px) {
   .product-card-perf {
-    contain-intrinsic-size: 1px 456px;
+    contain-intrinsic-size: auto 1px auto 510px;
   }
 }
 

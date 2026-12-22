@@ -1,4 +1,5 @@
-import { PackageSearch, ShoppingBag } from 'lucide-react';
+import { useRef } from 'react';
+import { Menu, Phone, ShoppingBag } from 'lucide-react';
 import { SHOP_INFO } from '../lib/pricing';
 
 export type AppView = 'storefront' | 'checkout' | 'track';
@@ -10,87 +11,79 @@ interface HeaderProps {
   onOpenCart: () => void;
 }
 
-export function Header({
-  activeView,
-  cartItemCount,
-  onNavigate,
-  onOpenCart,
-}: HeaderProps) {
+export function Header({ activeView, cartItemCount, onNavigate, onOpenCart }: HeaderProps) {
+  const menu = useRef<HTMLElement>(null);
+  const navigate: HeaderProps['onNavigate'] = (view, sectionId) => {
+    menu.current?.hidePopover?.();
+    onNavigate(view, sectionId);
+  };
+  const links = (
+    <>
+      <button type="button" onClick={() => navigate('storefront', 'menu')}>
+        Menu
+      </button>
+      <button type="button" onClick={() => navigate('storefront', 'craft')}>
+        Visit Bakery
+      </button>
+      <button
+        type="button"
+        aria-current={activeView === 'track' ? 'page' : undefined}
+        onClick={() => navigate('track')}
+      >
+        Track Order
+      </button>
+    </>
+  );
   return (
-    <header className="sticky top-0 z-40 border-b border-[#2C1E1A]/10 bg-[#FAF7F2]/95 backdrop-blur-md shadow-[0_1px_0_rgba(44,30,26,0.04)]">
-      <div className="mx-auto flex h-[52px] max-w-6xl items-center justify-between gap-2 px-3.5 sm:h-16 sm:gap-8 sm:px-6 lg:px-8">
-        {/* Zone 1: Crisp Editorial Brand Wordmark */}
-        <button
-          type="button"
-          onClick={() => onNavigate('storefront')}
-          className="flex min-h-[44px] items-center text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#B85D3B] cursor-pointer min-w-0"
-        >
-          <span className="font-serif-editorial text-[19px] font-semibold leading-none tracking-tight text-[#2C1E1A] whitespace-nowrap truncate sm:text-2xl">
-            {SHOP_INFO.name}
-          </span>
+    <header className="shop-header">
+      <div className="bakery-width shop-nav">
+        <button type="button" className="shop-name" onClick={() => navigate('storefront')}>
+          <svg
+            viewBox="0 0 48 48"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M5 23 29 13Q41 16 43 25L42 40H6ZM6 24l37 1M6 33l36 1M6 26q5 8 10 0 5 8 10 0 5 8 10 0 4 7 7 0" />
+            <circle cx="24" cy="14" r="5" fill="var(--color-petal)" />
+            <path d="M24 10q0-6 7-7" />
+          </svg>
+          {SHOP_INFO.name}
         </button>
-
-        {/* Zone 2: Desktop Customer Navigation (Admin intentionally separated at /adminmama) */}
-        <nav
-          aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-8 text-sm font-medium text-[#6A5850]"
-        >
-          <button
-            type="button"
-            onClick={() => onNavigate('storefront', 'menu')}
-            className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors duration-150 cursor-pointer hover:text-[#2C1E1A] ${
-              activeView === 'storefront'
-                ? 'text-[#2C1E1A] border-b-2 border-[#B85D3B]'
-                : 'border-b-2 border-transparent'
-            }`}
-          >
-            Menu
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('storefront', 'craft')}
-            className="whitespace-nowrap shrink-0 pb-0.5 border-b-2 border-transparent transition-colors duration-150 cursor-pointer hover:text-[#2C1E1A] hover:border-[#2C1E1A]/25"
-          >
-            Visit Bakery
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('track')}
-            className={`whitespace-nowrap shrink-0 pb-0.5 transition-colors duration-150 cursor-pointer hover:text-[#2C1E1A] ${
-              activeView === 'track'
-                ? 'text-[#2C1E1A] border-b-2 border-[#B85D3B]'
-                : 'border-b-2 border-transparent'
-            }`}
-          >
-            Track Order
-          </button>
+        <nav aria-label="Primary navigation" className="wide-nav">
+          {links}
         </nav>
-
-        {/* Zone 3: Mobile Track shortcut + Bag CTA */}
-        <div className="flex items-center gap-1.5 shrink-0 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigate('track')}
-            aria-label="Track your order"
-            className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors md:hidden cursor-pointer whitespace-nowrap ${
-              activeView === 'track'
-                ? 'border-[#B85D3B] bg-[#B85D3B]/10 text-[#B85D3B]'
-                : 'border-[#2C1E1A]/15 bg-white text-[#2C1E1A] hover:border-[#2C1E1A]/40'
-            }`}
+        <div className="nav-actions">
+          <a
+            href={`tel:+91${SHOP_INFO.phoneRaw}`}
+            aria-label={`Call ${SHOP_INFO.name} at ${SHOP_INFO.phone}`}
           >
-            <PackageSearch className="h-4 w-4" aria-hidden="true" />
-            <span>Track</span>
-          </button>
-
+            <Phone size={17} />
+            <span>{SHOP_INFO.phone}</span>
+          </a>
           <button
             type="button"
+            className="bag-button"
             onClick={onOpenCart}
             aria-label={`Open shopping bag, ${cartItemCount} items`}
-            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#2C1E1A] px-3 text-xs font-semibold tracking-wide text-[#FAF7F2] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#B85D3B] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B85D3B] cursor-pointer sm:h-10 sm:gap-2 sm:rounded-lg sm:px-4 sm:text-sm"
           >
-            <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-            <span className="tabular-nums">Bag ({cartItemCount})</span>
+            <ShoppingBag size={18} />
+            <span>Bag ({cartItemCount})</span>
           </button>
+          <button
+            type="button"
+            className="nav-toggle"
+            popoverTarget="shop-links"
+            aria-label="Open navigation"
+          >
+            <Menu size={23} />
+          </button>
+          <nav ref={menu} id="shop-links" popover="auto" aria-label="Mobile navigation">
+            {links}
+          </nav>
         </div>
       </div>
     </header>

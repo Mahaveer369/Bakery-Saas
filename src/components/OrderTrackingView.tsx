@@ -108,19 +108,19 @@ export function OrderTrackingView({
 
   return (
     <section className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
-      <div className="border-b border-[#2C1E1A]/10 pb-8">
-        <p className="text-xs font-medium text-[#6A5850]">Live Bakehouse Status</p>
-        <h1 className="mt-1.5 font-serif-editorial text-3xl font-semibold text-[#2C1E1A] sm:text-4xl">
+      <div className="border-b border-ink/10 pb-8">
+        <p className="text-xs font-medium text-muted">Live Bakehouse Status</p>
+        <h1 className="mt-1.5 font-bake text-3xl font-semibold text-ink sm:text-4xl">
           Track Your Order
         </h1>
-        <p className="mt-2 text-sm text-[#6A5850]">
+        <p className="mt-2 text-sm text-muted">
           Enter your order number to check live payment confirmation, kitchen baking stage, and order receipt.
         </p>
 
         <form onSubmit={handleLookup} className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:gap-3">
           <div className="relative flex-1">
             <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
+              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
               aria-hidden="true"
             />
             <input
@@ -132,7 +132,7 @@ export function OrderTrackingView({
                 setActiveToken('');
               }}
               placeholder="e.g., BAK-2026-0041"
-              className="h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white pl-10 pr-4 font-mono text-base uppercase text-[#2C1E1A] placeholder:font-sans placeholder:normal-case placeholder:text-[#6A5850]/65 focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
+              className="h-12 w-full rounded-xl border border-ink/20 bg-paper pl-10 pr-4 font-mono text-base uppercase text-ink placeholder:font-sans placeholder:normal-case placeholder:text-muted/65 focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
             />
           </div>
 
@@ -143,20 +143,20 @@ export function OrderTrackingView({
               value={contactInput}
               onChange={(e) => setContactInput(e.target.value)}
               placeholder="Checkout email or 10-digit phone"
-              className="h-12 rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:w-64 sm:rounded-lg sm:text-sm"
+              className="h-12 rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink focus:border-berry focus:outline-none sm:h-11 sm:w-64 sm:rounded-lg sm:text-sm"
             />
           )}
 
           <button
             type="submit"
             disabled={loading}
-            className="h-12 rounded-xl bg-[#B85D3B] px-6 text-sm font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] active:scale-[0.98] cursor-pointer whitespace-nowrap sm:h-11 sm:rounded-lg"
+            className="h-12 rounded-xl bg-berry px-6 text-sm font-semibold text-whip transition-colors hover:bg-ink active:scale-[0.98] cursor-pointer whitespace-nowrap sm:h-11 sm:rounded-lg"
           >
             {loading ? 'Checking...' : 'Track Order'}
           </button>
         </form>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6A5850]">
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           <span>Sample active orders:</span>
           <button
             type="button"
@@ -165,7 +165,7 @@ export function OrderTrackingView({
               setActiveToken('');
               void fetchOrder('BAK-2026-0041');
             }}
-            className="font-mono text-[#2C1E1A] underline decoration-[#B85D3B]/60 underline-offset-4 hover:text-[#B85D3B] cursor-pointer"
+            className="font-mono text-ink underline decoration-berry/60 underline-offset-4 hover:text-berry cursor-pointer"
           >
             BAK-2026-0041
           </button>
@@ -177,14 +177,14 @@ export function OrderTrackingView({
               setActiveToken('');
               void fetchOrder('BAK-2026-0042');
             }}
-            className="font-mono text-[#2C1E1A] underline decoration-[#B85D3B]/60 underline-offset-4 hover:text-[#B85D3B] cursor-pointer"
+            className="font-mono text-ink underline decoration-berry/60 underline-offset-4 hover:text-berry cursor-pointer"
           >
             BAK-2026-0042
           </button>
         </div>
 
         {error && (
-          <p role="alert" className="mt-4 text-sm text-[#A63A24]">
+          <p role="alert" className="mt-4 text-sm text-berry">
             {error}
           </p>
         )}
@@ -196,16 +196,16 @@ export function OrderTrackingView({
           {/* Header & Refresh */}
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#6A5850]">
-                <span className="font-mono font-medium text-[#2C1E1A]">{order.orderNumber}</span>
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
+                <span className="font-mono font-medium text-ink">{order.orderNumber}</span>
                 <span aria-hidden="true">·</span>
                 <span
                   className={
                     order.paymentStatus === 'PAID'
-                      ? 'font-semibold text-[#4F614C]'
+                      ? 'font-semibold text-berry'
                       : order.paymentMethod === 'PAY_AT_PICKUP'
-                        ? 'font-semibold text-[#8A5A1A]'
-                        : 'font-semibold text-[#A63A24]'
+                        ? 'font-semibold text-berry'
+                        : 'font-semibold text-berry'
                   }
                 >
                   {order.paymentStatus === 'PAID'
@@ -219,14 +219,14 @@ export function OrderTrackingView({
                   {order.fulfillmentType === 'PICKUP' ? 'Bakehouse Pickup' : 'Chilled Delivery'}
                 </span>
               </div>
-              <h2 className="mt-1.5 font-serif-editorial text-2xl font-semibold text-[#2C1E1A]">
+              <h2 className="mt-1.5 font-bake text-2xl font-semibold text-ink">
                 {order.fulfillmentStatus === 'CANCELLED'
                   ? 'Order Cancelled & Refunded'
                   : `Status: ${TIMELINE_STEPS[currentIdx]?.label ?? order.fulfillmentStatus}`}
               </h2>
-              <p className="mt-1 text-sm text-[#6A5850]">
+              <p className="mt-1 text-sm text-muted">
                 Scheduled slot:{' '}
-                <span className="font-medium text-[#2C1E1A]">
+                <span className="font-medium text-ink">
                   {new Date(order.deliverySlot).toLocaleString('en-IN', {
                     weekday: 'short',
                     day: 'numeric',
@@ -241,7 +241,7 @@ export function OrderTrackingView({
             <button
               type="button"
               onClick={() => void fetchOrder(order.orderNumber, activeToken, contactInput)}
-              className="inline-flex items-center gap-2 border border-[#2C1E1A]/20 bg-white px-4 py-2 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
+              className="inline-flex items-center gap-2 border border-ink/20 bg-paper px-4 py-2 text-xs font-semibold text-ink hover:border-ink cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Refresh Status</span>
@@ -250,7 +250,7 @@ export function OrderTrackingView({
 
           {/* 5-Stage Kitchen Timeline */}
           {order.fulfillmentStatus !== 'CANCELLED' && (
-            <ol className="grid grid-cols-1 gap-4 border-y border-[#2C1E1A]/10 py-6 sm:grid-cols-5">
+            <ol className="grid grid-cols-1 gap-4 border-y border-ink/10 py-6 sm:grid-cols-5">
               {TIMELINE_STEPS.map((step, idx) => {
                 const isDone = idx < currentIdx;
                 const isCurrent = idx === currentIdx;
@@ -259,10 +259,10 @@ export function OrderTrackingView({
                     <div
                       className={`flex h-7 w-7 shrink-0 items-center justify-center text-xs font-semibold tabular-nums ${
                         isDone
-                          ? 'bg-[#4F614C] text-[#FAF7F2]'
+                          ? 'bg-berry text-whip'
                           : isCurrent
-                            ? 'bg-[#B85D3B] text-[#FAF7F2]'
-                            : 'border border-[#2C1E1A]/20 text-[#6A5850]'
+                            ? 'bg-berry text-whip'
+                            : 'border border-ink/20 text-muted'
                       }`}
                     >
                       {isDone ? <Check className="h-4 w-4" aria-hidden="true" /> : idx + 1}
@@ -270,12 +270,12 @@ export function OrderTrackingView({
                     <div>
                       <p
                         className={`text-xs font-semibold ${
-                          isCurrent || isDone ? 'text-[#2C1E1A]' : 'text-[#6A5850]'
+                          isCurrent || isDone ? 'text-ink' : 'text-muted'
                         }`}
                       >
                         {step.label}
                       </p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-[#6A5850]">{step.detail}</p>
+                      <p className="mt-0.5 text-[11px] leading-snug text-muted">{step.detail}</p>
                     </div>
                   </li>
                 );
@@ -286,34 +286,34 @@ export function OrderTrackingView({
           {/* Order Receipt & Items */}
           <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
             <div className="md:col-span-7">
-              <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+              <h3 className="font-bake text-lg font-semibold text-ink">
                 Baked Items
               </h3>
-              <ul className="mt-3 divide-y divide-[#2C1E1A]/10 border-t border-[#2C1E1A]/10">
+              <ul className="mt-3 divide-y divide-ink/10 border-t border-ink/10">
                 {order.items.map((item) => (
                   <li key={item.id} className="flex justify-between gap-4 py-3.5 text-sm">
                     <div>
-                      <p className="font-medium text-[#2C1E1A]">
+                      <p className="font-medium text-ink">
                         {item.quantity} × {item.productNameSnapshot}
                       </p>
-                      <p className="text-xs text-[#6A5850]">
+                      <p className="text-xs text-muted">
                         {item.variantLabelSnapshot} · {item.isEggless ? 'Eggless' : 'Classic'}
                       </p>
                       {item.customMessage && (
-                        <p className="mt-1 text-xs italic text-[#B85D3B]">
+                        <p className="mt-1 text-xs italic text-berry">
                           Inscription: “{item.customMessage}”
                         </p>
                       )}
                     </div>
-                    <span className="shrink-0 font-semibold text-[#2C1E1A] tabular-nums">
+                    <span className="shrink-0 font-semibold text-ink tabular-nums">
                       {formatINR(item.unitPricePaise * item.quantity)}
                     </span>
                   </li>
                 ))}
               </ul>
 
-              <div className="mt-4 border-t border-[#2C1E1A]/10 pt-4 text-xs text-[#6A5850]">
-                <p className="font-semibold text-[#2C1E1A]">Recipient</p>
+              <div className="mt-4 border-t border-ink/10 pt-4 text-xs text-muted">
+                <p className="font-semibold text-ink">Recipient</p>
                 <p className="mt-1">
                   {order.customerName} · {order.customerPhone} · {order.customerEmail}
                 </p>
@@ -331,19 +331,19 @@ export function OrderTrackingView({
               </div>
             </div>
 
-            <div className="rounded-xl border border-[#2C1E1A]/10 bg-[#F3EDE3]/60 p-5 md:col-span-5">
-              <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+            <div className="rounded-xl border border-ink/10 bg-blush/60 p-5 md:col-span-5">
+              <h3 className="font-bake text-lg font-semibold text-ink">
                 Order Summary
               </h3>
-              <dl className="mt-4 space-y-2 text-xs text-[#6A5850]">
+              <dl className="mt-4 space-y-2 text-xs text-muted">
                 <div className="flex justify-between">
                   <dt>Subtotal</dt>
-                  <dd className="text-[#2C1E1A] tabular-nums">
+                  <dd className="text-ink tabular-nums">
                     {formatINR(order.subtotalPaise, { showDecimals: true })}
                   </dd>
                 </div>
                 {order.discountPaise > 0 && (
-                  <div className="flex justify-between text-[#4F614C]">
+                  <div className="flex justify-between text-berry">
                     <dt>Promo ({order.promoCode})</dt>
                     <dd className="tabular-nums">
                       -{formatINR(order.discountPaise, { showDecimals: true })}
@@ -352,13 +352,13 @@ export function OrderTrackingView({
                 )}
                 <div className="flex justify-between">
                   <dt>Delivery Fee</dt>
-                  <dd className="text-[#2C1E1A] tabular-nums">
+                  <dd className="text-ink tabular-nums">
                     {order.deliveryFeePaise === 0
                       ? '₹0.00'
                       : formatINR(order.deliveryFeePaise, { showDecimals: true })}
                   </dd>
                 </div>
-                <div className="flex justify-between border-t border-[#2C1E1A]/10 pt-2.5 text-sm font-semibold text-[#2C1E1A]">
+                <div className="flex justify-between border-t border-ink/10 pt-2.5 text-sm font-semibold text-ink">
                   <dt>Grand Total (INR)</dt>
                   <dd className="tabular-nums">
                     {formatINR(order.totalPaise, { showDecimals: true })}
@@ -366,14 +366,14 @@ export function OrderTrackingView({
                 </div>
               </dl>
 
-              <div className="mt-4 space-y-1 border-t border-[#2C1E1A]/10 pt-3 font-mono text-[11px] text-[#6A5850]">
+              <div className="mt-4 space-y-1 border-t border-ink/10 pt-3 font-mono text-[11px] text-muted">
                 {order.razorpayPaymentId && <p>Razorpay Ref: {order.razorpayPaymentId}</p>}
                 <p>FSSAI Lic. No.: {SHOP_INFO.fssai}</p>
                 <p>
                   Bakery Counter:{' '}
                   <a
                     href={`tel:+91${SHOP_INFO.phoneRaw}`}
-                    className="font-semibold text-[#2C1E1A] hover:text-[#B85D3B]"
+                    className="font-semibold text-ink hover:text-berry"
                   >
                     {SHOP_INFO.phone}
                   </a>
@@ -394,7 +394,7 @@ export function OrderTrackingView({
               )}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#256D46] px-5 text-xs font-semibold text-white hover:bg-[#1E5939]"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-berry px-5 text-xs font-semibold text-whip hover:bg-ink"
             >
               <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Confirm / Share on WhatsApp</span>
@@ -402,7 +402,7 @@ export function OrderTrackingView({
             <button
               type="button"
               onClick={onBackToMenu}
-              className="h-10 rounded-lg border border-[#2C1E1A]/20 px-5 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
+              className="h-10 rounded-lg border border-ink/20 px-5 text-xs font-semibold text-ink hover:border-ink cursor-pointer"
             >
               Order More Bakes
             </button>

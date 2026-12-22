@@ -135,16 +135,16 @@ export function CheckoutView({
   if (items.length === 0 && !paymentSession) {
     return (
       <section className="mx-auto max-w-3xl px-4 py-16 text-center sm:px-6">
-        <h1 className="font-serif-editorial text-3xl font-semibold text-[#2C1E1A]">
+        <h1 className="font-bake text-3xl font-semibold text-ink">
           Your bag is currently empty
         </h1>
-        <p className="mt-3 text-sm text-[#6A5850]">
+        <p className="mt-3 text-sm text-muted">
           Add freshly baked cakes, viennoiserie, or sourdough from our menu before proceeding to checkout.
         </p>
         <button
           type="button"
           onClick={onBackToMenu}
-          className="mt-6 bg-[#B85D3B] px-6 py-3 text-sm font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer"
+          className="mt-6 bg-berry px-6 py-3 text-sm font-semibold text-whip hover:bg-ink cursor-pointer"
         >
           Return to Menu
         </button>
@@ -230,7 +230,7 @@ export function CheckoutView({
             email: customerEmail,
             contact: customerPhone,
           },
-          theme: { color: '#B85D3B' },
+          theme: { color: '#D44A74' },
           handler: async (rzpResp: {
             razorpay_order_id: string;
             razorpay_payment_id: string;
@@ -324,7 +324,7 @@ export function CheckoutView({
       <button
         type="button"
         onClick={onBackToMenu}
-        className="inline-flex min-h-[44px] items-center gap-2 text-xs font-semibold text-[#6A5850] transition-colors hover:text-[#2C1E1A] cursor-pointer"
+        className="inline-flex min-h-[44px] items-center gap-2 text-xs font-semibold text-muted transition-colors hover:text-ink cursor-pointer"
       >
         <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         <span>Back to Menu</span>
@@ -334,22 +334,22 @@ export function CheckoutView({
         {/* Left: Guest Checkout Form */}
         <form onSubmit={handleSubmitOrder} className="order-2 space-y-6 sm:space-y-8 lg:order-1 lg:col-span-7">
           <div>
-            <h1 className="font-serif-editorial text-2xl font-semibold text-[#2C1E1A] sm:text-4xl">
+            <h1 className="font-bake text-2xl font-semibold text-ink sm:text-4xl">
               Guest Checkout
             </h1>
-            <p className="mt-1.5 text-sm text-[#6A5850]">
+            <p className="mt-1.5 text-sm text-muted">
               No account required. Your order receipt and live kitchen updates will be linked to your phone and email.
             </p>
           </div>
 
           {/* 1. Customer Contact */}
-          <div className="border-t border-[#2C1E1A]/10 pt-5 sm:pt-6">
-            <h2 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A] sm:text-xl">
+          <div className="border-t border-ink/10 pt-5 sm:pt-6">
+            <h2 className="font-bake text-lg font-semibold text-ink sm:text-xl">
               01. Contact Details
             </h2>
             <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:mt-4 sm:grid-cols-2 sm:gap-4">
               <div className="sm:col-span-2">
-                <label htmlFor="checkout-name" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="checkout-name" className="block text-xs font-semibold text-ink">
                   Full Name
                 </label>
                 <input
@@ -360,11 +360,11 @@ export function CheckoutView({
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Meera Krishnan"
-                  className="mt-1.5 h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
+                  className="mt-1.5 h-12 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="checkout-email" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="checkout-email" className="block text-xs font-semibold text-ink">
                   Email Address
                 </label>
                 <input
@@ -375,11 +375,11 @@ export function CheckoutView({
                   value={customerEmail}
                   onChange={(e) => setCustomerEmail(e.target.value)}
                   placeholder="meera@example.in"
-                  className="mt-1.5 h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
+                  className="mt-1.5 h-12 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="checkout-phone" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="checkout-phone" className="block text-xs font-semibold text-ink">
                   Mobile Number (WhatsApp / Delivery)
                 </label>
                 <input
@@ -391,25 +391,25 @@ export function CheckoutView({
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="+91 98450 12345"
-                  className="mt-1.5 h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
+                  className="mt-1.5 h-12 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink tabular-nums focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
                 />
               </div>
             </div>
           </div>
 
           {/* 2. Delivery or Pickup */}
-          <div className="border-t border-[#2C1E1A]/10 pt-5 sm:pt-6">
-            <h2 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A] sm:text-xl">
+          <div className="border-t border-ink/10 pt-5 sm:pt-6">
+            <h2 className="font-bake text-lg font-semibold text-ink sm:text-xl">
               02. Fulfillment & Address
             </h2>
-            <div className="mt-3.5 grid grid-cols-2 rounded-xl border border-[#2C1E1A]/15 bg-white p-1 sm:mt-4 sm:inline-grid sm:rounded-lg">
+            <div className="mt-3.5 grid grid-cols-2 rounded-xl border border-ink/15 bg-paper p-1 sm:mt-4 sm:inline-grid sm:rounded-lg">
               <button
                 type="button"
                 onClick={() => setFulfillmentType('DELIVERY')}
                 className={`min-h-[40px] rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap sm:min-h-0 sm:rounded-md ${
                   fulfillmentType === 'DELIVERY'
-                    ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                    : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                    ? 'bg-ink text-whip'
+                    : 'text-muted hover:text-ink'
                 }`}
               >
                 Chirala Delivery
@@ -419,8 +419,8 @@ export function CheckoutView({
                 onClick={() => setFulfillmentType('PICKUP')}
                 className={`min-h-[40px] rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap sm:min-h-0 sm:rounded-md ${
                   fulfillmentType === 'PICKUP'
-                    ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                    : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                    ? 'bg-ink text-whip'
+                    : 'text-muted hover:text-ink'
                 }`}
               >
                 Bakery Counter Pickup
@@ -430,7 +430,7 @@ export function CheckoutView({
             {fulfillmentType === 'DELIVERY' ? (
               <div className="mt-4 grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4">
                 <div className="sm:col-span-2">
-                  <label htmlFor="checkout-address" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="checkout-address" className="block text-xs font-semibold text-ink">
                     Door No., Street & Colony
                   </label>
                   <input
@@ -441,11 +441,11 @@ export function CheckoutView({
                     value={addressLine1}
                     onChange={(e) => setAddressLine1(e.target.value)}
                     placeholder="14-2-18, Main Road, Muntha Vari Centre, Chirala"
-                    className="mt-1.5 h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
                   />
                 </div>
                 <div>
-                  <label htmlFor="checkout-landmark" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="checkout-landmark" className="block text-xs font-semibold text-ink">
                     Landmark (Optional)
                   </label>
                   <input
@@ -454,11 +454,11 @@ export function CheckoutView({
                     value={landmark}
                     onChange={(e) => setLandmark(e.target.value)}
                     placeholder="Near HDFC Bank / Clock Tower"
-                    className="mt-1.5 h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
                   />
                 </div>
                 <div>
-                  <label htmlFor="checkout-pin" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="checkout-pin" className="block text-xs font-semibold text-ink">
                     Delivery PIN Code
                   </label>
                   <input
@@ -471,13 +471,12 @@ export function CheckoutView({
                     value={pinCode}
                     onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                     placeholder={SHOP_INFO.pinCode}
-                    className="mt-1.5 h-12 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
+                    className="mt-1.5 h-12 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink tabular-nums focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
                   />
                   {pinStatus && (
                     <p
-                      className={`mt-1.5 text-xs ${
-                        pinStatus.serviceable ? 'text-[#4F614C]' : 'text-[#A63A24]'
-                      }`}
+                      role="status"
+                      className={`mt-1.5 text-sm ${pinStatus.serviceable ? 'text-ink' : 'font-semibold text-berry'}`}
                     >
                       {pinStatus.message}
                     </p>
@@ -485,9 +484,9 @@ export function CheckoutView({
                 </div>
               </div>
             ) : (
-              <div className="mt-4 rounded-xl border border-[#2C1E1A]/10 bg-[#F3EDE3]/60 p-4 text-sm text-[#2C1E1A]">
+              <div className="mt-4 rounded-xl border border-ink/10 bg-blush/60 p-4 text-sm text-ink">
                 <p className="font-semibold">{SHOP_INFO.name} — {SHOP_INFO.shortLocation}</p>
-                <p className="mt-1 text-xs text-[#6A5850]">
+                <p className="mt-1 text-xs text-muted">
                   {SHOP_INFO.fullAddress} · Open {SHOP_INFO.hours}
                 </p>
               </div>
@@ -495,13 +494,13 @@ export function CheckoutView({
           </div>
 
           {/* 3. Delivery / Pickup Slot Picker (2-col compact grid on mobile & desktop) */}
-          <div className="border-t border-[#2C1E1A]/10 pt-5 sm:pt-6">
+          <div className="border-t border-ink/10 pt-5 sm:pt-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A] sm:text-xl">
+              <h2 className="font-bake text-lg font-semibold text-ink sm:text-xl">
                 03. Choose {fulfillmentType === 'PICKUP' ? 'Pickup' : 'Delivery'} Slot
               </h2>
-              <span className="inline-flex items-center gap-1.5 text-xs text-[#6A5850]">
-                <Clock className="h-3.5 w-3.5 text-[#B85D3B]" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 text-xs text-muted">
+                <Clock className="h-3.5 w-3.5 text-berry" aria-hidden="true" />
                 {maxLeadTimeHours >= 24
                   ? '24h notice enforced for custom cakes'
                   : 'Same-day bakehouse slots available'}
@@ -518,12 +517,12 @@ export function CheckoutView({
                     onClick={() => setSelectedSlot(slot.iso)}
                     className={`min-h-[56px] rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer sm:rounded-lg sm:px-4 sm:py-3 ${
                       isSelected
-                        ? 'border-[#B85D3B] bg-[#B85D3B]/[0.08] ring-1 ring-[#B85D3B]/30'
-                        : 'border-[#2C1E1A]/15 bg-white hover:border-[#2C1E1A]/40'
+                        ? 'border-berry bg-berry/[0.08] ring-1 ring-berry/30'
+                        : 'border-ink/15 bg-paper hover:border-ink/40'
                     }`}
                   >
-                    <p className="text-xs font-semibold text-[#2C1E1A]">{slot.dayLabel}</p>
-                    <p className="mt-0.5 text-[11px] text-[#6A5850] tabular-nums sm:text-xs">
+                    <p className="text-xs font-semibold text-ink">{slot.dayLabel}</p>
+                    <p className="mt-0.5 text-[11px] text-muted tabular-nums sm:text-xs">
                       {slot.windowLabel}
                     </p>
                   </button>
@@ -533,8 +532,8 @@ export function CheckoutView({
           </div>
 
           {/* 4. Payment Option */}
-          <div className="border-t border-[#2C1E1A]/10 pt-5 sm:pt-6">
-            <h2 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A] sm:text-xl">
+          <div className="border-t border-ink/10 pt-5 sm:pt-6">
+            <h2 className="font-bake text-lg font-semibold text-ink sm:text-xl">
               04. Payment Method
             </h2>
             <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -543,14 +542,14 @@ export function CheckoutView({
                 onClick={() => setOrderPayMethod('ONLINE')}
                 className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                   orderPayMethod === 'ONLINE'
-                    ? 'border-[#B85D3B] bg-[#B85D3B]/[0.08] ring-1 ring-[#B85D3B]/30'
-                    : 'border-[#2C1E1A]/15 bg-white hover:border-[#2C1E1A]/40'
+                    ? 'border-berry bg-berry/[0.08] ring-1 ring-berry/30'
+                    : 'border-ink/15 bg-paper hover:border-ink/40'
                 }`}
               >
-                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#B85D3B]" aria-hidden="true" />
+                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
                 <div>
-                  <p className="text-xs font-semibold text-[#2C1E1A]">Online Pay (UPI / Card / Netbanking)</p>
-                  <p className="mt-0.5 text-[11px] text-[#6A5850]">Instant Razorpay confirmation for delivery or pickup.</p>
+                  <p className="text-xs font-semibold text-ink">Online Pay (UPI / Card / Netbanking)</p>
+                  <p className="mt-0.5 text-[11px] text-muted">Instant Razorpay confirmation for delivery or pickup.</p>
                 </div>
               </button>
 
@@ -562,14 +561,14 @@ export function CheckoutView({
                 }}
                 className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                   orderPayMethod === 'PAY_AT_PICKUP' && fulfillmentType === 'PICKUP'
-                    ? 'border-[#4F614C] bg-[#4F614C]/[0.08] ring-1 ring-[#4F614C]/30'
-                    : 'border-[#2C1E1A]/15 bg-white hover:border-[#2C1E1A]/40'
+                    ? 'border-berry bg-berry/[0.08] ring-1 ring-berry/30'
+                    : 'border-ink/15 bg-paper hover:border-ink/40'
                 }`}
               >
-                <Store className="mt-0.5 h-4 w-4 shrink-0 text-[#4F614C]" aria-hidden="true" />
+                <Store className="mt-0.5 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
                 <div>
-                  <p className="text-xs font-semibold text-[#2C1E1A]">Pay at Pickup (Counter)</p>
-                  <p className="mt-0.5 text-[11px] text-[#6A5850]">
+                  <p className="text-xs font-semibold text-ink">Pay at Pickup (Counter)</p>
+                  <p className="mt-0.5 text-[11px] text-muted">
                     {fulfillmentType === 'PICKUP'
                       ? 'Reserve now and pay cash/UPI at our Chirala counter.'
                       : 'Selects Bakery Counter Pickup automatically (₹0 fee).'}
@@ -582,7 +581,7 @@ export function CheckoutView({
           {!storeConfig.isOpen && (
             <div
               role="alert"
-              className="rounded-xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm font-medium text-[#A63A24]"
+              className="rounded-xl border border-berry/30 bg-berry/8 px-4 py-3 text-sm font-medium text-berry"
             >
               {storeConfig.closedMessage}
             </div>
@@ -591,7 +590,7 @@ export function CheckoutView({
           {formError && (
             <div
               role="alert"
-              className="rounded-xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm text-[#A63A24]"
+              className="rounded-xl border border-berry/30 bg-berry/8 px-4 py-3 text-sm text-berry"
             >
               {formError}
             </div>
@@ -600,7 +599,7 @@ export function CheckoutView({
           <button
             type="submit"
             disabled={submitting || !storeConfig.isOpen}
-            className="h-12 w-full rounded-xl bg-[#B85D3B] text-sm font-semibold tracking-wide text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer sm:rounded-lg"
+            className="h-12 w-full rounded-xl bg-berry text-sm font-semibold tracking-wide text-whip transition-colors hover:bg-ink active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer sm:rounded-lg"
           >
             {submitting
               ? 'Verifying inventory & reserving order...'
@@ -614,43 +613,43 @@ export function CheckoutView({
 
         {/* Right (Top on mobile): Order Summary */}
         <aside className="order-1 lg:order-2 lg:col-span-5">
-          <div className="rounded-2xl border border-[#2C1E1A]/10 bg-[#F3EDE3]/65 p-4 sm:p-6 lg:sticky lg:top-24 lg:rounded-xl">
-            <h2 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A] sm:text-xl">
+          <div className="rounded-2xl border border-ink/10 bg-blush/65 p-4 sm:p-6 lg:sticky lg:top-24 lg:rounded-xl">
+            <h2 className="font-bake text-lg font-semibold text-ink sm:text-xl">
               Order Summary
             </h2>
 
-            <ul className="mt-3 divide-y divide-[#2C1E1A]/10 sm:mt-4">
+            <ul className="mt-3 divide-y divide-ink/10 sm:mt-4">
               {items.map((item) => (
                 <li key={item.key} className="flex justify-between gap-3 py-2.5 text-sm sm:py-3">
                   <div className="min-w-0">
-                    <p className="font-medium text-[#2C1E1A]">
+                    <p className="font-medium text-ink">
                       {item.quantity} × {item.productName}
                     </p>
-                    <p className="text-xs text-[#6A5850]">
+                    <p className="text-xs text-muted">
                       {item.variantLabel} · {item.isEggless ? 'Eggless' : 'Classic'}
                     </p>
                     {item.customMessage && (
-                      <p className="mt-0.5 text-xs italic text-[#B85D3B]">
+                      <p className="mt-0.5 text-xs italic text-berry">
                         “{item.customMessage}”
                       </p>
                     )}
                   </div>
-                  <span className="shrink-0 font-semibold text-[#2C1E1A] tabular-nums">
+                  <span className="shrink-0 font-semibold text-ink tabular-nums">
                     {formatINR(item.unitPricePaise * item.quantity)}
                   </span>
                 </li>
               ))}
             </ul>
 
-            <dl className="mt-3 space-y-1.5 border-t border-[#2C1E1A]/10 pt-3 text-sm text-[#6A5850] sm:mt-4 sm:space-y-2 sm:pt-4">
+            <dl className="mt-3 space-y-1.5 border-t border-ink/10 pt-3 text-sm text-muted sm:mt-4 sm:space-y-2 sm:pt-4">
               <div className="flex justify-between">
                 <dt>Subtotal</dt>
-                <dd className="text-[#2C1E1A] tabular-nums">
+                <dd className="text-ink tabular-nums">
                   {formatINR(pricing.subtotalPaise, { showDecimals: true })}
                 </dd>
               </div>
               {pricing.discountPaise > 0 && (
-                <div className="flex justify-between text-[#4F614C]">
+                <div className="flex justify-between text-berry">
                   <dt>Discount ({pricing.appliedPromo})</dt>
                   <dd className="tabular-nums">
                     -{formatINR(pricing.discountPaise, { showDecimals: true })}
@@ -659,13 +658,13 @@ export function CheckoutView({
               )}
               <div className="flex justify-between">
                 <dt>{fulfillmentType === 'PICKUP' ? 'Bakehouse Pickup' : 'Chilled Delivery'}</dt>
-                <dd className="text-[#2C1E1A] tabular-nums">
+                <dd className="text-ink tabular-nums">
                   {pricing.deliveryFeePaise === 0
                     ? 'Complimentary'
                     : formatINR(pricing.deliveryFeePaise, { showDecimals: true })}
                 </dd>
               </div>
-              <div className="flex justify-between border-t border-[#2C1E1A]/10 pt-2.5 text-base font-semibold text-[#2C1E1A] sm:pt-3">
+              <div className="flex justify-between border-t border-ink/10 pt-2.5 text-base font-semibold text-ink sm:pt-3">
                 <dt>Total Payable</dt>
                 <dd className="tabular-nums">
                   {formatINR(pricing.totalPaise, { showDecimals: true })}
@@ -673,8 +672,8 @@ export function CheckoutView({
               </div>
             </dl>
 
-            <div className="mt-4 flex items-start gap-2.5 border-t border-[#2C1E1A]/10 pt-3.5 text-xs text-[#6A5850] sm:mt-5 sm:pt-4">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#4F614C]" aria-hidden="true" />
+            <div className="mt-4 flex items-start gap-2.5 border-t border-ink/10 pt-3.5 text-xs text-muted sm:mt-5 sm:pt-4">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
               <span>
                 Totals are calculated strictly on the bakehouse server in integer paise. Order confirmation and stock reservation finalize upon signed Razorpay webhook delivery.
               </span>
@@ -689,16 +688,16 @@ export function CheckoutView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="razorpay-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#2C1E1A]/65 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/65 p-4"
         >
-          <div className="animate-fade-up w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between bg-[#2C1E1A] px-6 py-5 text-[#FAF7F2]">
+          <div className="animate-fade-up w-full max-w-md overflow-hidden rounded-2xl bg-paper shadow-2xl">
+            <div className="flex items-center justify-between bg-ink px-6 py-5 text-whip">
               <div>
-                <p className="text-xs text-[#FAF7F2]/70">Razorpay Checkout · Test Mode</p>
-                <h2 id="razorpay-modal-title" className="mt-0.5 font-serif-editorial text-xl font-semibold">
+                <p className="text-xs text-whip/70">Razorpay Checkout · Test Mode</p>
+                <h2 id="razorpay-modal-title" className="mt-0.5 font-bake text-xl font-semibold">
                   {SHOP_INFO.name}
                 </h2>
-                <p className="mt-0.5 font-mono text-xs text-[#FAF7F2]/75">
+                <p className="mt-0.5 font-mono text-xs text-whip/75">
                   {paymentSession.orderNumber} · {paymentSession.razorpayOrderId}
                 </p>
               </div>
@@ -711,7 +710,7 @@ export function CheckoutView({
                   disabled={processingPayment}
                   onClick={() => setPaymentSession(null)}
                   aria-label="Cancel payment"
-                  className="mt-1 inline-flex items-center gap-1 text-xs text-[#FAF7F2]/75 hover:text-white cursor-pointer"
+                  className="mt-1 inline-flex items-center gap-1 text-xs text-whip/75 hover:text-whip cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Close</span>
@@ -722,23 +721,23 @@ export function CheckoutView({
             <div className="p-6">
               {paymentStageText ? (
                 <div className="py-8 text-center">
-                  <CheckCircle2 className="mx-auto h-10 w-10 text-[#4F614C]" aria-hidden="true" />
-                  <p className="mt-3 font-serif-editorial text-xl text-[#2C1E1A]">
+                  <CheckCircle2 className="mx-auto h-10 w-10 text-berry" aria-hidden="true" />
+                  <p className="mt-3 font-bake text-xl text-ink">
                     Confirming your bake...
                   </p>
-                  <p className="mt-1 text-xs text-[#6A5850]">{paymentStageText}</p>
+                  <p className="mt-1 text-xs text-muted">{paymentStageText}</p>
                 </div>
               ) : (
                 <>
-                  <p className="text-xs font-semibold text-[#6A5850]">Select Payment Method</p>
+                  <p className="text-xs font-semibold text-muted">Select Payment Method</p>
                   <div className="mt-3 grid grid-cols-3 gap-2">
                     <button
                       type="button"
                       onClick={() => setPaymentMethod('upi')}
                       className={`flex flex-col items-center gap-1.5 border py-3 text-xs font-semibold cursor-pointer ${
                         paymentMethod === 'upi'
-                          ? 'border-[#B85D3B] bg-[#B85D3B]/8 text-[#2C1E1A]'
-                          : 'border-[#2C1E1A]/15 text-[#6A5850]'
+                          ? 'border-berry bg-berry/8 text-ink'
+                          : 'border-ink/15 text-muted'
                       }`}
                     >
                       <Smartphone className="h-4 w-4" aria-hidden="true" />
@@ -749,8 +748,8 @@ export function CheckoutView({
                       onClick={() => setPaymentMethod('card')}
                       className={`flex flex-col items-center gap-1.5 border py-3 text-xs font-semibold cursor-pointer ${
                         paymentMethod === 'card'
-                          ? 'border-[#B85D3B] bg-[#B85D3B]/8 text-[#2C1E1A]'
-                          : 'border-[#2C1E1A]/15 text-[#6A5850]'
+                          ? 'border-berry bg-berry/8 text-ink'
+                          : 'border-ink/15 text-muted'
                       }`}
                     >
                       <CreditCard className="h-4 w-4" aria-hidden="true" />
@@ -761,8 +760,8 @@ export function CheckoutView({
                       onClick={() => setPaymentMethod('netbanking')}
                       className={`flex flex-col items-center gap-1.5 border py-3 text-xs font-semibold cursor-pointer ${
                         paymentMethod === 'netbanking'
-                          ? 'border-[#B85D3B] bg-[#B85D3B]/8 text-[#2C1E1A]'
-                          : 'border-[#2C1E1A]/15 text-[#6A5850]'
+                          ? 'border-berry bg-berry/8 text-ink'
+                          : 'border-ink/15 text-muted'
                       }`}
                     >
                       <Lock className="h-4 w-4" aria-hidden="true" />
@@ -772,7 +771,7 @@ export function CheckoutView({
 
                   {paymentMethod === 'upi' && (
                     <div className="mt-4">
-                      <label htmlFor="rzp-upi-id" className="block text-xs font-semibold text-[#2C1E1A]">
+                      <label htmlFor="rzp-upi-id" className="block text-xs font-semibold text-ink">
                         UPI ID / VPA
                       </label>
                       <input
@@ -780,25 +779,25 @@ export function CheckoutView({
                         type="text"
                         value={upiId}
                         onChange={(e) => setUpiId(e.target.value)}
-                        className="mt-1.5 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
+                        className="mt-1.5 h-10 w-full border border-ink/20 px-3 text-sm text-ink focus:border-berry focus:outline-none"
                       />
                     </div>
                   )}
 
                   {paymentMethod === 'card' && (
-                    <div className="mt-4 border border-[#2C1E1A]/10 bg-[#FAF7F2] p-3 text-xs text-[#6A5850]">
+                    <div className="mt-4 border border-ink/10 bg-whip p-3 text-xs text-muted">
                       Test Visa · 4111 •••• •••• 1111 · Exp 12/29
                     </div>
                   )}
 
                   {paymentMethod === 'netbanking' && (
-                    <div className="mt-4 border border-[#2C1E1A]/10 bg-[#FAF7F2] p-3 text-xs text-[#6A5850]">
+                    <div className="mt-4 border border-ink/10 bg-whip p-3 text-xs text-muted">
                       HDFC / ICICI / Axis Instant Netbanking Sandbox
                     </div>
                   )}
 
                   {paymentError && (
-                    <p role="alert" className="mt-4 text-xs text-[#A63A24]">
+                    <p role="alert" className="mt-4 text-xs text-berry">
                       {paymentError}
                     </p>
                   )}
@@ -808,7 +807,7 @@ export function CheckoutView({
                       type="button"
                       disabled={processingPayment}
                       onClick={() => handleSandboxPayment('paid')}
-                      className="h-11 w-full bg-[#B85D3B] text-sm font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] cursor-pointer"
+                      className="h-11 w-full bg-berry text-sm font-semibold text-whip transition-colors hover:bg-ink cursor-pointer"
                     >
                       Complete Payment · {formatINR(paymentSession.amountPaise, { showDecimals: true })}
                     </button>
@@ -816,7 +815,7 @@ export function CheckoutView({
                       type="button"
                       disabled={processingPayment}
                       onClick={() => handleSandboxPayment('failed')}
-                      className="h-9 w-full border border-[#2C1E1A]/15 text-xs font-medium text-[#6A5850] transition-colors hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
+                      className="h-9 w-full border border-ink/15 text-xs font-medium text-muted transition-colors hover:border-berry hover:text-berry cursor-pointer"
                     >
                       Simulate Failed Payment Webhook
                     </button>

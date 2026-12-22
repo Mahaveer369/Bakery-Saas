@@ -158,7 +158,7 @@ export function App() {
       setPathname(nextPath);
     }
     if (options?.scrollTop !== false) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
 
@@ -390,10 +390,10 @@ export function App() {
     setActiveView(view);
     if (view === 'storefront' && sectionId) {
       window.setTimeout(() => {
-        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'auto' });
       }, 60);
     } else {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   };
 
@@ -424,7 +424,7 @@ export function App() {
     setTrackedToken(trackingToken);
     setActiveView('track');
     void fetchCatalog({ silent: true, fresh: true });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleReorder = (summary: RecentOrderSummary) => {
@@ -479,13 +479,17 @@ export function App() {
     setTrackedOrderNumber(orderNumber);
     setTrackedToken(trackingToken);
     setActiveView('track');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   // Dedicated standalone Admin Console route: /adminmama (completely separated from customer navigation)
   if (adminRoute) {
     return (
       <div className="flex min-h-screen flex-col bg-[#FAF7F2] text-[#2C1E1A]">
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Playfair+Display:ital,wght@0,400..700;1,400..600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+        />
         <header className="sticky top-0 z-40 border-b border-[#FAF7F2]/15 bg-[#2C1E1A] text-[#FAF7F2]">
           <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -530,7 +534,7 @@ export function App() {
       : null;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAF7F2] text-[#2C1E1A]">
+    <div className="shop flex min-h-screen flex-col bg-whip text-ink">
       <Header
         activeView={activeView}
         cartItemCount={cartItemCount}
@@ -542,7 +546,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-[#4F614C]/25 bg-[#4F614C]/10 px-4 py-2 text-center text-xs font-medium text-[#2C1E1A]"
+          className="border-b border-berry/25 bg-berry/10 px-4 py-2 text-center text-xs font-medium text-ink"
         >
           <span>{liveSyncBanner}</span>
         </div>
@@ -566,7 +570,6 @@ export function App() {
             onRetryLoad={() => void fetchCatalog()}
             onSelectProduct={(product) => setSelectedProductId(product.id)}
             onQuickAdd={handleQuickAdd}
-            onGoToTrack={() => handleNavigate('track')}
           />
         )}
 
@@ -605,17 +608,17 @@ export function App() {
             aria-label={`View bag with ${cartItemCount} items, subtotal ${formatINR(
               bagPreviewPricing.taxablePaise
             )}`}
-            className="flex h-[52px] w-full items-center justify-between gap-4 rounded-2xl bg-[#2C1E1A] px-4 text-[#FAF7F2] shadow-xl ring-1 ring-[#FAF7F2]/12 transition-colors duration-150 hover:bg-[#B85D3B] active:scale-[0.98] sm:h-auto sm:w-auto sm:min-w-[300px] sm:rounded-xl sm:px-5 sm:py-3 cursor-pointer"
+            className="flex h-[52px] w-full items-center justify-between gap-4 rounded-2xl bg-ink px-4 text-whip shadow-xl ring-1 ring-whip/12 transition-colors duration-150 hover:bg-berry active:scale-[0.98] sm:h-auto sm:w-auto sm:min-w-[300px] sm:rounded-xl sm:px-5 sm:py-3 cursor-pointer"
           >
             <div className="flex items-center gap-3 text-left">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#B85D3B] text-xs font-bold text-[#FAF7F2] tabular-nums sm:rounded-lg">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-berry text-xs font-bold text-whip tabular-nums sm:rounded-lg">
                 {cartItemCount}
               </span>
               <div className="leading-tight">
                 <p className="text-xs font-semibold tabular-nums">
                   {cartItemCount} {cartItemCount === 1 ? 'item' : 'items'} in bag
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#FAF7F2]/85 tabular-nums">
+                <p className="mt-0.5 text-[11px] text-whip/85 tabular-nums">
                   {formatINR(bagPreviewPricing.taxablePaise)}
                 </p>
               </div>
