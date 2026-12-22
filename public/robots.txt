@@ -1,9 +1,30 @@
-User-agent: *
+# Gurukrupa Bakery — Technical SEO & AEO Crawler Policy
+# Canonical Domain: https://gurukrupabakery.in
+# Policy: Allow Traditional Search + Allow AI Search/Citation, Block AI Model Training
+
+# Traditional Search Engines
+User-agent: Googlebot
 Allow: /
 Disallow: /adminmama
 Disallow: /api/
 
+User-agent: Bingbot
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+User-agent: Applebot
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+# AI Search & Real-Time Citation Bots (ALLOWED for AEO / Local Discovery)
 User-agent: OAI-SearchBot
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+User-agent: ChatGPT-User
 Allow: /
 Disallow: /adminmama
 Disallow: /api/
@@ -13,9 +34,50 @@ Allow: /
 Disallow: /adminmama
 Disallow: /api/
 
-User-agent: ClaudeBot
+User-agent: Perplexity-User
 Allow: /
 Disallow: /adminmama
 Disallow: /api/
 
-Sitemap: /sitemap.xml
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+# AI Model Training Crawlers (BLOCKED)
+User-agent: GPTBot
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: Meta-ExternalAgent
+Disallow: /
+
+User-agent: Amazonbot
+Disallow: /
+
+# Default Rule
+User-agent: *
+Allow: /
+Disallow: /adminmama
+Disallow: /api/
+
+Sitemap: https://gurukrupabakery.in/sitemap.xml

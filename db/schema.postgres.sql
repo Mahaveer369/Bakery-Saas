@@ -112,21 +112,56 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 ALTER TABLE products ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'ONLINE';
+
+-- Distributed DB-backed rate limits (survives serverless cold starts)
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  reset_at BIGINT NOT NULL
+);
+
+-- Admin security & operational audit log
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id TEXT PRIMARY KEY,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  actor_ip_hash TEXT NOT NULL DEFAULT '',
+  details TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Bulk / Festival / Custom cake inquiry queue
+CREATE TABLE IF NOT EXISTS bulk_inquiries (
+  id TEXT PRIMARY KEY,
+  customer_name TEXT NOT NULL,
+  customer_phone TEXT NOT NULL,
+  occasion TEXT NOT NULL,
+  event_date TEXT NOT NULL,
+  weight_kg TEXT NOT NULL,
+  eggless_required BOOLEAN NOT NULL DEFAULT TRUE,
+  notes TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'CONTACTED', 'COMPLETED')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 -- Operational indexes
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
 CREATE INDEX IF NOT EXISTS idx_products_available ON products(is_available);
 CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants(product_id);
 CREATE INDEX IF NOT EXISTS idx_orders_payment_slot ON orders(payment_status, delivery_slot);
+CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_order_number_upper ON orders(UPPER(order_number));
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_price_audit_logs_changed_at ON price_audit_logs(changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_at ON admin_audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bulk_inquiries_status_created ON bulk_inquiries(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at);
 
 -- Row-Level Security (RLS) hardening for Supabase PostgREST safety:
 -- * Public catalog tables (products, product_variants): read-only SELECT for anon/authenticated, zero direct client writes.
--- * Sensitive tables (orders, order_items, webhook_events, price_audit_logs, admin_settings, admin_sessions):
---   RLS enabled with deny-by-default for anon/authenticated; only server-side backend DB role accesses them.
+-- * Sensitive tables: RLS enabled with deny-by-default for anon/authenticated; only server-side backend DB role accesses them.
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE product_variants ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -135,6 +170,9 @@ ALTER TABLE webhook_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE price_audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE admin_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rate_limits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE bulk_inquiries ENABLE ROW LEVEL SECURITY;
 
 DO $$
 BEGIN

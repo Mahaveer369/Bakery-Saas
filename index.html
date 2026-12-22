@@ -9,6 +9,8 @@
       content="Order fresh cool cakes, 100% eggless celebration cakes, hot puffs, Osmania & Karachi biscuits, and breads from Gurukrupa Bakery, Muntha Vari Centre, Chirala."
     />
     <meta name="robots" content="index, follow, max-image-preview:large" />
+    <link rel="canonical" href="https://gurukrupabakery.in/" />
+    <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://gurukrupabakery.in/llms.txt" />
     <meta name="theme-color" content="#2C1E1A" />
     <meta name="geo.region" content="IN-AP" />
     <meta name="geo.placename" content="Chirala, Andhra Pradesh" />
@@ -16,6 +18,7 @@
     <!-- OpenGraph Social Card -->
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="en_IN" />
+    <meta property="og:url" content="https://gurukrupabakery.in/" />
     <meta property="og:site_name" content="Gurukrupa Bakery" />
     <meta
       property="og:title"
@@ -25,7 +28,8 @@
       property="og:description"
       content="84 freshly baked cakes, eggless cool cakes, hot puffs, biscuits, breads & snacks at direct counter INR rates with fast Chirala delivery."
     />
-    <meta property="og:image" content="/og-bakery.jpg" />
+    <meta property="og:image" content="https://gurukrupabakery.in/og-bakery.jpg" />
+    <meta property="og:image:alt" content="Freshly baked Red Velvet Cool Cake and artisanal bakery spread from Gurukrupa Bakery, Chirala" />
 
     <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
@@ -37,18 +41,20 @@
       name="twitter:description"
       content="Order fresh cool cakes, 100% eggless cakes, hot puffs & biscuits online from Gurukrupa Bakery, Opp. HDFC Bank, Muntha Vari Centre, Chirala."
     />
-    <meta name="twitter:image" content="/og-bakery.jpg" />
+    <meta name="twitter:image" content="https://gurukrupabakery.in/og-bakery.jpg" />
 
-    <!-- Schema.org Structured Data (SEO + AEO: LocalBusiness Bakery + FAQPage) -->
+    <!-- Linked Schema.org Entity Graph (@id linked Bakery/LocalBusiness + WebSite + WebPage + BreadcrumbList + Menu + FAQPage) -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@graph": [
           {
-            "@type": "Bakery",
-            "@id": "#gurukrupa-bakery",
+            "@type": ["Bakery", "LocalBusiness"],
+            "@id": "https://gurukrupabakery.in/#bakery",
             "name": "Gurukrupa Bakery",
-            "description": "Artisanal local bakery in Muntha Vari Centre, Chirala offering 84 freshly baked items including chilled 500g and 1 Kg cool cakes, 100% eggless celebration cakes, hot oven puffs, Osmania and Karachi biscuits, milk breads, rusks, and crispy snacks at direct counter rates.",
+            "url": "https://gurukrupabakery.in/",
+            "image": "https://gurukrupabakery.in/og-bakery.jpg",
+            "description": "Local bakery at Opp. HDFC Bank, Muntha Vari Centre, Chirala offering 84 freshly baked items including chilled 500g and 1 Kg cool cakes, 100% eggless celebration cakes, hot oven puffs, Osmania and Karachi biscuits, milk breads, rusks, and crispy snacks at direct counter INR rates.",
             "telephone": "+91-92900-88397",
             "priceRange": "₹15 - ₹900",
             "currenciesAccepted": "INR",
@@ -85,22 +91,136 @@
                 "closes": "22:00"
               }
             ],
-            "hasMenu": {
-              "@type": "Menu",
-              "name": "Gurukrupa Bakery Daily Menu",
-              "hasMenuSection": [
-                { "@type": "MenuSection", "name": "Cool Cakes (500g & 1 Kg)" },
-                { "@type": "MenuSection", "name": "Celebration & Eggless Cakes" },
-                { "@type": "MenuSection", "name": "Pastries, Cake Pieces & Rolls" },
-                { "@type": "MenuSection", "name": "Hot Oven Puffs" },
-                { "@type": "MenuSection", "name": "Milk Breads, Buns & Rusks" },
-                { "@type": "MenuSection", "name": "Osmania, Karachi & Butter Biscuits" },
-                { "@type": "MenuSection", "name": "Crispy Tea-Time Snacks" }
-              ]
-            }
+            "hasMenu": { "@id": "https://gurukrupabakery.in/#menu" }
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://gurukrupabakery.in/#website",
+            "url": "https://gurukrupabakery.in/",
+            "name": "Gurukrupa Bakery Chirala",
+            "inLanguage": "en-IN",
+            "publisher": { "@id": "https://gurukrupabakery.in/#bakery" }
+          },
+          {
+            "@type": "WebPage",
+            "@id": "https://gurukrupabakery.in/#webpage",
+            "url": "https://gurukrupabakery.in/",
+            "name": "Gurukrupa Bakery Chirala — Fresh Cool Cakes, Puffs & Biscuits",
+            "description": "Order fresh cool cakes, 100% eggless celebration cakes, hot puffs, Osmania & Karachi biscuits, and breads from Gurukrupa Bakery, Muntha Vari Centre, Chirala.",
+            "inLanguage": "en-IN",
+            "isPartOf": { "@id": "https://gurukrupabakery.in/#website" },
+            "about": { "@id": "https://gurukrupabakery.in/#bakery" },
+            "breadcrumb": { "@id": "https://gurukrupabakery.in/#breadcrumb" }
+          },
+          {
+            "@type": "BreadcrumbList",
+            "@id": "https://gurukrupabakery.in/#breadcrumb",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Gurukrupa Bakery Chirala",
+                "item": "https://gurukrupabakery.in/"
+              }
+            ]
+          },
+          {
+            "@type": "Menu",
+            "@id": "https://gurukrupabakery.in/#menu",
+            "name": "Gurukrupa Bakery Daily Menu",
+            "url": "https://gurukrupabakery.in/",
+            "hasMenuSection": [
+              {
+                "@type": "MenuSection",
+                "name": "Cool Cakes (500g & 1 Kg)",
+                "hasMenuItem": [
+                  {
+                    "@type": "MenuItem",
+                    "name": "Red Velvet Cool Cake (500 Grams)",
+                    "offers": { "@type": "Offer", "price": "450", "priceCurrency": "INR" }
+                  },
+                  {
+                    "@type": "MenuItem",
+                    "name": "Black Forest Cool Cake (500 Grams)",
+                    "offers": { "@type": "Offer", "price": "425", "priceCurrency": "INR" }
+                  },
+                  {
+                    "@type": "MenuItem",
+                    "name": "Chocolate Eggless Cool Cake (500 Grams)",
+                    "offers": { "@type": "Offer", "price": "425", "priceCurrency": "INR" }
+                  }
+                ]
+              },
+              {
+                "@type": "MenuSection",
+                "name": "Celebration & Eggless Cakes",
+                "hasMenuItem": [
+                  {
+                    "@type": "MenuItem",
+                    "name": "Eggless Chocolate Cake (500g)",
+                    "offers": { "@type": "Offer", "price": "300", "priceCurrency": "INR" }
+                  },
+                  {
+                    "@type": "MenuItem",
+                    "name": "Eggless Vanilla Cake (500 Grams)",
+                    "offers": { "@type": "Offer", "price": "250", "priceCurrency": "INR" }
+                  }
+                ]
+              },
+              {
+                "@type": "MenuSection",
+                "name": "Pastries, Cake Pieces & Rolls"
+              },
+              {
+                "@type": "MenuSection",
+                "name": "Hot Oven Puffs",
+                "hasMenuItem": [
+                  {
+                    "@type": "MenuItem",
+                    "name": "Boost Puff",
+                    "offers": { "@type": "Offer", "price": "15", "priceCurrency": "INR" }
+                  },
+                  {
+                    "@type": "MenuItem",
+                    "name": "Paneer Puff",
+                    "offers": { "@type": "Offer", "price": "40", "priceCurrency": "INR" }
+                  },
+                  {
+                    "@type": "MenuItem",
+                    "name": "Chicken Puff",
+                    "offers": { "@type": "Offer", "price": "45", "priceCurrency": "INR" }
+                  }
+                ]
+              },
+              {
+                "@type": "MenuSection",
+                "name": "Milk Breads, Buns & Rusks"
+              },
+              {
+                "@type": "MenuSection",
+                "name": "Osmania, Karachi & Butter Biscuits",
+                "hasMenuItem": [
+                  {
+                    "@type": "MenuItem",
+                    "name": "Osmania Biscuits (250 grams)",
+                    "offers": { "@type": "Offer", "price": "55", "priceCurrency": "INR" }
+                  },
+                  {
+                    "@type": "MenuItem",
+                    "name": "Karachi Biscuits (250 grams)",
+                    "offers": { "@type": "Offer", "price": "100", "priceCurrency": "INR" }
+                  }
+                ]
+              },
+              {
+                "@type": "MenuSection",
+                "name": "Crispy Tea-Time Snacks"
+              }
+            ]
           },
           {
             "@type": "FAQPage",
+            "@id": "https://gurukrupabakery.in/#faq",
             "mainEntity": [
               {
                 "@type": "Question",
@@ -156,7 +276,37 @@
     />
   </head>
   <body class="bg-[#FAF7F2] text-[#2C1E1A] antialiased selection:bg-[#B85D3B]/15 selection:text-[#2C1E1A]">
-    <div id="root"></div>
+    <!-- Semantic static HTML shell for non-JS AI search fetchers & fast crawler indexing; replaced seamlessly by React on mount -->
+    <div id="root">
+      <main class="mx-auto max-w-4xl px-5 py-8 text-[#2C1E1A]">
+        <header>
+          <p class="mb-2 text-xs text-[#6A5850]">Opp. HDFC Bank, Muntha Vari Centre, Chirala, Andhra Pradesh 523155 · +91 92900 88397</p>
+          <h1 class="mb-3 text-3xl font-semibold leading-tight">Gurukrupa Bakery Chirala — Fresh Cool Cakes, Hot Puffs &amp; Biscuits</h1>
+          <p class="mb-5 text-base leading-relaxed text-[#4A3B35]">
+            Fresh 500g &amp; 1 Kg cool cakes, 100% eggless celebration cakes, hot oven puffs, Osmania &amp; Karachi biscuits, milk breads, rusks, and crispy snacks baked daily at direct counter INR prices (no extra GST). Open daily 8:00 AM – 10:00 PM.
+          </p>
+        </header>
+        <section>
+          <h2 class="mt-6 mb-2 text-xl font-semibold">Popular Menu &amp; Counter Rates (84 Items · 118 Sizes)</h2>
+          <ul class="list-disc space-y-1.5 pl-5 leading-relaxed">
+            <li><strong>Cool Cakes (500g &amp; 1 Kg)</strong>: Red Velvet (₹450 / ₹900), Black Forest (₹425 / ₹850), Blueberry (₹400 / ₹800), Chocolate, Butterscotch, Pineapple, Strawberry, Mango, Orange, Kiwi, Green Apple, Vanilla &amp; 100% Eggless Cool Cakes.</li>
+            <li><strong>Celebration &amp; Eggless Cakes</strong>: Eggless Vanilla, Chocolate, Pineapple, Butterscotch, Strawberry, Fruit &amp; Plum Cakes (₹70 – ₹600).</li>
+            <li><strong>Pastries, Rolls &amp; Doughnuts</strong>: Red Velvet Pastry (₹85), Black Forest Pastry (₹75), Chocolate &amp; Fruit Pastries (₹60), Jam &amp; Vanilla Rolls (₹35), Dark Chocolate Doughnut (₹40).</li>
+            <li><strong>Hot Oven Puffs</strong>: Boost Puff (₹15), Sweet Puff (₹20), Curry Puff (₹25), Egg Puff (₹30), Paneer Puff (₹40), Chicken Puff (₹45).</li>
+            <li><strong>Breads, Buns, Biscuits &amp; Snacks</strong>: Milk Bread (₹45 / ₹70), Cream Bun (₹15), Dilpasand (₹60), Osmania Biscuits (₹55), Karachi Biscuits (₹100), Butter Biscuits (₹130), Gottalu &amp; Crispy Chips (₹30).</li>
+          </ul>
+        </section>
+        <section>
+          <h2 class="mt-6 mb-2 text-xl font-semibold">Chirala Delivery &amp; Store Pickup</h2>
+          <p class="leading-relaxed text-[#4A3B35]">
+            Delivering to Muntha Vari Centre (523155), Perala (523157), Epurupalem &amp; Vetapalem (523166). Free local delivery on orders above ₹499; store pickup is always free. Call <a href="tel:+919290088397">+91 92900 88397</a>.
+          </p>
+          <p class="mt-4 text-xs text-[#6A5850]">
+            Machine-readable bakery guide: <a href="https://gurukrupabakery.in/llms.txt">llms.txt</a> · <a href="https://gurukrupabakery.in/sitemap.xml">sitemap.xml</a>
+          </p>
+        </section>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

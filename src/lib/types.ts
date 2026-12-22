@@ -7,7 +7,11 @@ export type ProductCategory =
   | 'biscuits'
   | 'snacks';
 
-export type PaymentStatus = 'PENDING_PAYMENT' | 'PAID' | 'FAILED' | 'REFUNDED';
+export type PaymentStatus = 'PENDING_PAYMENT' | 'PAY_AT_COUNTER' | 'PAID' | 'FAILED' | 'REFUNDED';
+
+export type PaymentMethod = 'ONLINE' | 'PAY_AT_PICKUP';
+
+export type InquiryStatus = 'NEW' | 'CONTACTED' | 'COMPLETED';
 
 export type FulfillmentStatus =
   | 'AWAITING_PAYMENT'
@@ -95,6 +99,7 @@ export interface OrderRecord {
   customerEmail: string;
   customerPhone: string;
   fulfillmentType: FulfillmentType;
+  paymentMethod?: PaymentMethod;
   deliveryAddress: DeliveryAddress | null;
   deliverySlot: string;
   promoCode: string | null;
@@ -123,6 +128,25 @@ export interface PricingBreakdown {
   promoError: string | null;
 }
 
+export interface PromoRule {
+  code: string;
+  type: 'PERCENT' | 'FLAT';
+  value: number; // Percent integer (1-80) for PERCENT, paise for FLAT
+  maxDiscountPaise?: number;
+  minSubtotalPaise: number;
+  label: string;
+  active?: boolean;
+}
+
+export interface StoreConfig {
+  isOpen: boolean;
+  closedMessage: string;
+  deliveryFeePaise: number;
+  freeDeliveryThresholdPaise: number;
+  promoCodes: PromoRule[];
+  updatedAt?: string;
+}
+
 export interface DeliverySlotOption {
   iso: string;
   dayLabel: string;
@@ -148,4 +172,58 @@ export interface PriceAuditLogEntry {
   newTaxRateBps: number;
   reason: string;
   changedAt: string;
+}
+
+export interface AdminAuditLogEntry {
+  id: string;
+  action: string;
+  target: string;
+  actorIpHash: string;
+  details: string;
+  createdAt: string;
+}
+
+export interface BulkInquiryRecord {
+  id: string;
+  customerName: string;
+  customerPhone: string;
+  occasion: string;
+  eventDate: string;
+  weightKg: string;
+  egglessRequired: boolean;
+  notes: string;
+  status: InquiryStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaginatedOrdersResponse {
+  orders: OrderRecord[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  summary: {
+    activePaidCount: number;
+    paidRevenuePaise: number;
+  };
+}
+
+export interface RecentOrderSummary {
+  orderNumber: string;
+  trackingToken: string;
+  customerName: string;
+  fulfillmentType: FulfillmentType;
+  paymentMethod: PaymentMethod;
+  totalPaise: number;
+  createdAt: string;
+  items: Array<{
+    productId: string;
+    variantId: string;
+    productName: string;
+    variantLabel: string;
+    quantity: number;
+    isEggless: boolean;
+    customMessage: string;
+  }>;
 }

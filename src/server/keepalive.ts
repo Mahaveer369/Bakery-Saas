@@ -44,6 +44,8 @@ export interface KeepaliveResult {
   latencyMs: number;
   catalogVersion: number;
   timestamp: string;
+  wroteHeartbeat?: boolean;
+  lastKeepaliveAt?: string;
   cached?: boolean;
 }
 

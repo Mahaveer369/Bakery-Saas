@@ -10,25 +10,38 @@ import {
   loginAdmin,
   revokeAdminSession,
 } from './adminAuth.js';
+import { calculateOrderPricing } from '../lib/pricing.js';
 import {
   bulkAdjustCategoryPricing,
   bumpCatalogVersion,
   checkDatabaseHealth,
   closeDbConnections,
   ConcurrencyConflictError,
+  consumeRateLimit,
+  createBulkInquiry,
   createDraftOrder,
   ensureDbReady,
   generateNextOrderNumber,
   getCatalogVersion,
   getOrderById,
+  getStoreConfig,
   getVariantsWithProductsByIds,
   getVariantWithProduct,
+  listAdminAuditLogs,
+  listAdminOrdersPaginated,
+  listBulkInquiries,
   listPriceAuditLogs,
   listProducts,
+  logAdminAudit,
+  markOrderPaidAtCounter,
   pingDatabase,
   processRazorpayWebhookEvent,
   resetDbForTests,
+  resetRateLimit,
   toggleProductAvailability,
+  updateBulkInquiryStatus,
+  updateProductImage,
+  updateStoreConfig,
   updateVariantPricing,
   updateVariantStock,
 } from './db.js';
@@ -62,6 +75,15 @@ test('bootstraps schema and seeds all 84 Gurukrupa Bakery products with 0% GST',
   assert.equal(ping.database, 'sqlite');
   assert.ok(ping.latencyMs >= 0);
   assert.ok(ping.catalogVersion >= 1);
+  assert.equal(ping.wroteHeartbeat, true);
+  assert.ok(ping.lastKeepaliveAt);
+
+  const cachedPing = await pingDatabase();
+  assert.equal(cachedPing.wroteHeartbeat, false);
+  assert.equal(cachedPing.lastKeepaliveAt, ping.lastKeepaliveAt);
+
+  const forcedPing = await pingDatabase({ forceWrite: true });
+  assert.equal(forcedPing.wroteHeartbeat, true);
 
   const products = await listProducts();
   assert.equal(products.length, 84);
@@ -277,4 +299,145 @@ test('draft order + idempotent order.paid webhook decrements stock once and bump
 
   const afterVariant = await getVariantWithProduct(paneerVariant.id);
   assert.equal(afterVariant?.variant.stockRemaining, 8);
+});
+
+test('PAY_AT_PICKUP order reserves stock atomically, supports pagination/search, and markOrderPaidAtCounter', async () => {
+  const products = await listProducts({ search: 'Paneer Puff' });
+  const paneerVariant = products[0].variants[0];
+  const stockBefore = paneerVariant.stockRemaining ?? 0;
+
+  const orderNumber = await generateNextOrderNumber();
+  const pickupOrder = await createDraftOrder({
+    orderNumber,
+    trackingToken: 'pickup-token-xyz-123',
+    customerName: 'Chirala Pickup Guest',
+    customerEmail: 'pickup@example.in',
+    customerPhone: '9290088397',
+    fulfillmentType: 'PICKUP',
+    paymentMethod: 'PAY_AT_PICKUP',
+    deliveryAddress: null,
+    deliverySlot: new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString(),
+    promoCode: null,
+    discountPaise: 0,
+    subtotalPaise: paneerVariant.pricePaise * 2,
+    taxPaise: 0,
+    deliveryFeePaise: 0,
+    totalPaise: paneerVariant.pricePaise * 2,
+    razorpayOrderId: null,
+    items: [
+      {
+        productId: products[0].id,
+        variantId: paneerVariant.id,
+        productNameSnapshot: products[0].name,
+        variantLabelSnapshot: paneerVariant.label,
+        unitPricePaise: paneerVariant.pricePaise,
+        taxRateBps: 0,
+        quantity: 2,
+        isEggless: true,
+        customMessage: null,
+      },
+    ],
+  });
+
+  assert.equal(pickupOrder.paymentMethod, 'PAY_AT_PICKUP');
+  assert.equal(pickupOrder.paymentStatus, 'PENDING_PAYMENT');
+  assert.equal(pickupOrder.fulfillmentStatus, 'CONFIRMED');
+
+  const afterReserve = await getVariantWithProduct(paneerVariant.id);
+  assert.equal(afterReserve?.variant.stockRemaining, stockBefore - 2);
+
+  // Appears in admin paginated queue without needing includeUnpaid=true
+  const searched = await listAdminOrdersPaginated({
+    includeUnpaid: false,
+    search: 'Chirala Pickup Guest',
+    page: 1,
+    pageSize: 10,
+  });
+  assert.equal(searched.total, 1);
+  assert.equal(searched.orders[0].orderNumber, orderNumber);
+
+  const paid = await markOrderPaidAtCounter(pickupOrder.id);
+  assert.equal(paid?.paymentStatus, 'PAID');
+});
+
+test('storeConfig persistence drives dynamic pricing and store pause toggle', async () => {
+  const updated = await updateStoreConfig({
+    isOpen: false,
+    closedMessage: 'Paused for Diwali baking',
+    deliveryFeePaise: 5000,
+    freeDeliveryThresholdPaise: 60000,
+    promoCodes: [
+      {
+        code: 'DIWALI50',
+        type: 'FLAT',
+        value: 5000,
+        minSubtotalPaise: 20000,
+        label: 'Flat ₹50 off',
+        active: true,
+      },
+    ],
+  });
+  assert.equal(updated.config.isOpen, false);
+  assert.equal(updated.config.deliveryFeePaise, 5000);
+
+  const loaded = await getStoreConfig();
+  assert.equal(loaded.closedMessage, 'Paused for Diwali baking');
+
+  const pricing = calculateOrderPricing({
+    items: [{ unitPricePaise: 30000, quantity: 1, taxRateBps: 0 }],
+    fulfillmentType: 'DELIVERY',
+    promoCode: 'DIWALI50',
+    storeConfig: loaded,
+  });
+  assert.equal(pricing.discountPaise, 5000);
+  assert.equal(pricing.deliveryFeePaise, 5000);
+  assert.equal(pricing.totalPaise, 30000);
+
+  await updateStoreConfig({ ...loaded, isOpen: true });
+});
+
+test('DB-backed rate limits, product photo update, bulk inquiries, and security audit logs work', async () => {
+  const rl1 = await consumeRateLimit({ bucketKey: 'test:rl', maxRequests: 2, windowMs: 60_000 });
+  const rl2 = await consumeRateLimit({ bucketKey: 'test:rl', maxRequests: 2, windowMs: 60_000 });
+  const rl3 = await consumeRateLimit({ bucketKey: 'test:rl', maxRequests: 2, windowMs: 60_000 });
+  assert.equal(rl1.allowed, true);
+  assert.equal(rl2.allowed, true);
+  assert.equal(rl3.allowed, false);
+  await resetRateLimit('test:rl');
+  const rl4 = await consumeRateLimit({ bucketKey: 'test:rl', maxRequests: 2, windowMs: 60_000 });
+  assert.equal(rl4.allowed, true);
+
+  const products = await listProducts({ search: 'Boost Puff' });
+  const vBefore = await getCatalogVersion();
+  const imgRes = await updateProductImage(
+    products[0].id,
+    'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA='
+  );
+  assert.ok(imgRes);
+  assert.equal(imgRes.catalogVersion, vBefore + 1);
+  assert.match(imgRes.product.imageUrl, /^data:image\/webp;base64,/);
+
+  const inq = await createBulkInquiry({
+    customerName: 'Ramesh',
+    customerPhone: '9848011223',
+    occasion: 'Festival',
+    eventDate: '2026-12-25',
+    weightKg: '3 Kg',
+    egglessRequired: true,
+    notes: 'Two tier vanilla cake',
+  });
+  assert.equal(inq.status, 'NEW');
+  const updatedInq = await updateBulkInquiryStatus(inq.id, 'CONTACTED');
+  assert.equal(updatedInq?.status, 'CONTACTED');
+  const allInq = await listBulkInquiries();
+  assert.ok(allInq.some((i) => i.id === inq.id && i.status === 'CONTACTED'));
+
+  await logAdminAudit({
+    action: 'STORE_CONFIG_UPDATED',
+    target: 'store_config',
+    details: 'Integration test audit entry',
+    actorIpHash: 'abc123def456',
+  });
+  const secLogs = await listAdminAuditLogs(10);
+  assert.ok(secLogs.some((l) => l.action === 'STORE_CONFIG_UPDATED'));
 });

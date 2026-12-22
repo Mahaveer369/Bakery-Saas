@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
+  CakeSlice,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -8,33 +10,52 @@ import {
   LayoutGrid,
   List,
   MapPin,
+  MessageCircle,
   Phone,
+  RotateCcw,
   Search,
 } from 'lucide-react';
 import {
+  buildWhatsAppUrl,
   CATEGORY_META,
   CATEGORY_ORDER,
+  DEFAULT_STORE_CONFIG,
   formatINR,
   SHOP_INFO,
 } from '../lib/pricing';
 import { HERO_FEATURE_IMAGES } from '../lib/productImages';
-import type { Product, ProductCategory, ProductVariant } from '../lib/types';
+import type {
+  Product,
+  ProductCategory,
+  ProductVariant,
+  RecentOrderSummary,
+  StoreConfig,
+} from '../lib/types';
 import { ProductCard } from './ProductCard';
 
 interface StorefrontViewProps {
   products: Product[];
   loading: boolean;
   error: string | null;
+  storeConfig?: StoreConfig;
+  activeCategory?: 'all' | ProductCategory;
+  onCategoryChange?: (category: 'all' | ProductCategory) => void;
+  lang?: 'en' | 'te';
+  onLangChange?: (lang: 'en' | 'te') => void;
+  recentOrders?: RecentOrderSummary[];
+  onReorder?: (summary: RecentOrderSummary) => void;
+  onTrackRecentOrder?: (orderNumber: string, trackingToken: string) => void;
+  onOpenBulkInquiry?: () => void;
   onRetryLoad: () => void;
   onSelectProduct: (product: Product) => void;
   onQuickAdd: (product: Product, variant: ProductVariant) => void;
   onGoToTrack: () => void;
 }
 
-const DIETARY_FILTERS: Array<{ key: 'all' | 'eggless' | 'vegan'; label: string }> = [
-  { key: 'all', label: 'All Items' },
-  { key: 'eggless', label: 'Eggless / Veg' },
-  { key: 'vegan', label: 'Vegan' },
+const DIETARY_FILTERS: Array<{ key: 'all' | 'eggless' | 'vegan'; label: string; teLabel: string }> = [
+  { key: 'all', label: 'All Items', teLabel: 'అన్నీ' },
+  { key: 'eggless', label: 'Eggless / Veg', teLabel: 'ఎగ్‌లెస్' },
+  { key: 'vegan', label: 'Vegan', teLabel: 'వీగన్' },
 ];
 
 type SortMode = 'menu' | 'price_asc' | 'price_desc';
@@ -46,12 +67,33 @@ export function StorefrontView({
   products,
   loading,
   error,
+  storeConfig = DEFAULT_STORE_CONFIG,
+  activeCategory,
+  onCategoryChange,
+  lang = 'en',
+  onLangChange,
+  recentOrders = [],
+  onReorder,
+  onTrackRecentOrder,
+  onOpenBulkInquiry,
   onRetryLoad,
   onSelectProduct,
   onQuickAdd,
   onGoToTrack,
 }: StorefrontViewProps) {
-  const [category, setCategory] = useState<'all' | ProductCategory>('all');
+  const [internalCategory, setInternalCategory] = useState<'all' | ProductCategory>('all');
+  const category = activeCategory ?? internalCategory;
+  const setCategory = useCallback(
+    (next: 'all' | ProductCategory) => {
+      if (onCategoryChange) {
+        onCategoryChange(next);
+      } else {
+        setInternalCategory(next);
+      }
+    },
+    [onCategoryChange]
+  );
+
   const [dietary, setDietary] = useState<'all' | 'eggless' | 'vegan'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('menu');
@@ -241,8 +283,27 @@ export function StorefrontView({
 
   const heroPricePaise = heroSignature?.variants[0]?.pricePaise ?? 45000;
 
+  const activePromoCodes = storeConfig.promoCodes
+    .filter((p) => p.active !== false)
+    .map((p) => p.code);
+
+  const isTe = lang === 'te';
+
   return (
     <main>
+      {/* Store Paused Banner */}
+      {!storeConfig.isOpen && (
+        <div
+          role="status"
+          className="border-b border-[#A63A24]/25 bg-[#A63A24]/10 px-4 py-2.5 text-center text-xs font-medium text-[#7A2414]"
+        >
+          <span className="inline-flex items-center justify-center gap-2">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{storeConfig.closedMessage}</span>
+          </span>
+        </div>
+      )}
+
       {/* SECTION 1: Editorial Split Hero (compact above-the-fold on mobile, full split on desktop) */}
       <section className="mx-auto max-w-6xl px-3.5 pt-3.5 pb-5 sm:px-6 sm:pt-8 sm:pb-10 lg:px-8 lg:pt-10 lg:pb-12">
         <div className="grid grid-cols-1 items-stretch gap-4 sm:gap-6 lg:grid-cols-12 lg:gap-12">
@@ -301,9 +362,22 @@ export function StorefrontView({
             </div>
 
             <div className="mt-4 border-t border-[#2C1E1A]/10 pt-3 text-[11px] leading-relaxed text-[#6A5850] sm:mt-8 sm:pt-4 sm:text-xs">
-              <span className="font-semibold text-[#2C1E1A]">Free Chirala Delivery</span> above ₹499 · Daily {SHOP_INFO.hours} · Codes{' '}
-              <span className="font-mono font-medium text-[#B85D3B]">FRESH10</span> &{' '}
-              <span className="font-mono font-medium text-[#B85D3B]">BAKE100</span>
+              <span className="font-semibold text-[#2C1E1A]">
+                {isTe ? 'చీరాల ఉచిత డెలివరీ' : 'Free Chirala Delivery'}
+              </span>{' '}
+              above {formatINR(storeConfig.freeDeliveryThresholdPaise)} · Daily {SHOP_INFO.hours}
+              {activePromoCodes.length > 0 && (
+                <>
+                  {' '}
+                  · {isTe ? 'కోడ్స్' : 'Codes'}{' '}
+                  {activePromoCodes.slice(0, 2).map((code, idx) => (
+                    <span key={code}>
+                      {idx > 0 ? ' & ' : ''}
+                      <span className="font-mono font-medium text-[#B85D3B]">{code}</span>
+                    </span>
+                  ))}
+                </>
+              )}
             </div>
           </div>
 
@@ -372,6 +446,59 @@ export function StorefrontView({
         </div>
       </section>
 
+      {/* Recent Orders Quick Strip (local repeat ordering) */}
+      {recentOrders.length > 0 && (
+        <section aria-label="Recent orders" className="mx-auto max-w-6xl px-3.5 pt-1 pb-2 sm:px-6 lg:px-8">
+          <div className="rounded-2xl border border-[#2C1E1A]/10 bg-white/80 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#2C1E1A]">
+                {isTe ? 'మీ ఇటీవలి ఆర్డర్లు' : 'Recent Orders on This Device'}
+              </p>
+              <span className="text-[11px] text-[#6A5850]">
+                {isTe ? 'ఒక్క ట్యాప్‌తో మళ్లీ ఆర్డర్ చేయండి' : 'Track or reorder in one tap'}
+              </span>
+            </div>
+            <div className="mt-2.5 flex gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
+              {recentOrders.slice(0, 4).map((ro) => (
+                <div
+                  key={ro.orderNumber}
+                  className="flex min-w-[235px] shrink-0 flex-col justify-between rounded-xl border border-[#2C1E1A]/12 bg-[#FAF7F2] p-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-mono font-semibold text-[#2C1E1A]">{ro.orderNumber}</span>
+                      <span className="font-semibold text-[#2C1E1A] tabular-nums">
+                        {formatINR(ro.totalPaise)}
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate text-xs text-[#6A5850]">
+                      {ro.items.map((i) => `${i.quantity}× ${i.productName}`).join(', ')}
+                    </p>
+                  </div>
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onReorder?.(ro)}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-[#B85D3B] px-2.5 text-[11px] font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      <span>{isTe ? 'మళ్లీ ఆర్డర్' : 'Reorder'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onTrackRecentOrder?.(ro.orderNumber, ro.trackingToken)}
+                      className="inline-flex h-8 items-center justify-center rounded-lg border border-[#2C1E1A]/20 bg-white px-2.5 text-[11px] font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
+                    >
+                      {isTe ? 'ట్రాక్' : 'Track'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* SECTION 2: Today's Full Bake Menu */}
       <section
         id="menu"
@@ -381,13 +508,13 @@ export function StorefrontView({
         <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
           <div>
             <p className="text-xs font-medium text-[#6A5850]">
-              {SHOP_INFO.name} · Live Menu & Rate Card
+              {SHOP_INFO.name} · {isTe ? 'లైవ్ మెనూ & ధరల పట్టిక' : 'Live Menu & Rate Card'}
             </p>
             <h2
               id="menu-heading"
               className="mt-0.5 font-serif-editorial text-2xl font-semibold text-[#2C1E1A] sm:mt-1 sm:text-4xl"
             >
-              Today’s Fresh Bakes
+              {isTe ? 'ఈరోజు తాజా బేక్స్' : 'Today’s Fresh Bakes'}
             </h2>
             <p className="mt-1 inline-flex items-start gap-1.5 text-[11px] leading-snug text-[#6A5850] sm:mt-1.5 sm:items-center sm:text-xs">
               <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B85D3B] sm:mt-0" aria-hidden="true" />
@@ -495,7 +622,7 @@ export function StorefrontView({
                     : 'border border-[#2C1E1A]/12 bg-white text-[#6A5850] hover:bg-[#F3EDE3] hover:text-[#2C1E1A] lg:border-transparent lg:bg-transparent'
                 }`}
               >
-                All ({categoryCounts.all ?? 0})
+                {isTe ? 'అన్నీ' : 'All'} ({categoryCounts.all ?? 0})
               </button>
               {CATEGORY_ORDER.map((cat) => {
                 const active = category === cat;
@@ -512,7 +639,8 @@ export function StorefrontView({
                         : 'border border-[#2C1E1A]/12 bg-white text-[#6A5850] hover:bg-[#F3EDE3] hover:text-[#2C1E1A] lg:border-transparent lg:bg-transparent'
                     }`}
                   >
-                    {CATEGORY_META[cat].shortLabel} ({categoryCounts[cat] ?? 0})
+                    {isTe ? CATEGORY_META[cat].teShortLabel : CATEGORY_META[cat].shortLabel} (
+                    {categoryCounts[cat] ?? 0})
                   </button>
                 );
               })}
@@ -531,8 +659,8 @@ export function StorefrontView({
           </div>
         </div>
 
-        {/* Non-Sticky Dietary Filter Row + Item Count (keeps mobile scroll viewport open & uncluttered) */}
-        <div className="mt-2.5 flex items-center justify-between gap-2 pb-1 sm:border-b sm:border-[#2C1E1A]/10 sm:pb-4">
+        {/* Non-Sticky Dietary Filter Row + Language Toggle + Item Count */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pb-1 sm:border-b sm:border-[#2C1E1A]/10 sm:pb-4">
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" aria-label="Dietary filters">
             {DIETARY_FILTERS.map((f) => {
               const active = dietary === f.key;
@@ -548,14 +676,44 @@ export function StorefrontView({
                       : 'border border-[#2C1E1A]/15 bg-white text-[#6A5850] hover:border-[#4F614C] hover:text-[#2C1E1A]'
                   }`}
                 >
-                  {f.label}
+                  {isTe ? f.teLabel : f.label}
                 </button>
               );
             })}
           </div>
-          <span className="shrink-0 text-xs font-medium text-[#6A5850] tabular-nums">
-            {filteredProducts.length} item{filteredProducts.length === 1 ? '' : 's'}
-          </span>
+          <div className="flex shrink-0 items-center gap-2">
+            {onLangChange && (
+              <div
+                className="inline-flex h-8 items-center rounded-lg border border-[#2C1E1A]/15 bg-white p-0.5 text-[11px] font-semibold"
+                role="group"
+                aria-label="Menu language"
+              >
+                <button
+                  type="button"
+                  aria-pressed={lang === 'en'}
+                  onClick={() => onLangChange('en')}
+                  className={`h-full rounded-md px-2 cursor-pointer ${
+                    lang === 'en' ? 'bg-[#2C1E1A] text-[#FAF7F2]' : 'text-[#6A5850]'
+                  }`}
+                >
+                  EN
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={lang === 'te'}
+                  onClick={() => onLangChange('te')}
+                  className={`h-full rounded-md px-2 cursor-pointer ${
+                    lang === 'te' ? 'bg-[#2C1E1A] text-[#FAF7F2]' : 'text-[#6A5850]'
+                  }`}
+                >
+                  తెలుగు
+                </button>
+              </div>
+            )}
+            <span className="shrink-0 text-xs font-medium text-[#6A5850] tabular-nums">
+              {filteredProducts.length} item{filteredProducts.length === 1 ? '' : 's'}
+            </span>
+          </div>
         </div>
 
         {/* Active Category Editorial Note */}
@@ -563,7 +721,7 @@ export function StorefrontView({
           <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2 sm:mt-5">
             <p className="text-xs text-[#6A5850] sm:text-sm">
               <span className="font-serif-editorial text-base font-semibold text-[#2C1E1A] mr-2 sm:text-lg">
-                {CATEGORY_META[category].label}
+                {isTe ? CATEGORY_META[category].teLabel : CATEGORY_META[category].label}
               </span>
               {CATEGORY_META[category].description}
             </p>
@@ -801,6 +959,29 @@ export function StorefrontView({
                   >
                     <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{SHOP_INFO.phone}</span>
+                  </a>
+                </div>
+                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                  {onOpenBulkInquiry && (
+                    <button
+                      type="button"
+                      onClick={onOpenBulkInquiry}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#B85D3B] px-4 text-xs font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer sm:rounded-lg"
+                    >
+                      <CakeSlice className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{isTe ? 'బల్క్ / కస్టమ్ కేక్ ఆర్డర్' : 'Request Custom / Bulk Cake'}</span>
+                    </button>
+                  )}
+                  <a
+                    href={buildWhatsAppUrl(
+                      `Hi ${SHOP_INFO.name}! I have a question about today's fresh menu or cake availability.`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-[#256D46]/40 bg-white px-4 text-xs font-semibold text-[#256D46] hover:bg-[#256D46]/5 sm:rounded-lg"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>WhatsApp Counter</span>
                   </a>
                 </div>
               </div>

@@ -1,21 +1,27 @@
 import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import {
+  consumeRateLimit,
   createAdminSessionRecord,
   deleteAdminSessionRecord,
   getAdminSetting,
   hasValidAdminSession,
+  logAdminAudit,
+  resetRateLimit,
   setAdminSettingIfMissing,
-  upsertAdminSetting,
 } from './db.js';
 
 const ADMIN_HASH_KEY = 'admin_password_hash';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const MAX_FAILED_ATTEMPTS = 10;
+const MAX_FAILED_ATTEMPTS = 8;
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+export function hashClientIp(clientIp: string): string {
+  return sha256Hex(clientIp || 'unknown').slice(0, 16);
 }
 
 function hashPasswordScrypt(password: string): string {
@@ -41,23 +47,7 @@ function verifyEnvPasscode(candidate: string, envPasscode: string): boolean {
 }
 
 function rateLimitKeyForIp(clientIp: string): string {
-  return `login_rl_${sha256Hex(clientIp || 'unknown').slice(0, 16)}`;
-}
-
-async function getRateLimitState(
-  clientIp: string
-): Promise<{ count: number; resetAt: number } | null> {
-  const raw = await getAdminSetting(rateLimitKeyForIp(clientIp));
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as { count?: number; resetAt?: number };
-    if (typeof parsed.count === 'number' && typeof parsed.resetAt === 'number') {
-      return { count: parsed.count, resetAt: parsed.resetAt };
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  return `login_rl:${hashClientIp(clientIp)}`;
 }
 
 export async function getAdminAuthStatus(): Promise<{
@@ -79,7 +69,10 @@ export async function issueAdminSession(): Promise<{ token: string; expiresAt: s
   return { token, expiresAt: expiresAtIso };
 }
 
-export async function claimInitialAdminPassword(password: string): Promise<{
+export async function claimInitialAdminPassword(
+  password: string,
+  clientIp = 'unknown'
+): Promise<{
   ok: boolean;
   error?: string;
   token?: string;
@@ -97,6 +90,12 @@ export async function claimInitialAdminPassword(password: string): Promise<{
   if (!inserted) {
     return { ok: false, error: 'Admin password has already been claimed.' };
   }
+  await logAdminAudit({
+    action: 'SETUP_CLAIMED',
+    target: 'admin_password',
+    actorIpHash: hashClientIp(clientIp),
+    details: 'Initial kitchen admin password claimed.',
+  });
   const session = await issueAdminSession();
   return { ok: true, token: session.token, expiresAt: session.expiresAt };
 }
@@ -107,18 +106,31 @@ export async function loginAdmin(
 ): Promise<{
   ok: boolean;
   statusCode?: number;
+  retryAfterSec?: number;
   error?: string;
   token?: string;
   expiresAt?: string;
 }> {
-  const now = Date.now();
   const rlKey = rateLimitKeyForIp(clientIp);
-  const attempt = await getRateLimitState(clientIp);
-  if (attempt && now < attempt.resetAt && attempt.count >= MAX_FAILED_ATTEMPTS) {
+  const ipHash = hashClientIp(clientIp);
+  const peek = await consumeRateLimit({
+    bucketKey: rlKey,
+    maxRequests: MAX_FAILED_ATTEMPTS,
+    windowMs: RATE_LIMIT_WINDOW_MS,
+    peekOnly: true,
+  });
+  if (!peek.allowed) {
+    await logAdminAudit({
+      action: 'LOGIN_LOCKED',
+      target: 'admin_auth',
+      actorIpHash: ipHash,
+      details: `Blocked login attempt; retry in ${peek.retryAfterSec}s.`,
+    });
     return {
       ok: false,
       statusCode: 429,
-      error: 'Too many failed attempts. Please wait 15 minutes before trying again.',
+      retryAfterSec: peek.retryAfterSec,
+      error: `Too many failed attempts. Please wait ${Math.max(1, Math.ceil(peek.retryAfterSec / 60))} minutes before trying again.`,
     };
   }
 
@@ -136,24 +148,43 @@ export async function loginAdmin(
   }
 
   if (!isValid) {
-    const nextState =
-      attempt && now < attempt.resetAt
-        ? { count: attempt.count + 1, resetAt: attempt.resetAt }
-        : { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS };
-    await upsertAdminSetting(rlKey, JSON.stringify(nextState));
+    const failed = await consumeRateLimit({
+      bucketKey: rlKey,
+      maxRequests: MAX_FAILED_ATTEMPTS,
+      windowMs: RATE_LIMIT_WINDOW_MS,
+    });
+    await logAdminAudit({
+      action: 'LOGIN_FAILED',
+      target: 'admin_auth',
+      actorIpHash: ipHash,
+      details: `Invalid passcode (${failed.remaining} attempts remaining before cooldown).`,
+    });
     return { ok: false, statusCode: 401, error: 'Incorrect kitchen admin password.' };
   }
 
-  if (attempt) {
-    await upsertAdminSetting(rlKey, JSON.stringify({ count: 0, resetAt: now }));
-  }
+  await resetRateLimit(rlKey);
+  await logAdminAudit({
+    action: 'LOGIN_SUCCESS',
+    target: 'admin_auth',
+    actorIpHash: ipHash,
+    details: 'Kitchen admin signed in.',
+  });
   const session = await issueAdminSession();
   return { ok: true, token: session.token, expiresAt: session.expiresAt };
 }
 
-export async function revokeAdminSession(token: string | undefined): Promise<void> {
+export async function revokeAdminSession(
+  token: string | undefined,
+  clientIp = 'unknown'
+): Promise<void> {
   if (!token) return;
   await deleteAdminSessionRecord(sha256Hex(token));
+  await logAdminAudit({
+    action: 'LOGOUT',
+    target: 'admin_auth',
+    actorIpHash: hashClientIp(clientIp),
+    details: 'Kitchen admin signed out.',
+  });
 }
 
 export async function isValidAdminBearer(authHeader: string | undefined): Promise<boolean> {

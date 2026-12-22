@@ -1,12 +1,14 @@
-import { MapPin, Phone } from 'lucide-react';
-import { SHOP_INFO } from '../lib/pricing';
+import { MapPin, MessageCircle, Phone } from 'lucide-react';
+import { buildWhatsAppUrl, CATEGORY_META, CATEGORY_ORDER, SHOP_INFO } from '../lib/pricing';
+import { getCategoryPath } from '../lib/seoSchema';
 import type { AppView } from './Header';
 
 interface FooterProps {
   onNavigate: (view: AppView, sectionId?: string) => void;
+  onOpenBulkInquiry?: () => void;
 }
 
-export function Footer({ onNavigate }: FooterProps) {
+export function Footer({ onNavigate, onOpenBulkInquiry }: FooterProps) {
   return (
     <footer className="border-t border-[#2C1E1A]/10 bg-[#FAF7F2] pb-24 sm:pb-0">
       <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
@@ -54,7 +56,29 @@ export function Footer({ onNavigate }: FooterProps) {
                   Track Your Order
                 </button>
               </li>
+              {onOpenBulkInquiry && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={onOpenBulkInquiry}
+                    className="transition-colors hover:text-[#2C1E1A] cursor-pointer"
+                  >
+                    Bulk & Custom Cakes
+                  </button>
+                </li>
+              )}
             </ul>
+            <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#6A5850]">
+              {CATEGORY_ORDER.map((cat) => (
+                <a
+                  key={cat}
+                  href={getCategoryPath(cat)}
+                  className="hover:text-[#B85D3B] hover:underline"
+                >
+                  {CATEGORY_META[cat].shortLabel}
+                </a>
+              ))}
+            </div>
           </div>
 
           <div className="md:col-span-4">
@@ -68,6 +92,17 @@ export function Footer({ onNavigate }: FooterProps) {
                 >
                   <Phone className="h-3.5 w-3.5 text-[#B85D3B]" aria-hidden="true" />
                   <span className="tabular-nums">{SHOP_INFO.phone}</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href={buildWhatsAppUrl(`Hi ${SHOP_INFO.name}! I'd like to ask about an order.`)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 font-medium text-[#256D46] hover:underline"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>WhatsApp Bakery Counter</span>
                 </a>
               </li>
               <li className="font-mono text-xs text-[#2C1E1A]">

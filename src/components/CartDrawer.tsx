@@ -1,19 +1,22 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, MapPin, Minus, Plus, Tag, Trash2, X } from 'lucide-react';
+import { CheckCircle2, MapPin, MessageCircle, Minus, Plus, Tag, Trash2, X } from 'lucide-react';
 import {
+  buildWhatsAppUrl,
   calculateOrderPricing,
+  DEFAULT_STORE_CONFIG,
   formatINR,
-  FREE_DELIVERY_THRESHOLD_PAISE,
   SHOP_INFO,
 } from '../lib/pricing';
 import { resolveProductImage } from '../lib/productImages';
+import type { StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
 
 interface CartDrawerProps {
   onProceedToCheckout: () => void;
+  storeConfig?: StoreConfig;
 }
 
-export function CartDrawer({ onProceedToCheckout }: CartDrawerProps) {
+export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CONFIG }: CartDrawerProps) {
   const {
     items,
     isDrawerOpen,
@@ -58,15 +61,30 @@ export function CartDrawer({ onProceedToCheckout }: CartDrawerProps) {
     })),
     fulfillmentType,
     promoCode,
+    storeConfig,
   });
+
+  const activePromoCodes = storeConfig.promoCodes
+    .filter((p) => p.active !== false)
+    .map((p) => p.code);
 
   const remainingForFreeDelivery = Math.max(
     0,
-    FREE_DELIVERY_THRESHOLD_PAISE - pricing.taxablePaise
+    storeConfig.freeDeliveryThresholdPaise - pricing.taxablePaise
   );
 
+  const whatsappSummary = [
+    `Hi ${SHOP_INFO.name}! I would like to place an order:`,
+    ...items.map(
+      (i) =>
+        `• ${i.quantity} × ${i.productName} (${i.variantLabel}${i.isEggless ? ', Eggless' : ''})${i.customMessage ? ` — "${i.customMessage}"` : ''}`
+    ),
+    `Fulfillment: ${fulfillmentType === 'PICKUP' ? 'Counter Pickup' : `Delivery (PIN ${pinCode || 'TBD'})`}`,
+    `Approx Total: ${formatINR(pricing.totalPaise)}`,
+  ].join('\n');
+
   const handleCheckoutClick = () => {
-    if (items.length === 0) return;
+    if (items.length === 0 || !storeConfig.isOpen) return;
     if (fulfillmentType === 'DELIVERY') {
       const result = checkPinCode(pinCode);
       if (!result.serviceable) {
@@ -334,7 +352,11 @@ export function CartDrawer({ onProceedToCheckout }: CartDrawerProps) {
                   aria-label="Promo code"
                   value={promoInput}
                   onChange={(e) => setPromoInput(e.target.value)}
-                  placeholder="Promo code (FRESH10 or BAKE100)"
+                  placeholder={
+                    activePromoCodes.length > 0
+                      ? `Promo code (${activePromoCodes.slice(0, 2).join(' or ')})`
+                      : 'Promo code'
+                  }
                   className="h-10 w-full rounded-xl border border-[#2C1E1A]/20 bg-white pl-8 pr-3 text-base uppercase text-[#2C1E1A] placeholder:normal-case placeholder:text-[#6A5850]/65 focus:border-[#B85D3B] focus:outline-none sm:h-9 sm:rounded-lg sm:text-xs"
                 />
               </div>
@@ -396,13 +418,32 @@ export function CartDrawer({ onProceedToCheckout }: CartDrawerProps) {
               </div>
             </dl>
 
+            {!storeConfig.isOpen && (
+              <p role="alert" className="mt-3 rounded-xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-3 py-2 text-xs font-medium text-[#A63A24]">
+                {storeConfig.closedMessage}
+              </p>
+            )}
+
             <button
               type="button"
+              disabled={!storeConfig.isOpen}
               onClick={handleCheckoutClick}
-              className="mt-3.5 h-12 w-full rounded-xl bg-[#B85D3B] text-sm font-semibold tracking-wide text-[#FAF7F2] transition-colors duration-150 hover:bg-[#9B4B2E] active:scale-[0.98] cursor-pointer sm:mt-4 sm:h-11 sm:rounded-lg"
+              className="mt-3.5 h-12 w-full rounded-xl bg-[#B85D3B] text-sm font-semibold tracking-wide text-[#FAF7F2] transition-colors duration-150 hover:bg-[#9B4B2E] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:mt-4 sm:h-11 sm:rounded-lg"
             >
-              Proceed to Checkout · {formatINR(pricing.totalPaise)}
+              {storeConfig.isOpen
+                ? `Proceed to Checkout · ${formatINR(pricing.totalPaise)}`
+                : 'Ordering Temporarily Paused'}
             </button>
+
+            <a
+              href={buildWhatsAppUrl(whatsappSummary)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-2 inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#256D46]/35 bg-white text-xs font-semibold text-[#256D46] transition-colors hover:bg-[#256D46]/5 sm:h-9 sm:rounded-lg"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Order or Ask on WhatsApp</span>
+            </a>
           </div>
         )}
       </aside>

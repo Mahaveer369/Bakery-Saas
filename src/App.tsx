@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Shield, ShoppingBag } from 'lucide-react';
+import { BulkInquiryModal } from './components/BulkInquiryModal';
 import { CartDrawer } from './components/CartDrawer';
 import { CheckoutView } from './components/CheckoutView';
 import { Footer } from './components/Footer';
@@ -18,9 +19,29 @@ import {
   subscribeCrossTabCatalogSignal,
   writeCachedCatalogSnapshot,
 } from './lib/catalogSync';
-import { calculateOrderPricing, formatINR, SHOP_INFO } from './lib/pricing';
+import {
+  calculateOrderPricing,
+  DEFAULT_STORE_CONFIG,
+  formatINR,
+  SHOP_INFO,
+} from './lib/pricing';
+import { readRecentOrders } from './lib/recentOrders';
+import {
+  buildLiveJsonLdGraph,
+  buildPageMeta,
+  getCategoryPath,
+  parseCategorySlugFromPath,
+  PRIMARY_ORIGIN,
+  serializeJsonLdSafely,
+} from './lib/seoSchema';
 import { INITIAL_STATIC_CATALOG } from './lib/staticCatalog';
-import type { Product, ProductVariant } from './lib/types';
+import type {
+  Product,
+  ProductCategory,
+  ProductVariant,
+  RecentOrderSummary,
+  StoreConfig,
+} from './lib/types';
 import { useCartStore } from './store/useCartStore';
 
 function isAdminPath(pathname: string): boolean {
@@ -36,6 +57,18 @@ export function App() {
   const [products, setProducts] = useState<Product[]>(
     () => initialSnapshotRef.current?.products ?? INITIAL_STATIC_CATALOG
   );
+  const [storeConfig, setStoreConfig] = useState<StoreConfig>(DEFAULT_STORE_CONFIG);
+  const [lang, setLang] = useState<'en' | 'te'>(() => {
+    if (typeof window === 'undefined') return 'en';
+    try {
+      return window.localStorage.getItem('gurukrupa_lang') === 'te' ? 'te' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [recentOrders, setRecentOrders] = useState<RecentOrderSummary[]>(() => readRecentOrders());
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [productsError, setProductsError] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
@@ -51,6 +84,7 @@ export function App() {
   const cartItemCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
   const adminRoute = isAdminPath(pathname);
+  const routeCategory = adminRoute ? null : parseCategorySlugFromPath(pathname);
 
   useEffect(() => {
     const onPopState = () => {
@@ -60,9 +94,23 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Keep canonical URL accurate for SEO and block search indexing on standalone /adminmama route
+  const handleLangChange = useCallback((next: 'en' | 'te') => {
+    setLang(next);
+    try {
+      window.localStorage.setItem('gurukrupa_lang', next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Keep canonical URL, meta description, title, and live DB-synced JSON-LD synchronized
   useEffect(() => {
-    const canonicalUrl = `${window.location.origin}${adminRoute ? '/adminmama' : '/'}`;
+    const meta = buildPageMeta(routeCategory, adminRoute);
+    const host = window.location.hostname.toLowerCase();
+    const isPrimaryDomain = host === 'gurukrupabakery.in' || host === 'www.gurukrupabakery.in';
+    const canonicalOrigin = isPrimaryDomain ? PRIMARY_ORIGIN : window.location.origin;
+    const canonicalUrl = `${canonicalOrigin}${meta.canonicalPath}`;
+
     let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonicalLink) {
       canonicalLink = document.createElement('link');
@@ -71,19 +119,47 @@ export function App() {
     }
     canonicalLink.href = canonicalUrl;
 
+    const descMeta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+    if (descMeta) {
+      descMeta.content = meta.description;
+    }
+
     const robotsMeta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
     if (robotsMeta) {
       robotsMeta.content = adminRoute ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
     }
-  }, [adminRoute]);
 
-  const navigatePath = useCallback((nextPath: string) => {
+    document.title = meta.title;
+
+    if (!adminRoute) {
+      const scriptId = 'gurukrupa-live-jsonld';
+      let scriptEl = document.getElementById(scriptId) as HTMLScriptElement | null;
+      if (!scriptEl) {
+        scriptEl = document.createElement('script');
+        scriptEl.id = scriptId;
+        scriptEl.type = 'application/ld+json';
+        document.head.appendChild(scriptEl);
+      }
+      scriptEl.textContent = serializeJsonLdSafely(buildLiveJsonLdGraph(products, routeCategory));
+    }
+  }, [adminRoute, routeCategory, products]);
+
+  const navigatePath = useCallback((nextPath: string, options?: { scrollTop?: boolean }) => {
     if (window.location.pathname !== nextPath) {
       window.history.pushState({}, '', nextPath);
       setPathname(nextPath);
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (options?.scrollTop !== false) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }, []);
+
+  const handleCategoryChange = useCallback(
+    (nextCategory: 'all' | ProductCategory) => {
+      navigatePath(getCategoryPath(nextCategory), { scrollTop: false });
+    },
+    [navigatePath]
+  );
 
   // Derive selectedProduct from latest products array so live rate updates immediately reflect inside open modal
   const selectedProduct = selectedProductId
@@ -107,7 +183,11 @@ export function App() {
           products: Product[];
           version?: number;
           updatedAt?: string;
+          storeConfig?: StoreConfig;
         };
+        if (data.storeConfig) {
+          setStoreConfig(data.storeConfig);
+        }
         const freshProducts = data.products ?? [];
         if (freshProducts.length > 0) {
           const nextVersion =
@@ -339,6 +419,61 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleReorder = (summary: RecentOrderSummary) => {
+    let addedCount = 0;
+    let skippedCount = 0;
+    for (const prevItem of summary.items) {
+      const product = products.find((p) => p.id === prevItem.productId);
+      const variant = product?.variants.find((v) => v.id === prevItem.variantId);
+      const soldOut =
+        !product ||
+        !variant ||
+        !product.isAvailable ||
+        (variant.stockRemaining !== null && variant.stockRemaining <= 0);
+      if (soldOut) {
+        skippedCount += 1;
+        continue;
+      }
+      addItem(
+        {
+          productId: product.id,
+          productSlug: product.slug,
+          productName: product.name,
+          category: product.category,
+          imageUrl: product.imageUrl,
+          variantId: variant.id,
+          variantLabel: variant.label,
+          unitPricePaise: variant.pricePaise,
+          taxRateBps: variant.taxRateBps,
+          quantity: prevItem.quantity,
+          isEggless: prevItem.isEggless,
+          customMessage: prevItem.customMessage ?? '',
+          leadTimeHours: product.leadTimeHours,
+          stockRemaining: variant.stockRemaining,
+        },
+        { openDrawer: false }
+      );
+      addedCount += 1;
+    }
+    if (addedCount > 0) {
+      openDrawer();
+      setLiveSyncBanner(
+        skippedCount > 0
+          ? `Added ${addedCount} item(s) at live rates (${skippedCount} currently unavailable).`
+          : `Reordered ${addedCount} item(s) from ${summary.orderNumber} at live rates.`
+      );
+    } else {
+      setLiveSyncBanner(`Items from ${summary.orderNumber} are currently sold out.`);
+    }
+  };
+
+  const handleTrackRecentOrder = (orderNumber: string, trackingToken: string) => {
+    setTrackedOrderNumber(orderNumber);
+    setTrackedToken(trackingToken);
+    setActiveView('track');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // Dedicated standalone Admin Console route: /adminmama (completely separated from customer navigation)
   if (adminRoute) {
     return (
@@ -382,6 +517,7 @@ export function App() {
           })),
           fulfillmentType,
           promoCode,
+          storeConfig,
         })
       : null;
 
@@ -400,7 +536,7 @@ export function App() {
           aria-live="polite"
           className="border-b border-[#4F614C]/25 bg-[#4F614C]/10 px-4 py-2 text-center text-xs font-medium text-[#2C1E1A]"
         >
-          <span>Menu rates updated live: {liveSyncBanner}</span>
+          <span>{liveSyncBanner}</span>
         </div>
       )}
 
@@ -410,6 +546,15 @@ export function App() {
             products={products}
             loading={loadingProducts}
             error={productsError}
+            storeConfig={storeConfig}
+            activeCategory={routeCategory ?? 'all'}
+            onCategoryChange={handleCategoryChange}
+            lang={lang}
+            onLangChange={handleLangChange}
+            recentOrders={recentOrders}
+            onReorder={handleReorder}
+            onTrackRecentOrder={handleTrackRecentOrder}
+            onOpenBulkInquiry={() => setBulkModalOpen(true)}
             onRetryLoad={() => void fetchCatalog()}
             onSelectProduct={(product) => setSelectedProductId(product.id)}
             onQuickAdd={handleQuickAdd}
@@ -419,6 +564,8 @@ export function App() {
 
         {activeView === 'checkout' && (
           <CheckoutView
+            storeConfig={storeConfig}
+            onRecentOrdersUpdated={setRecentOrders}
             onBackToMenu={() => handleNavigate('storefront', 'menu')}
             onOrderConfirmed={handleOrderConfirmed}
           />
@@ -433,7 +580,10 @@ export function App() {
         )}
       </div>
 
-      <Footer onNavigate={handleNavigate} />
+      <Footer
+        onNavigate={handleNavigate}
+        onOpenBulkInquiry={() => setBulkModalOpen(true)}
+      />
 
       {/* Sticky Floating Bag Bar for effortless thumb-first ordering on mobile & desktop */}
       {activeView === 'storefront' && cartItemCount > 0 && !isDrawerOpen && bagPreviewPricing && (
@@ -476,7 +626,15 @@ export function App() {
         onAddToBag={(payload) => addItem(payload, { openDrawer: true })}
       />
 
-      <CartDrawer onProceedToCheckout={() => handleNavigate('checkout')} />
+      <CartDrawer
+        storeConfig={storeConfig}
+        onProceedToCheckout={() => handleNavigate('checkout')}
+      />
+
+      <BulkInquiryModal
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
+      />
     </div>
   );
 }

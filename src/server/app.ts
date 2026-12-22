@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import express, { type Request, type Response } from 'express';
+import { isValidImageDataUrl } from '../lib/imageUpload.js';
 import {
   calculateOrderPricing,
   CATEGORY_ORDER,
@@ -16,10 +17,17 @@ import {
   verifyRazorpayCheckoutSignature,
   verifyRazorpayWebhookSignature,
 } from '../lib/razorpay.js';
-import type { FulfillmentStatus, FulfillmentType, ProductCategory } from '../lib/types.js';
+import type {
+  FulfillmentStatus,
+  FulfillmentType,
+  InquiryStatus,
+  PaymentMethod,
+  ProductCategory,
+} from '../lib/types.js';
 import {
   claimInitialAdminPassword,
   getAdminAuthStatus,
+  hashClientIp,
   isValidAdminBearer,
   loginAdmin,
   requireAdminAuth,
@@ -29,6 +37,8 @@ import {
   bulkAdjustCategoryPricing,
   checkDatabaseHealth,
   ConcurrencyConflictError,
+  consumeRateLimit,
+  createBulkInquiry,
   createDraftOrder,
   createProduct,
   deleteProduct,
@@ -39,15 +49,24 @@ import {
   getOrderById,
   getOrderByOrderNumber,
   getOrderByRazorpayOrderId,
+  getStoreConfig,
   getVariantsWithProductsByIds,
+  listAdminAuditLogs,
   listAdminOrders,
+  listAdminOrdersPaginated,
+  listBulkInquiries,
   listPriceAuditLogs,
   listProducts,
+  logAdminAudit,
+  markOrderPaidAtCounter,
   pingDatabase,
   processRazorpayWebhookEvent,
   setAdminSettingIfMissing,
   toggleProductAvailability,
+  updateBulkInquiryStatus,
   updateOrderFulfillmentStatus,
+  updateProductImage,
+  updateStoreConfig,
   updateVariantPricing,
   updateVariantStock,
 } from './db.js';
@@ -212,7 +231,11 @@ function sendRouteError(res: Response, error: unknown, fallbackMessage: string):
 
 function isSafeImageUrl(url: string): boolean {
   const trimmed = url.trim();
-  if (!trimmed || trimmed.length > 500) return false;
+  if (!trimmed) return false;
+  if (trimmed.startsWith('data:image/')) {
+    return isValidImageDataUrl(trimmed);
+  }
+  if (trimmed.length > 500) return false;
   if (/^[a-z0-9_]+$/i.test(trimmed)) return true;
   if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
   try {
@@ -300,8 +323,10 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      const isAuthenticatedCron =
+        Boolean((process.env.CRON_SECRET ?? '').trim()) && authorized;
       const result = await keepaliveThrottle.run(async () => {
-        const ping = await pingDatabase();
+        const ping = await pingDatabase({ forceWrite: isAuthenticatedCron });
         return {
           ...ping,
           timestamp: new Date().toISOString(),
@@ -410,6 +435,9 @@ export function createApiApp(): express.Express {
     }
   );
 
+  // Allow larger JSON bodies strictly on authenticated photo-upload routes while keeping public routes tight at 100kb
+  app.use('/api/admin/products/:id/image', express.json({ limit: '700kb' }));
+  app.use('/api/admin/products', express.json({ limit: '700kb' }));
   app.use(express.json({ limit: '100kb' }));
 
   // ---------------------------------------------------------------------------
@@ -534,10 +562,23 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const products = await listProducts({ category, dietary, search, includeUnavailable: true });
-      res.json({ products, version: meta.version, updatedAt: meta.updatedAt });
+      const [products, storeConfig] = await Promise.all([
+        listProducts({ category, dietary, search, includeUnavailable: true }),
+        getStoreConfig(),
+      ]);
+      res.json({ products, storeConfig, version: meta.version, updatedAt: meta.updatedAt });
     } catch (error) {
       sendRouteError(res, error, 'Unable to load bakery menu.');
+    }
+  });
+
+  app.get('/api/store-config', async (_req: Request, res: Response) => {
+    try {
+      const storeConfig = await getStoreConfig();
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10, must-revalidate');
+      res.json({ storeConfig });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to load store settings.');
     }
   });
 
@@ -551,6 +592,29 @@ export function createApiApp(): express.Express {
   // ---------------------------------------------------------------------------
   app.post('/api/checkout/create-order', async (req: Request, res: Response) => {
     try {
+      const clientIp = req.ip ?? 'unknown';
+      const rl = await consumeRateLimit({
+        bucketKey: `checkout_rl:${hashClientIp(clientIp)}`,
+        maxRequests: 20,
+        windowMs: 10 * 60 * 1000,
+      });
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSec));
+        res.status(429).json({
+          error: 'Too many order attempts. Please wait a few minutes and try again.',
+        });
+        return;
+      }
+
+      const storeConfig = await getStoreConfig();
+      if (!storeConfig.isOpen) {
+        res.status(503).json({
+          code: 'STORE_PAUSED',
+          error: storeConfig.closedMessage,
+        });
+        return;
+      }
+
       const body = req.body as Record<string, unknown>;
       const rawItems = Array.isArray(body.items) ? body.items : [];
       if (rawItems.length === 0 || rawItems.length > 25) {
@@ -561,8 +625,14 @@ export function createApiApp(): express.Express {
       const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
       const customerEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim() : '';
       const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+      const paymentMethod: PaymentMethod =
+        body.paymentMethod === 'PAY_AT_PICKUP' ? 'PAY_AT_PICKUP' : 'ONLINE';
       const fulfillmentType: FulfillmentType =
-        body.fulfillmentType === 'PICKUP' ? 'PICKUP' : 'DELIVERY';
+        paymentMethod === 'PAY_AT_PICKUP'
+          ? 'PICKUP'
+          : body.fulfillmentType === 'PICKUP'
+            ? 'PICKUP'
+            : 'DELIVERY';
       const deliverySlot = typeof body.deliverySlot === 'string' ? body.deliverySlot.trim() : '';
       const promoCode = typeof body.promoCode === 'string' ? body.promoCode.trim() : '';
 
@@ -712,10 +782,47 @@ export function createApiApp(): express.Express {
         })),
         fulfillmentType,
         promoCode,
+        storeConfig,
       });
 
       const orderNumber = await generateNextOrderNumber();
       const trackingToken = crypto.randomBytes(16).toString('hex');
+
+      if (paymentMethod === 'PAY_AT_PICKUP') {
+        const order = await createDraftOrder({
+          orderNumber,
+          trackingToken,
+          customerName,
+          customerEmail,
+          customerPhone,
+          fulfillmentType: 'PICKUP',
+          paymentMethod: 'PAY_AT_PICKUP',
+          deliveryAddress: null,
+          deliverySlot,
+          promoCode: pricing.appliedPromo,
+          discountPaise: pricing.discountPaise,
+          subtotalPaise: pricing.subtotalPaise,
+          taxPaise: pricing.taxPaise,
+          deliveryFeePaise: 0,
+          totalPaise: pricing.totalPaise,
+          razorpayOrderId: null,
+          items: resolvedItems,
+        });
+        const nextVersion = await getCatalogVersion();
+        broadcastMenuUpdate(nextVersion, `Counter pickup order ${orderNumber} placed`);
+        res.status(201).json({
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          trackingToken,
+          paymentMethod: 'PAY_AT_PICKUP',
+          amountPaise: order.totalPaise,
+          currency: 'INR',
+          pricing,
+          order,
+        });
+        return;
+      }
+
       const rzpConfig = await getRazorpayRuntimeConfig();
 
       let razorpayOrderId: string;
@@ -737,6 +844,7 @@ export function createApiApp(): express.Express {
         customerEmail,
         customerPhone,
         fulfillmentType,
+        paymentMethod: 'ONLINE',
         deliveryAddress,
         deliverySlot,
         promoCode: pricing.appliedPromo,
@@ -753,6 +861,7 @@ export function createApiApp(): express.Express {
         orderId: draftOrder.id,
         orderNumber: draftOrder.orderNumber,
         trackingToken,
+        paymentMethod: 'ONLINE',
         razorpayOrderId,
         amountPaise: draftOrder.totalPaise,
         currency: 'INR',
@@ -762,6 +871,57 @@ export function createApiApp(): express.Express {
       });
     } catch (error) {
       sendRouteError(res, error, 'Could not initialize order checkout. Please try again.');
+    }
+  });
+
+  app.post('/api/inquiries/bulk-cake', async (req: Request, res: Response) => {
+    try {
+      const clientIp = req.ip ?? 'unknown';
+      const rl = await consumeRateLimit({
+        bucketKey: `inquiry_rl:${hashClientIp(clientIp)}`,
+        maxRequests: 5,
+        windowMs: 15 * 60 * 1000,
+      });
+      if (!rl.allowed) {
+        res.setHeader('Retry-After', String(rl.retryAfterSec));
+        res.status(429).json({ error: 'Too many requests submitted. Please call us directly or retry shortly.' });
+        return;
+      }
+
+      const body = req.body as Record<string, unknown>;
+      const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
+      const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
+      const occasion = typeof body.occasion === 'string' ? body.occasion.trim() : 'Birthday';
+      const eventDate = typeof body.eventDate === 'string' ? body.eventDate.trim() : '';
+      const weightKg = typeof body.weightKg === 'string' ? body.weightKg.trim() : '2 Kg';
+      const egglessRequired = Boolean(body.egglessRequired);
+      const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
+
+      if (customerName.length < 2 || customerName.length > 100) {
+        res.status(400).json({ error: 'Please enter your name.' });
+        return;
+      }
+      if (!/^[+\d\s()-]{10,18}$/.test(customerPhone)) {
+        res.status(400).json({ error: 'Please enter a valid phone / WhatsApp number.' });
+        return;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+        res.status(400).json({ error: 'Please select a valid event date.' });
+        return;
+      }
+
+      const inquiry = await createBulkInquiry({
+        customerName,
+        customerPhone,
+        occasion: occasion.slice(0, 60),
+        eventDate,
+        weightKg: weightKg.slice(0, 30),
+        egglessRequired,
+        notes,
+      });
+      res.status(201).json({ inquiry });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to submit bulk cake request.');
     }
   });
 
@@ -940,7 +1100,7 @@ export function createApiApp(): express.Express {
   app.post('/api/admin/auth/claim', async (req: Request, res: Response) => {
     try {
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
-      const result = await claimInitialAdminPassword(password);
+      const result = await claimInitialAdminPassword(password, req.ip ?? 'unknown');
       if (!result.ok) {
         res.status(400).json({ error: result.error });
         return;
@@ -957,6 +1117,9 @@ export function createApiApp(): express.Express {
       const clientIp = req.ip ?? 'unknown';
       const result = await loginAdmin(password, clientIp);
       if (!result.ok) {
+        if (result.retryAfterSec) {
+          res.setHeader('Retry-After', String(result.retryAfterSec));
+        }
         res.status(result.statusCode ?? 401).json({ error: result.error });
         return;
       }
@@ -970,7 +1133,7 @@ export function createApiApp(): express.Express {
     try {
       const authHeader = req.headers.authorization;
       const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
-      await revokeAdminSession(token);
+      await revokeAdminSession(token, req.ip ?? 'unknown');
       res.json({ ok: true });
     } catch (error) {
       sendRouteError(res, error, 'Unable to sign out right now.');
@@ -980,9 +1143,23 @@ export function createApiApp(): express.Express {
   app.get('/api/admin/orders', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const includeUnpaid = req.query.includeUnpaid === 'true';
-      const orders = await listAdminOrders(includeUnpaid);
+      const search = typeof req.query.search === 'string' ? req.query.search : '';
+      const status = typeof req.query.status === 'string' ? req.query.status : '';
+      const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : '';
+      const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : '';
+      const page = Number(req.query.page ?? 1);
+      const pageSize = Number(req.query.pageSize ?? 20);
+      const result = await listAdminOrdersPaginated({
+        includeUnpaid,
+        search,
+        status,
+        dateFrom,
+        dateTo,
+        page: Number.isFinite(page) ? page : 1,
+        pageSize: Number.isFinite(pageSize) ? pageSize : 20,
+      });
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ orders });
+      res.json(result);
     } catch (error) {
       sendRouteError(res, error, 'Unable to load orders.');
     }
@@ -998,6 +1175,19 @@ export function createApiApp(): express.Express {
       }
 
       const action = typeof req.body?.action === 'string' ? req.body.action : 'status';
+      const ipHash = hashClientIp(req.ip ?? 'unknown');
+
+      if (action === 'mark_paid') {
+        const updated = await markOrderPaidAtCounter(order.id);
+        await logAdminAudit({
+          action: 'ORDER_MARKED_PAID',
+          target: order.orderNumber,
+          actorIpHash: ipHash,
+          details: 'Counter payment collected for pickup order.',
+        });
+        res.json({ order: updated });
+        return;
+      }
 
       if (action === 'refund') {
         if (order.paymentStatus !== 'PAID') {
@@ -1019,6 +1209,12 @@ export function createApiApp(): express.Express {
           razorpayOrderId: order.razorpayOrderId ?? undefined,
           razorpayPaymentId: order.razorpayPaymentId ?? undefined,
         });
+        await logAdminAudit({
+          action: 'ORDER_REFUNDED',
+          target: order.orderNumber,
+          actorIpHash: ipHash,
+          details: `Refunded ₹${(order.totalPaise / 100).toFixed(2)}.`,
+        });
         res.json({ order: await getOrderById(order.id) });
         return;
       }
@@ -1032,6 +1228,12 @@ export function createApiApp(): express.Express {
       }
 
       const updated = await updateOrderFulfillmentStatus(order.id, nextStatus);
+      await logAdminAudit({
+        action: 'ORDER_STATUS',
+        target: order.orderNumber,
+        actorIpHash: ipHash,
+        details: `${order.fulfillmentStatus} -> ${nextStatus}`,
+      });
       res.json({ order: updated });
     } catch (error) {
       sendRouteError(res, error, 'Unable to update order status.');
@@ -1365,6 +1567,124 @@ export function createApiApp(): express.Express {
     }
   });
 
+  app.patch(
+    '/api/admin/products/:id/image',
+    requireAdminAuth,
+    async (req: Request, res: Response) => {
+      try {
+        const productId = String(req.params.id ?? '');
+        const imageUrl = typeof req.body?.imageUrl === 'string' ? req.body.imageUrl.trim() : '';
+        if (!isSafeImageUrl(imageUrl)) {
+          res.status(400).json({
+            error: 'Invalid image. Upload a JPG, PNG, or WebP photo under 450 KB after compression.',
+          });
+          return;
+        }
+        const expectedVersion = parseOptionalExpectedVersion(req.body?.expectedVersion);
+        const updated = await updateProductImage(productId, imageUrl, expectedVersion);
+        if (!updated) {
+          res.status(404).json({ error: 'Product not found.' });
+          return;
+        }
+        await logAdminAudit({
+          action: 'PRODUCT_IMAGE_UPDATED',
+          target: updated.product.name,
+          actorIpHash: hashClientIp(req.ip ?? 'unknown'),
+          details: imageUrl.startsWith('data:') ? 'Uploaded custom shop photo.' : `Set image key ${imageUrl}.`,
+        });
+        broadcastMenuUpdate(updated.catalogVersion, `Updated photo for ${updated.product.name}`);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ product: updated.product, version: updated.catalogVersion });
+      } catch (error) {
+        sendRouteError(res, error, 'Unable to update item photo.');
+      }
+    }
+  );
+
+  app.get('/api/admin/store-config', requireAdminAuth, async (_req: Request, res: Response) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ storeConfig: await getStoreConfig() });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to load store settings.');
+    }
+  });
+
+  app.put('/api/admin/store-config', requireAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const body = req.body as Record<string, unknown>;
+      const updated = await updateStoreConfig({
+        isOpen: typeof body.isOpen === 'boolean' ? body.isOpen : undefined,
+        closedMessage: typeof body.closedMessage === 'string' ? body.closedMessage : undefined,
+        deliveryFeePaise:
+          typeof body.deliveryFeePaise === 'number' ? Math.round(body.deliveryFeePaise) : undefined,
+        freeDeliveryThresholdPaise:
+          typeof body.freeDeliveryThresholdPaise === 'number'
+            ? Math.round(body.freeDeliveryThresholdPaise)
+            : undefined,
+        promoCodes: Array.isArray(body.promoCodes) ? (body.promoCodes as never[]) : undefined,
+      });
+      await logAdminAudit({
+        action: 'STORE_CONFIG_UPDATED',
+        target: 'store_config',
+        actorIpHash: hashClientIp(req.ip ?? 'unknown'),
+        details: `Store ${updated.config.isOpen ? 'OPEN' : 'PAUSED'}, delivery ₹${Math.round(updated.config.deliveryFeePaise / 100)}, free >= ₹${Math.round(updated.config.freeDeliveryThresholdPaise / 100)}, ${updated.config.promoCodes.length} promos.`,
+      });
+      broadcastMenuUpdate(
+        updated.catalogVersion,
+        updated.config.isOpen ? 'Store settings updated' : 'Store orders temporarily paused'
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ storeConfig: updated.config, version: updated.catalogVersion });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to update store settings.');
+    }
+  });
+
+  app.get('/api/admin/audit-logs', requireAdminAuth, async (_req: Request, res: Response) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ logs: await listAdminAuditLogs(80) });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to load security audit logs.');
+    }
+  });
+
+  app.get('/api/admin/inquiries', requireAdminAuth, async (_req: Request, res: Response) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ inquiries: await listBulkInquiries(60) });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to load bulk cake inquiries.');
+    }
+  });
+
+  app.patch('/api/admin/inquiries/:id', requireAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const id = String(req.params.id ?? '');
+      const status = String(req.body?.status ?? '').toUpperCase() as InquiryStatus;
+      if (!['NEW', 'CONTACTED', 'COMPLETED'].includes(status)) {
+        res.status(400).json({ error: 'Invalid inquiry status.' });
+        return;
+      }
+      const updated = await updateBulkInquiryStatus(id, status);
+      if (!updated) {
+        res.status(404).json({ error: 'Inquiry not found.' });
+        return;
+      }
+      await logAdminAudit({
+        action: 'INQUIRY_STATUS',
+        target: updated.customerName,
+        actorIpHash: hashClientIp(req.ip ?? 'unknown'),
+        details: `Bulk cake request marked ${status}.`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ inquiry: updated });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to update inquiry status.');
+    }
+  });
+
   app.delete('/api/admin/products/:id', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const removed = await deleteProduct(String(req.params.id ?? ''));
@@ -1372,6 +1692,12 @@ export function createApiApp(): express.Express {
         res.status(404).json({ error: 'Product not found.' });
         return;
       }
+      await logAdminAudit({
+        action: 'PRODUCT_DELETED',
+        target: String(req.params.id ?? ''),
+        actorIpHash: hashClientIp(req.ip ?? 'unknown'),
+        details: 'Menu item deleted from catalog.',
+      });
       broadcastMenuUpdate(removed.catalogVersion, 'Menu item removed');
       res.setHeader('Cache-Control', 'no-store');
       res.json({ ok: true, version: removed.catalogVersion });

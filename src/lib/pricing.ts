@@ -4,6 +4,8 @@ import type {
   PinCodeCheckResult,
   PricingBreakdown,
   ProductCategory,
+  PromoRule,
+  StoreConfig,
 } from './types';
 
 export const GST_RATE_BPS = 0; // Direct bakery counter pricing (no extra GST charged)
@@ -14,41 +16,69 @@ export const MAX_LINE_QUANTITY = 20;
 
 export const CATEGORY_META: Record<
   ProductCategory,
-  { label: string; shortLabel: string; description: string }
+  {
+    slug: string;
+    label: string;
+    shortLabel: string;
+    teLabel: string;
+    teShortLabel: string;
+    description: string;
+  }
 > = {
   cool_cakes: {
+    slug: 'cool-cakes',
     label: 'Cool Cakes',
     shortLabel: 'Cool Cakes',
+    teLabel: 'కూల్ కేక్స్',
+    teShortLabel: 'కూల్ కేక్స్',
     description: 'Chilled celebration cakes in 500g and 1 Kg — classic and 100% eggless.',
   },
   cakes: {
+    slug: 'cakes',
     label: 'Classic & Eggless Cakes',
     shortLabel: 'Cakes',
+    teLabel: 'సాధారణ & ఎగ్‌లెస్ కేక్స్',
+    teShortLabel: 'కేక్స్',
     description: 'Everyday cream cakes, eggless celebration sponges, and heritage tea loaves.',
   },
   pastries: {
+    slug: 'pastries',
     label: 'Pastries, Slices & Rolls',
     shortLabel: 'Pastries',
+    teLabel: 'పేస్ట్రీస్ & రోల్స్',
+    teShortLabel: 'పేస్ట్రీస్',
     description: 'Chilled pastry slices, cake pieces, jam & vanilla rolls, cupcakes, and doughnuts.',
   },
   puffs: {
+    slug: 'puffs',
     label: 'Hot Oven Puffs',
     shortLabel: 'Hot Puffs',
+    teLabel: 'హాట్ ఓవెన్ పఫ్స్',
+    teShortLabel: 'పఫ్స్',
     description: 'Golden flaky puffs baked hot in batches — paneer, curry, egg, chicken & sweet.',
   },
   breads: {
+    slug: 'breads',
     label: 'Breads, Buns & Rusks',
     shortLabel: 'Breads & Rusks',
+    teLabel: 'బ్రెడ్స్, బన్స్ & రస్క్స్',
+    teShortLabel: 'బ్రెడ్స్',
     description: 'Fresh milk bread, butter buns, dilkush, dilpasand, and crisp vamu & fruit rusks.',
   },
   biscuits: {
+    slug: 'biscuits',
     label: 'Cookies & Biscuits',
     shortLabel: 'Biscuits',
+    teLabel: 'కుకీస్ & బిస్కెట్లు',
+    teShortLabel: 'బిస్కెట్లు',
     description: 'Osmania, Karachi, ragi, vamu, groundnut, coconut, and pure butter biscuits.',
   },
   snacks: {
+    slug: 'snacks',
     label: 'Crispy Bakery Snacks',
     shortLabel: 'Snacks',
+    teLabel: 'క్రిస్పీ బేకరీ స్నాక్స్',
+    teShortLabel: 'స్నాక్స్',
     description: 'Freshly packed savoury chips and crunchy finger papad (gottalu).',
   },
 };
@@ -63,15 +93,6 @@ export const CATEGORY_ORDER: ProductCategory[] = [
   'snacks',
 ];
 
-interface PromoRule {
-  code: string;
-  type: 'PERCENT' | 'FLAT';
-  value: number;
-  maxDiscountPaise?: number;
-  minSubtotalPaise: number;
-  label: string;
-}
-
 export const PROMO_CODES: Record<string, PromoRule> = {
   FRESH10: {
     code: 'FRESH10',
@@ -80,6 +101,7 @@ export const PROMO_CODES: Record<string, PromoRule> = {
     maxDiscountPaise: 20000,
     minSubtotalPaise: 30000,
     label: '10% off up to ₹200 on orders ₹300+',
+    active: true,
   },
   BAKE100: {
     code: 'BAKE100',
@@ -87,7 +109,16 @@ export const PROMO_CODES: Record<string, PromoRule> = {
     value: 10000,
     minSubtotalPaise: 60000,
     label: 'Flat ₹100 off on orders ₹600+',
+    active: true,
   },
+};
+
+export const DEFAULT_STORE_CONFIG: StoreConfig = {
+  isOpen: true,
+  closedMessage: 'Kitchen is temporarily paused for baking. Please check back shortly or call us.',
+  deliveryFeePaise: DELIVERY_FEE_PAISE,
+  freeDeliveryThresholdPaise: FREE_DELIVERY_THRESHOLD_PAISE,
+  promoCodes: Object.values(PROMO_CODES),
 };
 
 export const SERVICEABLE_PIN_ZONES: Record<string, { area: string; distanceKm: number }> = {
@@ -200,6 +231,9 @@ export function calculateOrderPricing(params: {
   items: PricedLineInput[];
   fulfillmentType: FulfillmentType;
   promoCode?: string | null;
+  storeConfig?: Partial<
+    Pick<StoreConfig, 'deliveryFeePaise' | 'freeDeliveryThresholdPaise' | 'promoCodes'>
+  >;
 }): PricingBreakdown {
   let subtotalPaise = 0;
   for (const item of params.items) {
@@ -212,15 +246,30 @@ export function calculateOrderPricing(params: {
     subtotalPaise += item.unitPricePaise * item.quantity;
   }
 
+  const activePromoMap: Record<string, PromoRule> = {};
+  const promoList = params.storeConfig?.promoCodes ?? DEFAULT_STORE_CONFIG.promoCodes;
+  for (const rule of promoList) {
+    if (rule.active !== false) {
+      activePromoMap[rule.code.trim().toUpperCase()] = rule;
+    }
+  }
+  const deliveryFeeBase = params.storeConfig?.deliveryFeePaise ?? DELIVERY_FEE_PAISE;
+  const freeThreshold =
+    params.storeConfig?.freeDeliveryThresholdPaise ?? FREE_DELIVERY_THRESHOLD_PAISE;
+
   let discountPaise = 0;
   let appliedPromo: string | null = null;
   let promoError: string | null = null;
 
   const normalizedPromo = (params.promoCode ?? '').trim().toUpperCase();
   if (normalizedPromo) {
-    const rule = PROMO_CODES[normalizedPromo];
+    const rule = activePromoMap[normalizedPromo];
     if (!rule) {
-      promoError = `Promo code "${normalizedPromo}" is not valid. Try FRESH10 or BAKE100.`;
+      const suggestions = Object.keys(activePromoMap).slice(0, 2);
+      promoError =
+        suggestions.length > 0
+          ? `Promo code "${normalizedPromo}" is not valid. Try ${suggestions.join(' or ')}.`
+          : `Promo code "${normalizedPromo}" is not valid.`;
     } else if (subtotalPaise < rule.minSubtotalPaise) {
       promoError = `${rule.code} requires a minimum subtotal of ${formatINR(rule.minSubtotalPaise)}.`;
     } else {
@@ -252,9 +301,9 @@ export function calculateOrderPricing(params: {
   }
 
   const deliveryFeePaise =
-    params.fulfillmentType === 'PICKUP' || subtotalPaise === 0 || taxablePaise >= FREE_DELIVERY_THRESHOLD_PAISE
+    params.fulfillmentType === 'PICKUP' || subtotalPaise === 0 || taxablePaise >= freeThreshold
       ? 0
-      : DELIVERY_FEE_PAISE;
+      : deliveryFeeBase;
 
   const totalPaise = taxablePaise + taxPaise + deliveryFeePaise;
 
@@ -268,6 +317,11 @@ export function calculateOrderPricing(params: {
     appliedPromo,
     promoError,
   };
+}
+
+export function buildWhatsAppUrl(message: string): string {
+  const cleanPhone = `91${SHOP_INFO.phoneRaw}`;
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
 
 const SLOT_WINDOWS = [

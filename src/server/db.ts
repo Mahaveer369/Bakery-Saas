@@ -2,18 +2,25 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
-import { computeAdjustedPricePaise, GST_RATE_BPS } from '../lib/pricing.js';
+import { computeAdjustedPricePaise, DEFAULT_STORE_CONFIG, GST_RATE_BPS } from '../lib/pricing.js';
 import type {
+  AdminAuditLogEntry,
+  BulkInquiryRecord,
   DeliveryAddress,
   FulfillmentStatus,
   FulfillmentType,
+  InquiryStatus,
   OrderItemSnapshot,
   OrderRecord,
+  PaginatedOrdersResponse,
+  PaymentMethod,
   PaymentStatus,
   PriceAuditLogEntry,
   Product,
   ProductCategory,
   ProductVariant,
+  PromoRule,
+  StoreConfig,
 } from '../lib/types.js';
 import { FULL_PDF_MENU } from './menuSeed.js';
 import {
@@ -24,7 +31,7 @@ import {
 } from './sqlDialect.js';
 
 const CATALOG_SEED_VERSION = 'gurukrupa-chirala-v3';
-const SCHEMA_MIGRATION_VERSION = 'row-ver-rls-v1';
+const SCHEMA_MIGRATION_VERSION = 'row-ver-rls-v2';
 
 export class ConcurrencyConflictError extends Error {
   readonly statusCode = 409;
@@ -346,13 +353,43 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'ONLINE'`,
+  `CREATE TABLE IF NOT EXISTS rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL DEFAULT 0,
+    reset_at BIGINT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id TEXT PRIMARY KEY,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    actor_ip_hash TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
+  `CREATE TABLE IF NOT EXISTS bulk_inquiries (
+    id TEXT PRIMARY KEY,
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    occasion TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    weight_kg TEXT NOT NULL,
+    eggless_required BOOLEAN NOT NULL DEFAULT TRUE,
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'CONTACTED', 'COMPLETED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`,
   `CREATE INDEX IF NOT EXISTS idx_products_category ON products(category)`,
   `CREATE INDEX IF NOT EXISTS idx_products_available ON products(is_available)`,
   `CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants(product_id)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_payment_slot ON orders(payment_status, delivery_slot)`,
+  `CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_order_number_upper ON orders(UPPER(order_number))`,
   `CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id)`,
   `CREATE INDEX IF NOT EXISTS idx_price_audit_logs_changed_at ON price_audit_logs(changed_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_at ON admin_audit_logs(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_bulk_inquiries_status_created ON bulk_inquiries(status, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at)`,
 ];
 
@@ -367,6 +404,9 @@ BEGIN
   ALTER TABLE price_audit_logs ENABLE ROW LEVEL SECURITY;
   ALTER TABLE admin_settings ENABLE ROW LEVEL SECURITY;
   ALTER TABLE admin_sessions ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE rate_limits ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE admin_audit_logs ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE bulk_inquiries ENABLE ROW LEVEL SECURITY;
 
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
     DROP POLICY IF EXISTS public_read_products ON products;
@@ -488,10 +528,42 @@ const SQLITE_SCHEMA_SQL = `
     expires_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL DEFAULT 0,
+    reset_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS admin_audit_logs (
+    id TEXT PRIMARY KEY,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    actor_ip_hash TEXT NOT NULL DEFAULT '',
+    details TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS bulk_inquiries (
+    id TEXT PRIMARY KEY,
+    customer_name TEXT NOT NULL,
+    customer_phone TEXT NOT NULL,
+    occasion TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    weight_kg TEXT NOT NULL,
+    eggless_required INTEGER NOT NULL DEFAULT 1,
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'NEW' CHECK (status IN ('NEW', 'CONTACTED', 'COMPLETED')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
   CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants(product_id);
   CREATE INDEX IF NOT EXISTS idx_orders_payment_slot ON orders(payment_status, delivery_slot);
+  CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
+  CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_at ON admin_audit_logs(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_bulk_inquiries_status_created ON bulk_inquiries(status, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires_at ON admin_sessions(expires_at);
 `;
 
@@ -801,6 +873,12 @@ function ensureSqliteColumns(sqlite: SqliteSyncLike): void {
   if (!variantCols.includes('row_version')) {
     sqlite.exec(`ALTER TABLE product_variants ADD COLUMN row_version INTEGER NOT NULL DEFAULT 1`);
   }
+  const orderCols = (
+    sqlite.prepare(`PRAGMA table_info(orders)`).all() as Array<{ name: string }>
+  ).map((c) => c.name);
+  if (!orderCols.includes('payment_method')) {
+    sqlite.exec(`ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'ONLINE'`);
+  }
 }
 
 export async function ensureDbReady(): Promise<void> {
@@ -936,11 +1014,15 @@ export async function checkDatabaseHealth(): Promise<{
   };
 }
 
-export async function pingDatabase(): Promise<{
+const KEEPALIVE_WRITE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+export async function pingDatabase(options?: { forceWrite?: boolean }): Promise<{
   ok: boolean;
   database: DatabaseMode;
   latencyMs: number;
   catalogVersion: number;
+  wroteHeartbeat: boolean;
+  lastKeepaliveAt: string;
 }> {
   const startedAt = Date.now();
   const exec = await getRootExecutor();
@@ -949,12 +1031,39 @@ export async function pingDatabase(): Promise<{
     `SELECT value FROM admin_settings WHERE key = ?`,
     ['catalog_version']
   );
+
+  // Supabase Free Tier pauses projects after 7 days without real database write activity.
+  // A single overwritten key in admin_settings keeps table size constant while resetting the timer.
+  const nowIso = new Date().toISOString();
+  const existingHeartbeat = await exec.queryOne<{ value: string }>(
+    `SELECT value FROM admin_settings WHERE key = ?`,
+    ['last_keepalive_at']
+  );
+  const lastHeartbeatMs = existingHeartbeat?.value ? Date.parse(existingHeartbeat.value) : NaN;
+  const shouldWrite =
+    Boolean(options?.forceWrite) ||
+    !Number.isFinite(lastHeartbeatMs) ||
+    startedAt - lastHeartbeatMs >= KEEPALIVE_WRITE_COOLDOWN_MS;
+
+  let lastKeepaliveAt = existingHeartbeat?.value ?? nowIso;
+  if (shouldWrite) {
+    await exec.execute(
+      `INSERT INTO admin_settings (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+      ['last_keepalive_at', nowIso, nowIso]
+    );
+    lastKeepaliveAt = nowIso;
+  }
+
   const parsedVersion = Number(versionRow?.value ?? '1');
   return {
     ok: true,
     database: activeMode ?? 'sqlite',
     latencyMs: Math.max(0, Date.now() - startedAt),
     catalogVersion: Number.isFinite(parsedVersion) && parsedVersion > 0 ? parsedVersion : 1,
+    wroteHeartbeat: shouldWrite,
+    lastKeepaliveAt,
   };
 }
 
@@ -1547,6 +1656,7 @@ export interface CreateDraftOrderInput {
   customerEmail: string;
   customerPhone: string;
   fulfillmentType: FulfillmentType;
+  paymentMethod?: PaymentMethod;
   deliveryAddress: DeliveryAddress | null;
   deliverySlot: string;
   promoCode: string | null;
@@ -1555,7 +1665,7 @@ export interface CreateDraftOrderInput {
   taxPaise: number;
   deliveryFeePaise: number;
   totalPaise: number;
-  razorpayOrderId: string;
+  razorpayOrderId: string | null;
   items: Array<{
     productId: string;
     variantId: string;
@@ -1572,17 +1682,57 @@ export interface CreateDraftOrderInput {
 export async function createDraftOrder(input: CreateDraftOrderInput): Promise<OrderRecord> {
   const orderId = crypto.randomUUID();
   const nowIso = new Date().toISOString();
+  const paymentMethod: PaymentMethod = input.paymentMethod ?? 'ONLINE';
+  const initialFulfillmentStatus: FulfillmentStatus =
+    paymentMethod === 'PAY_AT_PICKUP' ? 'CONFIRMED' : 'AWAITING_PAYMENT';
 
   await withTransaction(async (tx) => {
+    // For Pay at Pickup orders, decrement stock atomically inside the same ACID transaction
+    // using deterministic variant_id lock order to prevent overselling and deadlocks.
+    if (paymentMethod === 'PAY_AT_PICKUP' && input.items.length > 0) {
+      const qtyByVariant = new Map<string, number>();
+      for (const item of input.items) {
+        qtyByVariant.set(item.variantId, (qtyByVariant.get(item.variantId) ?? 0) + item.quantity);
+      }
+      const sortedVariantIds = Array.from(qtyByVariant.keys()).sort();
+      let stockChanged = false;
+      for (const variantId of sortedVariantIds) {
+        const qty = qtyByVariant.get(variantId) ?? 0;
+        const row = await tx.queryOne<{ stock_remaining: number | null; label: string }>(
+          `SELECT stock_remaining, label FROM product_variants WHERE id = ? ${forUpdateClause()}`,
+          [variantId]
+        );
+        if (row && row.stock_remaining !== null) {
+          const currentStock = Number(row.stock_remaining);
+          if (currentStock < qty) {
+            throw new ConcurrencyConflictError(
+              `Only ${currentStock} left today for ${row.label}.`,
+              currentStock
+            );
+          }
+          await tx.execute(
+            `UPDATE product_variants
+             SET stock_remaining = stock_remaining - ?, row_version = row_version + 1, updated_at = ?
+             WHERE id = ?`,
+            [qty, nowIso, variantId]
+          );
+          stockChanged = true;
+        }
+      }
+      if (stockChanged) {
+        await incrementCatalogVersionTx(tx, nowIso);
+      }
+    }
+
     await tx.execute(
       `
       INSERT INTO orders (
         id, order_number, tracking_token, customer_name, customer_email, customer_phone,
-        fulfillment_type, delivery_address_json, delivery_slot, promo_code,
+        fulfillment_type, payment_method, delivery_address_json, delivery_slot, promo_code,
         discount_paise, subtotal_paise, tax_paise, delivery_fee_paise, total_paise,
         razorpay_order_id, razorpay_payment_id, payment_status, fulfillment_status,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'PENDING_PAYMENT', 'AWAITING_PAYMENT', ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'PENDING_PAYMENT', ?, ?, ?)
       `,
       [
         orderId,
@@ -1592,6 +1742,7 @@ export async function createDraftOrder(input: CreateDraftOrderInput): Promise<Or
         input.customerEmail,
         input.customerPhone,
         input.fulfillmentType,
+        paymentMethod,
         input.deliveryAddress ? JSON.stringify(input.deliveryAddress) : null,
         input.deliverySlot,
         input.promoCode,
@@ -1601,6 +1752,7 @@ export async function createDraftOrder(input: CreateDraftOrderInput): Promise<Or
         input.deliveryFeePaise,
         input.totalPaise,
         input.razorpayOrderId,
+        initialFulfillmentStatus,
         nowIso,
         nowIso,
       ]
@@ -1672,6 +1824,7 @@ async function hydrateOrders(
     customerEmail: String(row.customer_email),
     customerPhone: String(row.customer_phone),
     fulfillmentType: row.fulfillment_type as FulfillmentType,
+    paymentMethod: (row.payment_method ? String(row.payment_method) : 'ONLINE') as PaymentMethod,
     deliveryAddress: parseJsonColumn<DeliveryAddress>(row.delivery_address_json),
     deliverySlot: toIsoString(row.delivery_slot),
     promoCode: row.promo_code ? String(row.promo_code) : null,
@@ -1739,10 +1892,132 @@ export async function listAdminOrders(includeUnpaid = false): Promise<OrderRecor
       )
     : await exec.query<Record<string, unknown>>(
         `SELECT * FROM orders
-         WHERE payment_status IN ('PAID', 'REFUNDED')
+         WHERE (payment_status IN ('PAID', 'REFUNDED') OR payment_method = 'PAY_AT_PICKUP')
          ORDER BY delivery_slot ASC, created_at DESC`
       );
   return hydrateOrders(exec, rows);
+}
+
+export async function listAdminOrdersPaginated(params: {
+  includeUnpaid?: boolean;
+  search?: string;
+  status?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  page?: number;
+  pageSize?: number;
+}): Promise<PaginatedOrdersResponse> {
+  const exec = await getRootExecutor();
+  const pageSize = Math.max(1, Math.min(100, Math.floor(params.pageSize ?? 20)));
+  const page = Math.max(1, Math.floor(params.page ?? 1));
+  const offset = (page - 1) * pageSize;
+
+  const whereClauses: string[] = [];
+  const queryParams: unknown[] = [];
+
+  if (!params.includeUnpaid) {
+    whereClauses.push(
+      `(payment_status IN ('PAID', 'REFUNDED') OR payment_method = 'PAY_AT_PICKUP')`
+    );
+  }
+
+  const normalizedStatus = (params.status ?? '').trim().toUpperCase();
+  if (
+    normalizedStatus &&
+    ['AWAITING_PAYMENT', 'CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].includes(
+      normalizedStatus
+    )
+  ) {
+    whereClauses.push(`fulfillment_status = ?`);
+    queryParams.push(normalizedStatus);
+  }
+
+  const q = (params.search ?? '').trim().toLowerCase();
+  if (q) {
+    whereClauses.push(
+      `(LOWER(order_number) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(customer_phone) LIKE ? OR LOWER(customer_email) LIKE ?)`
+    );
+    const pattern = `%${q}%`;
+    queryParams.push(pattern, pattern, pattern, pattern);
+  }
+
+  const dateFrom = (params.dateFrom ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+    whereClauses.push(`created_at >= ?`);
+    queryParams.push(`${dateFrom}T00:00:00.000Z`);
+  }
+
+  const dateTo = (params.dateTo ?? '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+    whereClauses.push(`created_at <= ?`);
+    queryParams.push(`${dateTo}T23:59:59.999Z`);
+  }
+
+  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+  const countRow = await exec.queryOne<{ total: string | number }>(
+    `SELECT COUNT(*) AS total FROM orders ${whereSql}`,
+    queryParams
+  );
+  const total = Number(countRow?.total ?? 0);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+  const rows = await exec.query<Record<string, unknown>>(
+    `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    [...queryParams, pageSize, offset]
+  );
+
+  const summaryRow = await exec.queryOne<{
+    active_count: string | number;
+    paid_revenue: string | number | null;
+  }>(
+    `SELECT
+       SUM(CASE WHEN fulfillment_status IN ('CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY') AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP') THEN 1 ELSE 0 END) AS active_count,
+       SUM(CASE WHEN payment_status = 'PAID' THEN total_paise ELSE 0 END) AS paid_revenue
+     FROM orders`
+  );
+
+  return {
+    orders: await hydrateOrders(exec, rows),
+    total,
+    page,
+    pageSize,
+    totalPages,
+    summary: {
+      activePaidCount: Number(summaryRow?.active_count ?? 0),
+      paidRevenuePaise: Number(summaryRow?.paid_revenue ?? 0),
+    },
+  };
+}
+
+export async function markOrderPaidAtCounter(orderId: string): Promise<OrderRecord | null> {
+  return withTransaction(async (tx) => {
+    const existing = await tx.queryOne<{
+      id: string;
+      payment_status: string;
+      payment_method: string;
+    }>(`SELECT id, payment_status, payment_method FROM orders WHERE id = ? ${forUpdateClause()}`, [
+      orderId,
+    ]);
+    if (!existing) return null;
+    if (existing.payment_status === 'PAID') {
+      return getOrderById(orderId);
+    }
+    const nowIso = new Date().toISOString();
+    await tx.execute(
+      `UPDATE orders
+       SET payment_status = 'PAID',
+           razorpay_payment_id = COALESCE(razorpay_payment_id, ?),
+           updated_at = ?
+       WHERE id = ?`,
+      [`counter_${crypto.randomBytes(6).toString('hex')}`, nowIso, orderId]
+    );
+    const row = await tx.queryOne<Record<string, unknown>>(`SELECT * FROM orders WHERE id = ?`, [
+      orderId,
+    ]);
+    if (!row) return null;
+    const hydrated = await hydrateOrders(tx, [row]);
+    return hydrated[0] ?? null;
+  });
 }
 
 export async function updateOrderFulfillmentStatus(
@@ -2145,4 +2420,355 @@ export async function hasValidAdminSession(tokenHash: string): Promise<boolean> 
 export async function deleteAdminSessionRecord(tokenHash: string): Promise<void> {
   const exec = await getRootExecutor();
   await exec.execute(`DELETE FROM admin_sessions WHERE token_hash = ?`, [tokenHash]);
+}
+
+// ---------------------------------------------------------------------------
+// SHOP PHOTO UPDATE, STORE CONFIG, RATE LIMITS, AUDIT LOGS & BULK INQUIRIES
+// ---------------------------------------------------------------------------
+
+export async function updateProductImage(
+  productId: string,
+  imageUrl: string,
+  expectedVersion?: number
+): Promise<{ product: Product; catalogVersion: number } | null> {
+  return withTransaction(async (tx) => {
+    const existing = await tx.queryOne<{ id: string; row_version: number }>(
+      `SELECT id, row_version FROM products WHERE id = ? ${forUpdateClause()}`,
+      [productId]
+    );
+    if (!existing) return null;
+    const currentVersion = Number(existing.row_version ?? 1);
+    if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
+      throw new ConcurrencyConflictError(
+        'This menu item was modified in another session. Refresh and try again.',
+        currentVersion
+      );
+    }
+    const nowIso = new Date().toISOString();
+    await tx.execute(
+      `UPDATE products SET image_url = ?, row_version = ?, updated_at = ? WHERE id = ?`,
+      [imageUrl, currentVersion + 1, nowIso, productId]
+    );
+    const catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
+    const product = await getProductByIdTx(tx, productId);
+    if (!product) return null;
+    return { product, catalogVersion };
+  });
+}
+
+function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
+  const isOpen = typeof raw?.isOpen === 'boolean' ? raw.isOpen : DEFAULT_STORE_CONFIG.isOpen;
+  const closedMessage =
+    typeof raw?.closedMessage === 'string' && raw.closedMessage.trim()
+      ? raw.closedMessage.trim().slice(0, 240)
+      : DEFAULT_STORE_CONFIG.closedMessage;
+  const deliveryFeePaise =
+    typeof raw?.deliveryFeePaise === 'number' &&
+    Number.isInteger(raw.deliveryFeePaise) &&
+    raw.deliveryFeePaise >= 0 &&
+    raw.deliveryFeePaise <= 50000
+      ? raw.deliveryFeePaise
+      : DEFAULT_STORE_CONFIG.deliveryFeePaise;
+  const freeDeliveryThresholdPaise =
+    typeof raw?.freeDeliveryThresholdPaise === 'number' &&
+    Number.isInteger(raw.freeDeliveryThresholdPaise) &&
+    raw.freeDeliveryThresholdPaise >= 0 &&
+    raw.freeDeliveryThresholdPaise <= 1000000
+      ? raw.freeDeliveryThresholdPaise
+      : DEFAULT_STORE_CONFIG.freeDeliveryThresholdPaise;
+
+  const promoCodes: PromoRule[] = Array.isArray(raw?.promoCodes)
+    ? raw.promoCodes
+        .filter(
+          (p): p is PromoRule =>
+            Boolean(p) &&
+            typeof p.code === 'string' &&
+            /^[A-Z0-9_-]{3,20}$/i.test(p.code.trim()) &&
+            (p.type === 'PERCENT' || p.type === 'FLAT') &&
+            Number.isFinite(p.value) &&
+            p.value > 0 &&
+            Number.isFinite(p.minSubtotalPaise) &&
+            p.minSubtotalPaise >= 0
+        )
+        .slice(0, 12)
+        .map((p) => {
+          const code = p.code.trim().toUpperCase();
+          const type = p.type;
+          const value =
+            type === 'PERCENT'
+              ? Math.max(1, Math.min(80, Math.round(p.value)))
+              : Math.max(100, Math.min(200000, Math.round(p.value)));
+          const minSubtotalPaise = Math.max(0, Math.min(1000000, Math.round(p.minSubtotalPaise)));
+          const maxDiscountPaise =
+            type === 'PERCENT' && Number.isFinite(p.maxDiscountPaise) && Number(p.maxDiscountPaise) > 0
+              ? Math.round(Number(p.maxDiscountPaise))
+              : undefined;
+          return {
+            code,
+            type,
+            value,
+            maxDiscountPaise,
+            minSubtotalPaise,
+            label:
+              typeof p.label === 'string' && p.label.trim()
+                ? p.label.trim().slice(0, 120)
+                : type === 'PERCENT'
+                  ? `${value}% off on orders ₹${Math.round(minSubtotalPaise / 100)}+`
+                  : `Flat ₹${Math.round(value / 100)} off on orders ₹${Math.round(minSubtotalPaise / 100)}+`,
+            active: p.active !== false,
+          };
+        })
+    : DEFAULT_STORE_CONFIG.promoCodes;
+
+  return {
+    isOpen,
+    closedMessage,
+    deliveryFeePaise,
+    freeDeliveryThresholdPaise,
+    promoCodes,
+    updatedAt: raw?.updatedAt,
+  };
+}
+
+export async function getStoreConfig(): Promise<StoreConfig> {
+  const exec = await getRootExecutor();
+  const row = await exec.queryOne<{ value: string; updated_at: string }>(
+    `SELECT value, updated_at FROM admin_settings WHERE key = ?`,
+    ['store_config_json']
+  );
+  if (!row) return { ...DEFAULT_STORE_CONFIG };
+  try {
+    const parsed = JSON.parse(row.value) as Partial<StoreConfig>;
+    return normalizeStoreConfig({ ...parsed, updatedAt: toIsoString(row.updated_at) });
+  } catch {
+    return { ...DEFAULT_STORE_CONFIG };
+  }
+}
+
+export async function updateStoreConfig(
+  patch: Partial<StoreConfig>
+): Promise<{ config: StoreConfig; catalogVersion: number }> {
+  return withTransaction(async (tx) => {
+    const existingRow = await tx.queryOne<{ value: string }>(
+      `SELECT value FROM admin_settings WHERE key = ? ${forUpdateClause()}`,
+      ['store_config_json']
+    );
+    let current = DEFAULT_STORE_CONFIG;
+    if (existingRow) {
+      try {
+        current = normalizeStoreConfig(JSON.parse(existingRow.value) as Partial<StoreConfig>);
+      } catch {
+        current = DEFAULT_STORE_CONFIG;
+      }
+    }
+    const nowIso = new Date().toISOString();
+    const next = normalizeStoreConfig({
+      isOpen: patch.isOpen ?? current.isOpen,
+      closedMessage: patch.closedMessage ?? current.closedMessage,
+      deliveryFeePaise: patch.deliveryFeePaise ?? current.deliveryFeePaise,
+      freeDeliveryThresholdPaise:
+        patch.freeDeliveryThresholdPaise ?? current.freeDeliveryThresholdPaise,
+      promoCodes: patch.promoCodes ?? current.promoCodes,
+      updatedAt: nowIso,
+    });
+    await tx.execute(
+      `INSERT INTO admin_settings (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+      ['store_config_json', JSON.stringify(next), nowIso]
+    );
+    const catalogVersion = await incrementCatalogVersionTx(tx, nowIso);
+    return { config: next, catalogVersion };
+  });
+}
+
+export async function consumeRateLimit(params: {
+  bucketKey: string;
+  maxRequests: number;
+  windowMs: number;
+  peekOnly?: boolean;
+}): Promise<{
+  allowed: boolean;
+  remaining: number;
+  resetAt: number;
+  retryAfterSec: number;
+}> {
+  return withTransaction(async (tx) => {
+    const now = Date.now();
+    const row = await tx.queryOne<{ count: string | number; reset_at: string | number }>(
+      `SELECT count, reset_at FROM rate_limits WHERE bucket_key = ? ${forUpdateClause()}`,
+      [params.bucketKey]
+    );
+
+    const active = row && Number(row.reset_at) > now;
+    const currentCount = active ? Number(row.count) : 0;
+    const resetAt = active ? Number(row.reset_at) : now + params.windowMs;
+
+    if (params.peekOnly) {
+      const allowed = currentCount < params.maxRequests;
+      return {
+        allowed,
+        remaining: Math.max(0, params.maxRequests - currentCount),
+        resetAt,
+        retryAfterSec: allowed ? 0 : Math.max(1, Math.ceil((resetAt - now) / 1000)),
+      };
+    }
+
+    if (currentCount >= params.maxRequests) {
+      return {
+        allowed: false,
+        remaining: 0,
+        resetAt,
+        retryAfterSec: Math.max(1, Math.ceil((resetAt - now) / 1000)),
+      };
+    }
+
+    const nextCount = currentCount + 1;
+    await tx.execute(
+      `INSERT INTO rate_limits (bucket_key, count, reset_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT (bucket_key) DO UPDATE SET count = EXCLUDED.count, reset_at = EXCLUDED.reset_at`,
+      [params.bucketKey, nextCount, resetAt]
+    );
+    return {
+      allowed: true,
+      remaining: Math.max(0, params.maxRequests - nextCount),
+      resetAt,
+      retryAfterSec: 0,
+    };
+  });
+}
+
+export async function resetRateLimit(bucketKey: string): Promise<void> {
+  const exec = await getRootExecutor();
+  await exec.execute(`DELETE FROM rate_limits WHERE bucket_key = ?`, [bucketKey]);
+}
+
+export async function logAdminAudit(params: {
+  action: string;
+  target?: string;
+  actorIpHash?: string;
+  details?: string;
+}): Promise<void> {
+  const exec = await getRootExecutor();
+  await exec.execute(
+    `INSERT INTO admin_audit_logs (id, action, target, actor_ip_hash, details, created_at)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [
+      crypto.randomUUID(),
+      params.action.slice(0, 64),
+      (params.target ?? '').slice(0, 120),
+      (params.actorIpHash ?? '').slice(0, 32),
+      (params.details ?? '').slice(0, 400),
+      new Date().toISOString(),
+    ]
+  );
+}
+
+export async function listAdminAuditLogs(limit = 60): Promise<AdminAuditLogEntry[]> {
+  const exec = await getRootExecutor();
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const rows = await exec.query<Record<string, unknown>>(
+    `SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?`,
+    [safeLimit]
+  );
+  return rows.map((row) => ({
+    id: String(row.id),
+    action: String(row.action),
+    target: String(row.target ?? ''),
+    actorIpHash: String(row.actor_ip_hash ?? ''),
+    details: String(row.details ?? ''),
+    createdAt: toIsoString(row.created_at),
+  }));
+}
+
+export async function createBulkInquiry(input: {
+  customerName: string;
+  customerPhone: string;
+  occasion: string;
+  eventDate: string;
+  weightKg: string;
+  egglessRequired: boolean;
+  notes: string;
+}): Promise<BulkInquiryRecord> {
+  const exec = await getRootExecutor();
+  const id = crypto.randomUUID();
+  const nowIso = new Date().toISOString();
+  await exec.execute(
+    `INSERT INTO bulk_inquiries (
+       id, customer_name, customer_phone, occasion, event_date, weight_kg, eggless_required, notes, status, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'NEW', ?, ?)`,
+    [
+      id,
+      input.customerName,
+      input.customerPhone,
+      input.occasion,
+      input.eventDate,
+      input.weightKg,
+      toSqlBool(input.egglessRequired),
+      input.notes,
+      nowIso,
+      nowIso,
+    ]
+  );
+  return {
+    id,
+    ...input,
+    status: 'NEW',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function listBulkInquiries(limit = 50): Promise<BulkInquiryRecord[]> {
+  const exec = await getRootExecutor();
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const rows = await exec.query<Record<string, unknown>>(
+    `SELECT * FROM bulk_inquiries ORDER BY created_at DESC LIMIT ?`,
+    [safeLimit]
+  );
+  return rows.map((row) => ({
+    id: String(row.id),
+    customerName: String(row.customer_name),
+    customerPhone: String(row.customer_phone),
+    occasion: String(row.occasion),
+    eventDate: String(row.event_date),
+    weightKg: String(row.weight_kg),
+    egglessRequired: toBool(row.eggless_required),
+    notes: String(row.notes ?? ''),
+    status: row.status as InquiryStatus,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+  }));
+}
+
+export async function updateBulkInquiryStatus(
+  id: string,
+  status: InquiryStatus
+): Promise<BulkInquiryRecord | null> {
+  const exec = await getRootExecutor();
+  const nowIso = new Date().toISOString();
+  const res = await exec.execute(
+    `UPDATE bulk_inquiries SET status = ?, updated_at = ? WHERE id = ?`,
+    [status, nowIso, id]
+  );
+  if (res.rowCount === 0) return null;
+  const row = await exec.queryOne<Record<string, unknown>>(
+    `SELECT * FROM bulk_inquiries WHERE id = ?`,
+    [id]
+  );
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    customerName: String(row.customer_name),
+    customerPhone: String(row.customer_phone),
+    occasion: String(row.occasion),
+    eventDate: String(row.event_date),
+    weightKg: String(row.weight_kg),
+    egglessRequired: toBool(row.eggless_required),
+    notes: String(row.notes ?? ''),
+    status: row.status as InquiryStatus,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+  };
 }

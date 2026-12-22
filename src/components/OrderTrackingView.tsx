@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, RefreshCw, Search } from 'lucide-react';
-import { formatINR, SHOP_INFO } from '../lib/pricing';
+import { Check, MessageCircle, RefreshCw, Search } from 'lucide-react';
+import { buildWhatsAppUrl, formatINR, SHOP_INFO } from '../lib/pricing';
 import type { FulfillmentStatus, OrderRecord } from '../lib/types';
 
 interface OrderTrackingViewProps {
@@ -203,10 +203,16 @@ export function OrderTrackingView({
                   className={
                     order.paymentStatus === 'PAID'
                       ? 'font-semibold text-[#4F614C]'
-                      : 'font-semibold text-[#A63A24]'
+                      : order.paymentMethod === 'PAY_AT_PICKUP'
+                        ? 'font-semibold text-[#8A5A1A]'
+                        : 'font-semibold text-[#A63A24]'
                   }
                 >
-                  Payment: {order.paymentStatus.replace(/_/g, ' ')}
+                  {order.paymentStatus === 'PAID'
+                    ? 'Payment: PAID'
+                    : order.paymentMethod === 'PAY_AT_PICKUP'
+                      ? 'Payment: Pay at Pickup (Counter)'
+                      : `Payment: ${order.paymentStatus.replace(/_/g, ' ')}`}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
@@ -277,7 +283,7 @@ export function OrderTrackingView({
             </ol>
           )}
 
-          {/* GST Receipt & Items */}
+          {/* Order Receipt & Items */}
           <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
             <div className="md:col-span-7">
               <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
@@ -376,11 +382,27 @@ export function OrderTrackingView({
             </div>
           </div>
 
-          <div className="pt-2">
+          <div className="flex flex-wrap items-center gap-3 pt-2">
+            <a
+              href={buildWhatsAppUrl(
+                [
+                  `Hi ${SHOP_INFO.name}! Checking on my order ${order.orderNumber}.`,
+                  `Name: ${order.customerName}`,
+                  `Items: ${order.items.map((i) => `${i.quantity}× ${i.productNameSnapshot} (${i.variantLabelSnapshot})`).join(', ')}`,
+                  `Total: ${formatINR(order.totalPaise)} (${order.paymentMethod === 'PAY_AT_PICKUP' ? 'Pay at Pickup' : order.paymentStatus})`,
+                ].join('\n')
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#256D46] px-5 text-xs font-semibold text-white hover:bg-[#1E5939]"
+            >
+              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Confirm / Share on WhatsApp</span>
+            </a>
             <button
               type="button"
               onClick={onBackToMenu}
-              className="border border-[#2C1E1A]/20 px-5 py-2.5 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
+              className="h-10 rounded-lg border border-[#2C1E1A]/20 px-5 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
             >
               Order More Bakes
             </button>

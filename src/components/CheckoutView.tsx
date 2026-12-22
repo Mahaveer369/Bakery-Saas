@@ -1,28 +1,34 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Clock, CreditCard, Lock, ShieldCheck, Smartphone, X } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Clock, CreditCard, Lock, ShieldCheck, Smartphone, Store, X } from 'lucide-react';
 import {
   calculateOrderPricing,
+  DEFAULT_STORE_CONFIG,
   formatINR,
   getAvailableDeliverySlots,
   SHOP_INFO,
   validatePinCode,
 } from '../lib/pricing';
+import { saveRecentOrder } from '../lib/recentOrders';
+import type { PaymentMethod, RecentOrderSummary, StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
 
 interface CreatedOrderSession {
   orderId: string;
   orderNumber: string;
   trackingToken: string;
-  razorpayOrderId: string;
+  razorpayOrderId: string | null;
   amountPaise: number;
   currency: string;
-  keyId: string;
-  mode: 'razorpay' | 'sandbox';
+  keyId?: string;
+  paymentMethod?: PaymentMethod;
+  mode: 'razorpay' | 'sandbox' | 'pay_at_pickup';
 }
 
 interface CheckoutViewProps {
   onBackToMenu: () => void;
   onOrderConfirmed: (orderNumber: string, trackingToken: string) => void;
+  storeConfig?: StoreConfig;
+  onRecentOrdersUpdated?: (orders: RecentOrderSummary[]) => void;
 }
 
 declare global {
@@ -31,7 +37,12 @@ declare global {
   }
 }
 
-export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewProps) {
+export function CheckoutView({
+  onBackToMenu,
+  onOrderConfirmed,
+  storeConfig = DEFAULT_STORE_CONFIG,
+  onRecentOrdersUpdated,
+}: CheckoutViewProps) {
   const {
     items,
     fulfillmentType,
@@ -59,6 +70,7 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
   const [landmark, setLandmark] = useState('');
   const [selectedSlot, setSelectedSlot] = useState(availableSlots[0]?.iso ?? '');
 
+  const [orderPayMethod, setOrderPayMethod] = useState<PaymentMethod>('ONLINE');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [paymentSession, setPaymentSession] = useState<CreatedOrderSession | null>(null);
@@ -74,6 +86,12 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
     }
   }, [availableSlots, selectedSlot]);
 
+  useEffect(() => {
+    if (fulfillmentType === 'DELIVERY' && orderPayMethod === 'PAY_AT_PICKUP') {
+      setOrderPayMethod('ONLINE');
+    }
+  }, [fulfillmentType, orderPayMethod]);
+
   const pricing = calculateOrderPricing({
     items: items.map((i) => ({
       unitPricePaise: i.unitPricePaise,
@@ -82,7 +100,35 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
     })),
     fulfillmentType,
     promoCode,
+    storeConfig,
   });
+
+  const persistRecent = (
+    orderNumber: string,
+    trackingToken: string,
+    totalPaise: number,
+    usedMethod: PaymentMethod
+  ) => {
+    const updated = saveRecentOrder({
+      orderNumber,
+      trackingToken,
+      customerName: customerName.trim() || 'Guest',
+      paymentMethod: usedMethod,
+      createdAt: new Date().toISOString(),
+      totalPaise,
+      fulfillmentType,
+      items: items.map((item) => ({
+        productId: item.productId,
+        variantId: item.variantId,
+        productName: item.productName,
+        variantLabel: item.variantLabel,
+        quantity: item.quantity,
+        isEggless: item.isEggless,
+        customMessage: item.customMessage,
+      })),
+    });
+    onRecentOrdersUpdated?.(updated);
+  };
 
   const pinStatus = pinCode.length === 6 ? validatePinCode(pinCode) : null;
 
@@ -110,6 +156,11 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
     e.preventDefault();
     setFormError(null);
 
+    if (!storeConfig.isOpen) {
+      setFormError(storeConfig.closedMessage);
+      return;
+    }
+
     if (fulfillmentType === 'DELIVERY') {
       const check = validatePinCode(pinCode);
       if (!check.serviceable) {
@@ -117,6 +168,9 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
         return;
       }
     }
+
+    const effectivePayMethod: PaymentMethod =
+      fulfillmentType === 'PICKUP' ? orderPayMethod : 'ONLINE';
 
     setSubmitting(true);
     try {
@@ -128,6 +182,7 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
           customerEmail,
           customerPhone,
           fulfillmentType,
+          paymentMethod: effectivePayMethod,
           deliveryAddress:
             fulfillmentType === 'DELIVERY'
               ? {
@@ -155,7 +210,14 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
         return;
       }
 
-      if (data.mode === 'razorpay' && window.Razorpay) {
+      if (data.mode === 'pay_at_pickup' || data.paymentMethod === 'PAY_AT_PICKUP') {
+        persistRecent(data.orderNumber, data.trackingToken, data.amountPaise, 'PAY_AT_PICKUP');
+        clearCart();
+        onOrderConfirmed(data.orderNumber, data.trackingToken);
+        return;
+      }
+
+      if (data.mode === 'razorpay' && window.Razorpay && data.keyId && data.razorpayOrderId) {
         const rzp = new window.Razorpay({
           key: data.keyId,
           amount: data.amountPaise,
@@ -179,6 +241,7 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(rzpResp),
             });
+            persistRecent(data.orderNumber, data.trackingToken, data.amountPaise, 'ONLINE');
             clearCart();
             onOrderConfirmed(data.orderNumber, data.trackingToken);
           },
@@ -245,6 +308,7 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
         }),
       });
 
+      persistRecent(paymentSession.orderNumber, paymentSession.trackingToken, paymentSession.amountPaise, 'ONLINE');
       clearCart();
       onOrderConfirmed(paymentSession.orderNumber, paymentSession.trackingToken);
     } catch {
@@ -468,6 +532,62 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
             </div>
           </div>
 
+          {/* 4. Payment Option */}
+          <div className="border-t border-[#2C1E1A]/10 pt-5 sm:pt-6">
+            <h2 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A] sm:text-xl">
+              04. Payment Method
+            </h2>
+            <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setOrderPayMethod('ONLINE')}
+                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                  orderPayMethod === 'ONLINE'
+                    ? 'border-[#B85D3B] bg-[#B85D3B]/[0.08] ring-1 ring-[#B85D3B]/30'
+                    : 'border-[#2C1E1A]/15 bg-white hover:border-[#2C1E1A]/40'
+                }`}
+              >
+                <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#B85D3B]" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-semibold text-[#2C1E1A]">Online Pay (UPI / Card / Netbanking)</p>
+                  <p className="mt-0.5 text-[11px] text-[#6A5850]">Instant Razorpay confirmation for delivery or pickup.</p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFulfillmentType('PICKUP');
+                  setOrderPayMethod('PAY_AT_PICKUP');
+                }}
+                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
+                  orderPayMethod === 'PAY_AT_PICKUP' && fulfillmentType === 'PICKUP'
+                    ? 'border-[#4F614C] bg-[#4F614C]/[0.08] ring-1 ring-[#4F614C]/30'
+                    : 'border-[#2C1E1A]/15 bg-white hover:border-[#2C1E1A]/40'
+                }`}
+              >
+                <Store className="mt-0.5 h-4 w-4 shrink-0 text-[#4F614C]" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-semibold text-[#2C1E1A]">Pay at Pickup (Counter)</p>
+                  <p className="mt-0.5 text-[11px] text-[#6A5850]">
+                    {fulfillmentType === 'PICKUP'
+                      ? 'Reserve now and pay cash/UPI at our Chirala counter.'
+                      : 'Selects Bakery Counter Pickup automatically (₹0 fee).'}
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {!storeConfig.isOpen && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm font-medium text-[#A63A24]"
+            >
+              {storeConfig.closedMessage}
+            </div>
+          )}
+
           {formError && (
             <div
               role="alert"
@@ -479,12 +599,16 @@ export function CheckoutView({ onBackToMenu, onOrderConfirmed }: CheckoutViewPro
 
           <button
             type="submit"
-            disabled={submitting}
-            className="h-12 w-full rounded-xl bg-[#B85D3B] text-sm font-semibold tracking-wide text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] active:scale-[0.98] disabled:opacity-60 cursor-pointer sm:rounded-lg"
+            disabled={submitting || !storeConfig.isOpen}
+            className="h-12 w-full rounded-xl bg-[#B85D3B] text-sm font-semibold tracking-wide text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer sm:rounded-lg"
           >
             {submitting
-              ? 'Verifying inventory & creating Razorpay order...'
-              : `Pay ${formatINR(pricing.totalPaise, { showDecimals: true })} via Razorpay`}
+              ? 'Verifying inventory & reserving order...'
+              : !storeConfig.isOpen
+                ? 'Kitchen Ordering Temporarily Paused'
+                : orderPayMethod === 'PAY_AT_PICKUP' && fulfillmentType === 'PICKUP'
+                  ? `Confirm Pickup Order · Pay ${formatINR(pricing.totalPaise, { showDecimals: true })} at Counter`
+                  : `Pay ${formatINR(pricing.totalPaise, { showDecimals: true })} via Razorpay`}
           </button>
         </form>
 
