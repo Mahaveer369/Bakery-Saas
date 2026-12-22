@@ -106,10 +106,7 @@ export function App() {
   // Keep canonical URL, meta description, title, and live DB-synced JSON-LD synchronized
   useEffect(() => {
     const meta = buildPageMeta(routeCategory, adminRoute);
-    const host = window.location.hostname.toLowerCase();
-    const isPrimaryDomain = host === 'gurukrupabakery.in' || host === 'www.gurukrupabakery.in';
-    const canonicalOrigin = isPrimaryDomain ? PRIMARY_ORIGIN : window.location.origin;
-    const canonicalUrl = `${canonicalOrigin}${meta.canonicalPath}`;
+    const canonicalUrl = `${PRIMARY_ORIGIN}${meta.canonicalPath}`;
 
     let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!canonicalLink) {
@@ -123,6 +120,17 @@ export function App() {
     if (descMeta) {
       descMeta.content = meta.description;
     }
+
+    const ogUrl = document.querySelector<HTMLMetaElement>('meta[property="og:url"]');
+    if (ogUrl) ogUrl.content = canonicalUrl;
+    const ogTitle = document.querySelector<HTMLMetaElement>('meta[property="og:title"]');
+    if (ogTitle) ogTitle.content = meta.title;
+    const ogDesc = document.querySelector<HTMLMetaElement>('meta[property="og:description"]');
+    if (ogDesc) ogDesc.content = meta.description;
+    const twTitle = document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]');
+    if (twTitle) twTitle.content = meta.title;
+    const twDesc = document.querySelector<HTMLMetaElement>('meta[name="twitter:description"]');
+    if (twDesc) twDesc.content = meta.description;
 
     const robotsMeta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
     if (robotsMeta) {
