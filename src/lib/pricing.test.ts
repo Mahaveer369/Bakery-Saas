@@ -9,6 +9,7 @@ import {
   formatINR,
   getAvailableDeliverySlots,
   isDeliverySlotValid,
+  lastSameDayOrderHour,
   sanitizeInscription,
   validatePinCode,
 } from './pricing';
@@ -141,4 +142,21 @@ test('lead time enforcement blocks same-day slots for 24h custom cakes while all
 
   assert.equal(isDeliverySlotValid(pastrySlots[0].iso, 24, morningNow), false);
   assert.equal(isDeliverySlotValid(cakeSlots[0].iso, 24, morningNow), true);
+});
+
+test('sanitizeInscription keeps Telugu vowel signs and joiners, so the name reaches the kitchen as typed', () => {
+  assert.equal(sanitizeInscription('మీరా'), 'మీరా');
+  assert.equal(sanitizeInscription('శ్రీనివాస్'), 'శ్రీనివాస్');
+  assert.equal(sanitizeInscription('Happy Birthday లక్ష్మి'), 'Happy Birthday లక్ష్మి');
+  assert.equal(sanitizeInscription('<b>Meera</b> 🎂'), 'bMeerab');
+});
+
+test('lastSameDayOrderHour is the last hour at which today still has a slot', () => {
+  for (const lead of [2, 4, 6]) {
+    const hour = lastSameDayOrderHour(lead);
+    const at = (h: number, m: number) => new Date(2026, 11, 23, h, m, 0);
+    const today = (now: Date) => getAvailableDeliverySlots(lead, now).some((s) => new Date(s.iso).getDate() === 23);
+    assert.equal(today(at(hour, 0)), true, `lead ${lead}: an order at ${hour}:00 still makes today`);
+    assert.equal(today(at(hour, 1)), false, `lead ${lead}: an order a minute later does not`);
+  }
 });

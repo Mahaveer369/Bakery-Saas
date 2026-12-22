@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, MessageCircle, RefreshCw, Search } from 'lucide-react';
+import { Check, MessageCircle } from 'lucide-react';
+import { displayName, sizeLabel } from '../lib/display';
 import { buildWhatsAppUrl, formatINR, SHOP_INFO } from '../lib/pricing';
 import type { FulfillmentStatus, OrderRecord } from '../lib/types';
 
@@ -9,403 +10,257 @@ interface OrderTrackingViewProps {
   onBackToMenu: () => void;
 }
 
-const TIMELINE_STEPS: Array<{ key: FulfillmentStatus; label: string; detail: string }> = [
-  {
-    key: 'AWAITING_PAYMENT',
-    label: 'Pending Payment',
-    detail: 'Waiting for Razorpay webhook confirmation',
-  },
-  {
-    key: 'CONFIRMED',
-    label: 'Confirmed',
-    detail: 'Payment captured and queued for our bakers',
-  },
-  {
-    key: 'BAKING',
-    label: 'Baking',
-    detail: 'Freshly baking and finishing in our kitchen',
-  },
-  {
-    key: 'OUT_FOR_DELIVERY',
-    label: 'Out for Delivery',
-    detail: 'Chilled courier en route or ready at pickup counter',
-  },
-  {
-    key: 'DELIVERED',
-    label: 'Delivered',
-    detail: `Handed over fresh from ${SHOP_INFO.name}`,
-  },
-];
+const STEPS: FulfillmentStatus[] = ['AWAITING_PAYMENT', 'CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 
-function getStepIndex(status: FulfillmentStatus): number {
-  const idx = TIMELINE_STEPS.findIndex((s) => s.key === status);
-  return idx === -1 ? 0 : idx;
+function stepText(status: FulfillmentStatus, order: OrderRecord): { title: string; line: string } {
+  const pickup = order.fulfillmentType === 'PICKUP';
+  const payLater = order.paymentMethod === 'PAY_AT_PICKUP';
+  switch (status) {
+    case 'AWAITING_PAYMENT':
+      return { title: 'Waiting for payment', line: 'We start as soon as the payment arrives.' };
+    case 'CONFIRMED':
+      return { title: 'Order confirmed', line: payLater ? 'Your order is with the kitchen. Pay when you collect.' : 'Paid, and with the kitchen.' };
+    case 'BAKING':
+      return { title: 'In the oven', line: 'Your order is being baked and finished.' };
+    case 'OUT_FOR_DELIVERY':
+      return pickup
+        ? { title: 'Ready at the counter', line: 'Come and collect it any time in your slot.' }
+        : { title: 'On its way to you', line: 'Keep a plate ready.' };
+    case 'DELIVERED':
+      return { title: pickup ? 'Collected' : 'Delivered', line: 'Enjoy every bite.' };
+    default:
+      return { title: 'Order cancelled', line: 'Call us if this looks wrong.' };
+  }
 }
 
-export function OrderTrackingView({
-  initialOrderNumber = '',
-  initialTrackingToken = '',
-  onBackToMenu,
-}: OrderTrackingViewProps) {
-  const [queryOrderNumber, setQueryOrderNumber] = useState(initialOrderNumber);
-  const [contactInput, setContactInput] = useState('');
+export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToken = '', onBackToMenu }: OrderTrackingViewProps) {
+  const [orderNumber, setOrderNumber] = useState(initialOrderNumber);
+  const [contact, setContact] = useState('');
   const [needsContact, setNeedsContact] = useState(false);
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeToken, setActiveToken] = useState(initialTrackingToken);
 
-  const fetchOrder = useCallback(
-    async (orderNum: string, token?: string, contact?: string) => {
-      const cleaned = orderNum.trim().toUpperCase();
-      if (!cleaned) return;
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams();
-        if (token) params.set('token', token);
-        if (contact) params.set('contact', contact.trim());
-        const qs = params.toString() ? `?${params.toString()}` : '';
-        const resp = await fetch(`/api/orders/${encodeURIComponent(cleaned)}${qs}`);
-        const data = (await resp.json()) as {
-          order?: OrderRecord;
-          error?: string;
-          requiresContactVerification?: boolean;
-        };
+  const fetchOrder = useCallback(async (orderNum: string, token?: string, contactValue?: string) => {
+    const cleaned = orderNum.trim().toUpperCase();
+    if (!cleaned) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams();
+      if (token) params.set('token', token);
+      if (contactValue) params.set('contact', contactValue.trim());
+      const qs = params.toString() ? `?${params.toString()}` : '';
+      const resp = await fetch(`/api/orders/${encodeURIComponent(cleaned)}${qs}`);
+      const data = (await resp.json()) as {
+        order?: OrderRecord;
+        error?: string;
+        requiresContactVerification?: boolean;
+      };
 
-        if (!resp.ok) {
-          setOrder(null);
-          setNeedsContact(Boolean(data.requiresContactVerification));
-          setError(data.error ?? 'Order not found.');
-          return;
-        }
-
-        setNeedsContact(false);
-        setOrder(data.order ?? null);
-      } catch {
-        setError('Unable to reach order tracking service.');
-      } finally {
-        setLoading(false);
+      if (!resp.ok) {
+        setOrder(null);
+        setNeedsContact(Boolean(data.requiresContactVerification));
+        setError(data.error ?? 'We could not find that order.');
+        return;
       }
-    },
-    []
-  );
+
+      setNeedsContact(false);
+      setOrder(data.order ?? null);
+    } catch {
+      setError('We could not reach the bakery. Please check your connection and try again.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (initialOrderNumber) {
-      setQueryOrderNumber(initialOrderNumber);
+      setOrderNumber(initialOrderNumber);
       setActiveToken(initialTrackingToken);
       void fetchOrder(initialOrderNumber, initialTrackingToken);
     }
   }, [initialOrderNumber, initialTrackingToken, fetchOrder]);
 
-  const handleLookup = (e: React.FormEvent) => {
-    e.preventDefault();
-    void fetchOrder(queryOrderNumber, activeToken, contactInput);
-  };
-
-  const currentIdx = order ? getStepIndex(order.fulfillmentStatus) : 0;
-
-  return (
-    <section className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
-      <div className="border-b border-ink/10 pb-8">
-        <h1 className="font-bake text-3xl font-semibold text-ink sm:text-4xl">
-          Track your order live
-        </h1>
-        <p className="mt-2 text-sm text-muted">
-          Enter your order number to see payment, baking stage and receipt.
-        </p>
-
-        <form onSubmit={handleLookup} className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:gap-3">
-          <div className="relative flex-1">
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              aria-label="Order Number"
-              value={queryOrderNumber}
-              onChange={(e) => {
-                setQueryOrderNumber(e.target.value);
-                setActiveToken('');
-              }}
-              placeholder="e.g., BAK-2026-0041"
-              className="h-12 w-full rounded-xl border border-ink/20 bg-paper pl-10 pr-4 font-mono text-base uppercase text-ink placeholder:font-sans placeholder:normal-case placeholder:text-muted/65 focus:border-berry focus:outline-none sm:h-11 sm:rounded-lg sm:text-sm"
-            />
-          </div>
-
-          {needsContact && (
-            <input
-              type="text"
-              aria-label="Email or Phone Number"
-              value={contactInput}
-              onChange={(e) => setContactInput(e.target.value)}
-              placeholder="Checkout email or 10-digit phone"
-              className="h-12 rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink focus:border-berry focus:outline-none sm:h-11 sm:w-64 sm:rounded-lg sm:text-sm"
-            />
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="h-12 rounded-full bg-ink px-6 text-sm font-semibold text-whip transition-colors hover:bg-berry active:scale-[0.98] cursor-pointer whitespace-nowrap sm:h-11"
-          >
-            {loading ? 'Checking…' : 'Track Order'}
-          </button>
-        </form>
-
-        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-          <span>Sample active orders:</span>
-          <button
-            type="button"
-            onClick={() => {
-              setQueryOrderNumber('BAK-2026-0041');
-              setActiveToken('');
-              void fetchOrder('BAK-2026-0041');
-            }}
-            className="font-mono text-ink underline decoration-berry/60 underline-offset-4 hover:text-berry cursor-pointer"
-          >
-            BAK-2026-0041
-          </button>
-          <span>or</span>
-          <button
-            type="button"
-            onClick={() => {
-              setQueryOrderNumber('BAK-2026-0042');
-              setActiveToken('');
-              void fetchOrder('BAK-2026-0042');
-            }}
-            className="font-mono text-ink underline decoration-berry/60 underline-offset-4 hover:text-berry cursor-pointer"
-          >
-            BAK-2026-0042
-          </button>
+  const lookup = (
+    <form
+      className="lookup"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void fetchOrder(orderNumber, activeToken, contact);
+      }}
+    >
+      <div className="field">
+        <label htmlFor="track-number">Order number</label>
+        <input
+          id="track-number"
+          className="nums"
+          autoCapitalize="characters"
+          autoComplete="off"
+          required
+          placeholder="BAK-"
+          value={orderNumber}
+          onChange={(event) => {
+            setOrderNumber(event.target.value);
+            setActiveToken('');
+          }}
+        />
+      </div>
+      {needsContact && (
+        <div className="field">
+          <label htmlFor="track-contact">Phone or email on the order</label>
+          <input id="track-contact" required value={contact} onChange={(event) => setContact(event.target.value)} />
         </div>
+      )}
+      <button type="submit" className="buy" disabled={loading}>
+        {loading ? 'Looking' : 'Find my order'}
+      </button>
+    </form>
+  );
 
+  if (!order) {
+    return (
+      <div className="page wrap track">
+        <h1 className="page-title">Where’s my cake?</h1>
+        <p className="lead">Type your order number to see how it is coming along.</p>
         {error && (
-          <p role="alert" className="mt-4 text-sm text-berry">
+          <p role="alert" className="alert">
             {error}
           </p>
         )}
+        {lookup}
       </div>
+    );
+  }
 
-      {/* Live Order Card */}
-      {order && (
-        <div className="mt-8 space-y-8 animate-fade-up">
-          {/* Header & Refresh */}
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
-                <span className="font-mono font-medium text-ink">{order.orderNumber}</span>
-                <span
-                  className={
-                    order.paymentStatus === 'PAID'
-                      ? 'font-semibold text-berry'
-                      : order.paymentMethod === 'PAY_AT_PICKUP'
-                        ? 'font-semibold text-berry'
-                        : 'font-semibold text-berry'
-                  }
-                >
-                  {order.paymentStatus === 'PAID'
-                    ? 'Payment: PAID'
-                    : order.paymentMethod === 'PAY_AT_PICKUP'
-                      ? 'Payment: Pay at Pickup (Counter)'
-                      : `Payment: ${order.paymentStatus.replace(/_/g, ' ')}`}
-                </span>
-                <span>
-                  {order.fulfillmentType === 'PICKUP' ? 'Bakehouse Pickup' : 'Chilled Delivery'}
-                </span>
-              </div>
-              <h2 className="mt-1.5 font-bake text-2xl font-semibold text-ink">
-                {order.fulfillmentStatus === 'CANCELLED'
-                  ? 'Order Cancelled & Refunded'
-                  : `Status: ${TIMELINE_STEPS[currentIdx]?.label ?? order.fulfillmentStatus}`}
-              </h2>
-              <p className="mt-1 text-sm text-muted">
-                Scheduled slot:{' '}
-                <span className="font-medium text-ink">
-                  {new Date(order.deliverySlot).toLocaleString('en-IN', {
-                    weekday: 'short',
-                    day: 'numeric',
-                    month: 'short',
-                    hour: 'numeric',
-                    minute: '2-digit',
-                  })}
-                </span>
-              </p>
-            </div>
+  const cancelled = order.fulfillmentStatus === 'CANCELLED';
+  const now = STEPS.indexOf(order.fulfillmentStatus);
+  const current = stepText(order.fulfillmentStatus, order);
+  const paid = order.paymentStatus === 'PAID';
 
-            <button
-              type="button"
-              onClick={() => void fetchOrder(order.orderNumber, activeToken, contactInput)}
-              className="inline-flex items-center gap-2 border border-ink/20 bg-paper px-4 py-2 text-xs font-semibold text-ink hover:border-ink cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Refresh Status</span>
-            </button>
-          </div>
+  return (
+    <div className="page wrap track">
+      <h1 className="page-title">{current.title}</h1>
+      <p className="lead">{current.line}</p>
+      <p className="nums">
+        Order {order.orderNumber}, {order.fulfillmentType === 'PICKUP' ? 'pickup' : 'delivery'} on{' '}
+        {new Date(order.deliverySlot).toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}
+      </p>
 
-          {/* 5-Stage Kitchen Timeline */}
-          {order.fulfillmentStatus !== 'CANCELLED' && (
-            <ol className="grid grid-cols-1 gap-4 border-y border-ink/10 py-6 sm:grid-cols-5">
-              {TIMELINE_STEPS.map((step, idx) => {
-                const isDone = idx < currentIdx;
-                const isCurrent = idx === currentIdx;
-                return (
-                  <li key={step.key} className="flex items-start gap-3 sm:flex-col sm:gap-2">
-                    <div
-                      className={`flex h-7 w-7 shrink-0 items-center justify-center text-xs font-semibold tabular-nums ${
-                        isDone
-                          ? 'bg-ink text-whip'
-                          : isCurrent
-                            ? 'bg-ink text-whip'
-                            : 'border border-ink/20 text-muted'
-                      }`}
-                    >
-                      {isDone ? <Check className="h-4 w-4" aria-hidden="true" /> : idx + 1}
-                    </div>
-                    <div>
-                      <p
-                        className={`text-xs font-semibold ${
-                          isCurrent || isDone ? 'text-ink' : 'text-muted'
-                        }`}
-                      >
-                        {step.label}
-                      </p>
-                      <p className="mt-0.5 text-xs leading-snug text-muted">{step.detail}</p>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-
-          {/* Order Receipt & Items */}
-          <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
-            <div className="md:col-span-7">
-              <h3 className="font-bake text-lg font-semibold text-ink">
-                Baked Items
-              </h3>
-              <ul className="mt-3 divide-y divide-ink/10 border-t border-ink/10">
-                {order.items.map((item) => (
-                  <li key={item.id} className="flex justify-between gap-4 py-3.5 text-sm">
-                    <div>
-                      <p className="font-medium text-ink">
-                        {item.quantity} × {item.productNameSnapshot}
-                      </p>
-                      <p className="text-xs text-muted">
-                        {item.variantLabelSnapshot}, {item.isEggless ? 'eggless' : 'classic'}
-                      </p>
-                      {item.customMessage && (
-                        <p className="mt-1 text-xs italic text-berry">
-                          Inscription: “{item.customMessage}”
-                        </p>
-                      )}
-                    </div>
-                    <span className="shrink-0 font-semibold text-ink tabular-nums">
-                      {formatINR(item.unitPricePaise * item.quantity)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              <div className="mt-4 border-t border-ink/10 pt-4 text-xs text-muted">
-                <p className="font-semibold text-ink">Recipient</p>
-                <p className="mt-1">{order.customerName}</p>
-                <p className="tabular-nums">{order.customerPhone}</p>
-                {order.customerEmail && <p>{order.customerEmail}</p>}
-                {order.deliveryAddress ? (
-                  <p className="mt-1">
-                    {order.deliveryAddress.line1}
-                    {order.deliveryAddress.landmark ? `, ${order.deliveryAddress.landmark}` : ''},{' '}
-                    {order.deliveryAddress.city} {order.deliveryAddress.pinCode}
-                  </p>
-                ) : (
-                  <p className="mt-1">
-                    Pickup from {SHOP_INFO.name}, {SHOP_INFO.fullAddress}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-ink/10 bg-blush/60 p-5 md:col-span-5">
-              <h3 className="font-bake text-lg font-semibold text-ink">
-                Order Summary
-              </h3>
-              <dl className="mt-4 space-y-2 text-xs text-muted">
-                <div className="flex justify-between">
-                  <dt>Subtotal</dt>
-                  <dd className="text-ink tabular-nums">
-                    {formatINR(order.subtotalPaise, { showDecimals: true })}
-                  </dd>
-                </div>
-                {order.discountPaise > 0 && (
-                  <div className="flex justify-between text-berry">
-                    <dt>Promo ({order.promoCode})</dt>
-                    <dd className="tabular-nums">
-                      -{formatINR(order.discountPaise, { showDecimals: true })}
-                    </dd>
-                  </div>
-                )}
-                <div className="flex justify-between">
-                  <dt>Delivery Fee</dt>
-                  <dd className="text-ink tabular-nums">
-                    {order.deliveryFeePaise === 0
-                      ? '₹0.00'
-                      : formatINR(order.deliveryFeePaise, { showDecimals: true })}
-                  </dd>
-                </div>
-                <div className="flex justify-between border-t border-ink/10 pt-2.5 text-sm font-semibold text-ink">
-                  <dt>Grand Total (INR)</dt>
-                  <dd className="tabular-nums">
-                    {formatINR(order.totalPaise, { showDecimals: true })}
-                  </dd>
-                </div>
-              </dl>
-
-              <div className="mt-4 space-y-1 border-t border-ink/10 pt-3 text-xs text-muted tabular-nums">
-                {order.razorpayPaymentId && <p>Razorpay Ref: {order.razorpayPaymentId}</p>}
-                <p>FSSAI Lic. No.: {SHOP_INFO.fssai}</p>
-                <p>
-                  Bakery Counter:{' '}
-                  <a
-                    href={`tel:+91${SHOP_INFO.phoneRaw}`}
-                    className="font-semibold text-ink hover:text-berry"
-                  >
-                    {SHOP_INFO.phone}
-                  </a>
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <a
-              href={buildWhatsAppUrl(
-                [
-                  `Hi ${SHOP_INFO.name}! Checking on my order ${order.orderNumber}.`,
-                  `Name: ${order.customerName}`,
-                  `Items: ${order.items.map((i) => `${i.quantity}× ${i.productNameSnapshot} (${i.variantLabelSnapshot})`).join(', ')}`,
-                  `Total: ${formatINR(order.totalPaise)} (${order.paymentMethod === 'PAY_AT_PICKUP' ? 'Pay at Pickup' : order.paymentStatus})`,
-                ].join('\n')
-              )}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-xs font-semibold text-whip hover:bg-berry"
-            >
-              <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Confirm / Share on WhatsApp</span>
-            </a>
-            <button
-              type="button"
-              onClick={onBackToMenu}
-              className="h-10 rounded-lg border border-ink/20 px-5 text-xs font-semibold text-ink hover:border-ink cursor-pointer"
-            >
-              Order More Bakes
-            </button>
-          </div>
-        </div>
+      {!cancelled && (
+        <ol className="stages">
+          {STEPS.filter((step) => step !== 'AWAITING_PAYMENT' || order.fulfillmentStatus === 'AWAITING_PAYMENT').map((step) => {
+            const index = STEPS.indexOf(step);
+            return (
+              <li key={step} data-state={index < now ? 'done' : index === now ? 'now' : 'next'} aria-current={index === now ? 'step' : undefined}>
+                <span aria-hidden="true">{index < now && <Check size={18} />}</span>
+                {stepText(step, order).title}
+              </li>
+            );
+          })}
+        </ol>
       )}
-    </section>
+
+      <div className="track-more">
+        <button type="button" className="soft" disabled={loading} onClick={() => void fetchOrder(order.orderNumber, activeToken, contact)}>
+          {loading ? 'Checking' : 'Check again'}
+        </button>
+        <a
+          className="soft"
+          href={buildWhatsAppUrl(
+            [
+              `Hi ${SHOP_INFO.name}! Checking on my order ${order.orderNumber}.`,
+              `Name: ${order.customerName}`,
+              `Items: ${order.items.map((i) => `${i.quantity}× ${i.productNameSnapshot} (${i.variantLabelSnapshot})`).join(', ')}`,
+              `Total: ${formatINR(order.totalPaise)} (${order.paymentMethod === 'PAY_AT_PICKUP' ? 'Pay at Pickup' : order.paymentStatus})`,
+            ].join('\n')
+          )}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <MessageCircle size={18} aria-hidden="true" />
+          Ask on WhatsApp
+        </a>
+        <button type="button" className="link" onClick={onBackToMenu}>
+          Order something else
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="alert">
+          {error}
+        </p>
+      )}
+
+      <div className="receipt">
+        <section>
+          <h2>What’s in it</h2>
+          <ul className="lines compact">
+            {order.items.map((item) => (
+              <li key={item.id}>
+                <div>
+                  <h3>
+                    {item.quantity} × {displayName(item.productNameSnapshot)}
+                  </h3>
+                  <p className="quiet">
+                    {sizeLabel(item.variantLabelSnapshot)}
+                    {item.isEggless ? ', eggless' : ''}
+                  </p>
+                  {item.customMessage && <p className="line-words">Written on top: “{item.customMessage}”</p>}
+                </div>
+                <strong className="nums">{formatINR(item.unitPricePaise * item.quantity)}</strong>
+              </li>
+            ))}
+          </ul>
+          <dl className="sums">
+            <div>
+              <dt>Bakes</dt>
+              <dd className="nums">{formatINR(order.subtotalPaise)}</dd>
+            </div>
+            {order.discountPaise > 0 && (
+              <div>
+                <dt>{order.promoCode}</dt>
+                <dd className="nums">−{formatINR(order.discountPaise)}</dd>
+              </div>
+            )}
+            <div>
+              <dt>{order.fulfillmentType === 'PICKUP' ? 'Pickup' : 'Delivery'}</dt>
+              <dd className="nums">{order.deliveryFeePaise === 0 ? 'Free' : formatINR(order.deliveryFeePaise)}</dd>
+            </div>
+            <div className="sums-total">
+              <dt>{paid ? 'Paid' : order.paymentMethod === 'PAY_AT_PICKUP' ? 'Pay at the counter' : 'To pay'}</dt>
+              <dd className="nums">{formatINR(order.totalPaise)}</dd>
+            </div>
+          </dl>
+        </section>
+        <section>
+          <h2>{order.fulfillmentType === 'PICKUP' ? 'Collect it from' : 'Going to'}</h2>
+          <p>
+            {order.customerName}
+            <br />
+            <span className="nums">{order.customerPhone}</span>
+            {order.customerEmail && (
+              <>
+                <br />
+                {order.customerEmail}
+              </>
+            )}
+          </p>
+          <p>
+            {order.deliveryAddress
+              ? [order.deliveryAddress.line1, order.deliveryAddress.landmark, `${order.deliveryAddress.city} ${order.deliveryAddress.pinCode}`].filter(Boolean).join(', ')
+              : `${SHOP_INFO.name}, ${SHOP_INFO.fullAddress}`}
+          </p>
+          <p className="quiet">
+            Questions? Call <a href={`tel:+91${SHOP_INFO.phoneRaw}`} className="nums">{SHOP_INFO.phone}</a>.
+            {order.razorpayPaymentId && <> Payment reference {order.razorpayPaymentId}.</>} FSSAI licence <span className="nums">{SHOP_INFO.fssai}</span>.
+          </p>
+        </section>
+      </div>
+      <details className="another">
+        <summary>Look up another order</summary>
+        {lookup}
+      </details>
+    </div>
   );
 }

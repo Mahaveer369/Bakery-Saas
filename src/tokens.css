@@ -1,109 +1,108 @@
 @font-face {
-  font-family: "Fraunces";
-  src: url("/fonts/fraunces.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 100 900;
+  font-family: "Google Sans Flex";
+  src: url("/fonts/google-sans-flex-round.woff2") format("woff2");
+  font-weight: 400 800;
   font-display: swap;
 }
+/* Same width and height as the real face, so nothing moves when it arrives. */
 @font-face {
-  font-family: "Hanken Grotesk";
-  src: url("/fonts/hanken-grotesk.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
+  font-family: "Round Fallback";
+  src: local("Arial"), local("Roboto"), local("Helvetica Neue");
+  size-adjust: 103.6%;
+  ascent-override: 93.2%;
+  descent-override: 27.6%;
+  line-gap-override: 0%;
 }
 @font-face {
-  font-family: "Noto Sans Telugu";
-  src: url("/fonts/noto-sans-telugu.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 100 900;
+  font-family: "Telugu UI";
+  src: url("/fonts/telugu-ui.woff2") format("woff2");
+  font-weight: 400 700;
   font-display: swap;
-  unicode-range: U+0C00-0C7F,U+200C-200D,U+25CC;
+  unicode-range: U+0C00-0C7F, U+200C-200D, U+25CC;
+}
+/* The icing: Latin and Telugu, fetched only once someone is about to write on the cake. */
+@font-face {
+  font-family: "Icing";
+  src: url("/fonts/icing-borel.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2013-201D;
+}
+@font-face {
+  font-family: "Icing";
+  src: url("/fonts/icing-telugu.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0C00-0C7F, U+200C-200D, U+25CC;
 }
 
-@theme static {
-  /* Strawberry Whip. Ink, paper and rule tints are derived from these four swatches. */
+:root {
+  /* Strawberry Whip, exactly as printed on the palette poster. */
   --color-whip: #FDE9EE;
   --color-petal: #F7B7C9;
   --color-rose: #EB6B8F;
   --color-strawberry: #D44A74;
-  --color-ink: color-mix(in srgb, var(--color-strawberry) 34%, black);
-  --color-muted: color-mix(in srgb, var(--color-ink) 76%, var(--color-whip));
-  --color-berry: color-mix(in srgb, var(--color-strawberry) 56%, var(--color-ink));
-  --color-blush: color-mix(in srgb, var(--color-petal) 45%, var(--color-whip));
-  --color-paper: color-mix(in srgb, var(--color-whip) 38%, white);
-  --color-rule: color-mix(in srgb, var(--color-ink) 27%, transparent);
-  --color-wall: color-mix(in srgb, var(--color-petal) 86%, var(--color-rose));
-  --color-shadow: color-mix(in srgb, var(--color-ink) 30%, transparent);
-  --color-veg: oklch(47% 0.11 152);
-  --color-rule-light: color-mix(in srgb, var(--color-whip) 24%, transparent);
-  --color-accent: var(--color-strawberry);
-  --color-accent-ink: var(--color-ink);
+  /* The poster's own label ink, for words. White is its cream highlight. */
+  --color-ink: #780F3A;
+  --color-cream: #FFFFFF;
+  --color-muted: color-mix(in srgb, var(--color-ink) 80%, var(--color-whip));
+  --color-line: color-mix(in srgb, var(--color-petal) 72%, var(--color-whip));
+  --color-pressed: color-mix(in srgb, var(--color-strawberry) 88%, var(--color-ink));
+  --color-veil: color-mix(in srgb, var(--color-ink) 46%, transparent);
+  --color-shade: color-mix(in srgb, var(--color-ink) 22%, transparent);
   --color-focus: var(--color-ink);
-  --font-bake: "Fraunces", "Noto Sans Telugu", Georgia, serif;
-  --font-body: "Hanken Grotesk", "Noto Sans Telugu", sans-serif;
-  --text-display: clamp(3rem, 8.6vw, 9.25rem);
-  --text-section: clamp(2.625rem, 5.25vw, 5.5rem);
-  --text-title: clamp(1.5rem, 2.15vw, 2.25rem);
-  --text-lead: clamp(1.125rem, 1.55vw, 1.5rem);
-  --radius-card: 4px;
-  --tracking-display: -0.055em;
-  --ease-cut: cubic-bezier(.18, .76, .16, 1);
-  --ease-turn: cubic-bezier(.65, 0, .25, 1);
-}
+  /* The green and brown food marks are set by Indian labelling rules, not by the palette. */
+  --color-veg: #1B7A3D;
+  --color-egg: #8A4B1D;
 
-:root {
-  --space-3xs: 2px;
+  --font-round: "Google Sans Flex", "Telugu UI", "Round Fallback", system-ui, sans-serif;
+  --font-icing: "Icing", cursive;
+
+  --text-display: clamp(2.75rem, 1.55rem + 5.15vw, 6.75rem);
+  --text-section: clamp(1.875rem, 1.35rem + 2.2vw, 3.5rem);
+  --text-title: clamp(1.25rem, 1.12rem + .5vw, 1.5rem);
+  --text-lead: clamp(1.125rem, 1.05rem + .32vw, 1.375rem);
+  --text-md: 1rem;
+  --text-sm: .875rem;
+  --text-buy: 1.1875rem;
+
   --space-2xs: 4px;
   --space-xs: 8px;
   --space-sm: 12px;
   --space-md: 16px;
   --space-ml: 20px;
   --space-lg: 24px;
-  --space-lg-plus: 32px;
-  --space-xl: 40px;
-  --space-2xl: 64px;
-  --space-3xl: 96px;
-  --space-4xl: 144px;
-  --dur-micro: 120ms;
-  --dur-short: 220ms;
-  --dur-long: 420ms;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 72px;
+  --section-gap-s: clamp(56px, 8.4vw, 120px);
+  --section-gap: clamp(64px, 10vw, 144px);
+
+  --radius-tile: clamp(20px, 2vw, 28px);
+  --radius-sheet: 32px;
+  --radius-field: 18px;
+  --radius-pill: 999px;
+
   --container: 1440px;
-  --gutter: clamp(32px, 5.6vw, 96px);
-  --gap-columns: 32px;
-  --section-gap-s: 120px;
-  --section-gap: 144px;
-  --section-gap-l: 176px;
-  --z-base: 1;
-  --z-raised: 10;
-  --z-dropdown: 100;
-  --z-sticky: 200;
-  --z-sticky-nav: 300;
-  --z-modal: 400;
-  --z-toast: 500;
-  --z-tooltip: 600;
-  --rule-hair: 1px;
-  --nav-height: clamp(76px, 6vw, 96px);
+  --gutter: clamp(14px, 4.4vw, 64px);
   --control: 48px;
-  --line: var(--color-rule);
+  --bar: 60px;
+  --bar-top: 10px;
+
+  --ease-soft: cubic-bezier(.23, 1, .32, 1);
+  --ease-turn: cubic-bezier(.77, 0, .175, 1);
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --ease-whip: cubic-bezier(.34, 1.45, .5, 1);
+  --dur-press: 130ms;
+  --dur-ui: 220ms;
+  --dur-sheet: 380ms;
+
+  --z-raised: 1;
+  --z-bar: 30;
+  --z-bagbar: 40;
+  --z-fly: 60;
 }
-@media (max-width: 60rem) {
+@media (min-width: 64rem) {
   :root {
-    --gutter: 28px;
-    --gap-columns: 24px;
-    --section-gap-s: 80px;
-    --section-gap: 96px;
-    --section-gap-l: 120px;
-    --nav-height: 68px;
-  }
-}
-@media (max-width: 40rem) {
-  :root {
-    --gutter: clamp(16px, 5vw, 24px);
-    --section-gap-s: 56px;
-    --section-gap: 72px;
-    --section-gap-l: 96px;
-    --gap-columns: 16px;
-    --nav-height: 64px;
+    --bar: 68px;
+    --bar-top: 16px;
   }
 }

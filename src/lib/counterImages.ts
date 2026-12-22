@@ -1,50 +1,77 @@
-import { resolveProductImage } from './productImages';
+import { INITIAL_STATIC_CATALOG } from './staticCatalog';
 import type { Product } from './types';
 
-// Storefront-only stills photographed on the Strawberry Whip set. The admin console keeps using
-// PRODUCT_IMAGE_MAP; owner uploads (data: or http URLs) always win over these.
-const BY_KEY: Record<string, string> = {
-  red_velvet_cake: 'red_velvet_cake',
-  black_forest_cake: 'black_forest_cake',
-  chocolate_cake: 'chocolate_cake',
-  cake_valrhona_truffle: 'chocolate_cake',
-  berry_purple_cake: 'berry_purple_cake',
-  green_kiwi_cake: 'green_apple_cake',
-  vanilla_cream_cake: 'vanilla_cake',
-  mango_orange_cake: 'mango_cake',
-  pineapple_cake: 'pineapple_cake',
-  butterscotch_cake: 'butterscotch_cake',
-  strawberry_cake: 'strawberry_cake',
-  milk_bread_buns: 'milk_bread_buns',
-  osmania_karachi_biscuits: 'osmania_karachi_biscuits',
-};
-
-// A still that shows one specific product is matched by name, never by a shared key.
-const BY_NAME: Array<[RegExp, string]> = [
-  [/^red velvet cake pastry/i, 'red_velvet_pastry'],
-  [/^paneer puff/i, 'paneer_puff'],
-  [/^kiwi/i, 'kiwi_cake'],
-  [/^orange/i, 'orange_cake'],
+/**
+ * Storefront photographs in /public/bake, two sizes each (320 and 640 px).
+ * Order of preference: the owner's own upload, then the photo of that exact bake,
+ * then the photo for the stock key picked in the kitchen console.
+ */
+const FLAVOURS = [
+  'red velvet', 'black forest', 'blackcurrant', 'blueberry', 'butterscotch', 'chocolate', 'green apple',
+  'kiwi', 'mango', 'orange', 'pineapple', 'strawberry', 'vanilla',
 ];
 
-const SHARED_KEYS_WITH_OTHER_SUBJECTS = new Set(['pastry_slice_choco', 'indian_hot_puffs']);
+const PHOTOS = new Set([
+  ...['red_velvet', 'black_forest', 'chocolate', 'chocolate_eggless', 'blueberry', 'green_apple', 'green_apple_eggless', 'vanilla', 'mango', 'orange', 'kiwi', 'pineapple', 'butterscotch', 'butterscotch_eggless', 'strawberry', 'strawberry_eggless', 'blackcurrant'].map((f) => `cc_${f}`),
+  ...['vanilla', 'pineapple', 'butterscotch', 'strawberry', 'strawberry_eggless', 'chocolate', 'chocolate_eggless', 'kiwi', 'blackcurrant', 'mango', 'orange', 'green_apple', 'blueberry'].map((f) => `ck_${f}`),
+  ...['red_velvet', 'black_forest', 'strawberry', 'chocolate', 'blueberry', 'butterscotch'].map((f) => `ps_${f}`),
+  ...['vanilla', 'chocolate', 'pineapple', 'strawberry'].map((f) => `pp_${f}`),
+]);
 
-function isOwnerImage(imageUrl: string): boolean {
-  return /^(data:|https?:|\/)/i.test(imageUrl);
+const BY_WORD: Array<[RegExp, string]> = [
+  [/doughnut/i, 'pa_doughnut'], [/jam roll/i, 'pa_jam_roll'], [/vanilla roll/i, 'pa_vanilla_roll'], [/cupcake/i, 'pa_cupcakes'],
+  [/paneer puff/i, 'puff_paneer'], [/chicken puff/i, 'puff_chicken'], [/egg puff/i, 'puff_egg'], [/curry puff/i, 'puff_curry'],
+  [/sweet puff/i, 'puff_sweet'], [/boost puff/i, 'puff_boost'],
+  [/milk bread/i, 'br_milk'], [/dilpasand/i, 'br_dilpasand'], [/dilkush/i, 'br_dilkush'], [/plain bun/i, 'br_plain_bun'],
+  [/butter bun/i, 'br_butter_bun'], [/cream bun/i, 'br_cream_bun'], [/vamu rusk/i, 'br_vamu_rusk'], [/fruit rusk/i, 'br_fruit_rusk'],
+  [/osmania/i, 'bi_osmania'], [/butter biscuit/i, 'bi_butter'], [/coconut powder/i, 'bi_coconut_powder'], [/coconut cookie/i, 'bi_coconut_cookie'],
+  [/karachi/i, 'bi_karachi'], [/ground ?nut/i, 'bi_groundnut'], [/chandamama/i, 'bi_chandamama'], [/ragi/i, 'bi_ragi'],
+  [/vamu biscuit/i, 'bi_vamu'], [/salted/i, 'bi_salted'], [/kara biscuit/i, 'bi_kara'],
+  [/onion/i, 'sn_onion'], [/samosa/i, 'sn_samosa'], [/wheels/i, 'sn_wheels'], [/gottalu|finger papad/i, 'sn_finger'], [/bat chips/i, 'sn_bat'],
+  [/plain cake/i, 'tc_plain'], [/plum cake/i, 'tc_plum'], [/fruit cake/i, 'tc_fruit'], [/milk made/i, 'tc_milk'],
+];
+
+export const PHOTO_BY_KEY: Record<string, string> = {
+  red_velvet_cake: 'cc_red_velvet', black_forest_cake: 'cc_black_forest', chocolate_cake: 'cc_chocolate', pineapple_cake: 'cc_pineapple',
+  vanilla_cream_cake: 'cc_vanilla', butterscotch_cake: 'cc_butterscotch', strawberry_cake: 'cc_strawberry', mango_orange_cake: 'cc_mango',
+  green_kiwi_cake: 'cc_green_apple', berry_purple_cake: 'cc_blueberry', plum_fruit_loaf: 'tc_fruit', pastry_slice_choco: 'ps_chocolate',
+  pastry_jam_roll: 'pa_jam_roll', choco_doughnut_cupcake: 'pa_doughnut', indian_hot_puffs: 'puff_paneer', egg_chicken_puff: 'puff_egg',
+  egg_puff: 'puff_egg', chicken_puff: 'puff_chicken', boost_puff: 'puff_boost', sweet_puff: 'puff_sweet', milk_bread_buns: 'br_milk',
+  cream_bun: 'br_cream_bun', dilpasand_rusk: 'br_dilpasand', bakery_rusk: 'br_vamu_rusk', osmania_karachi_biscuits: 'bi_osmania',
+  coconut_kara_biscuits: 'bi_coconut_cookie', butter_moon_biscuits: 'bi_butter', crispy_bakery_snacks: 'sn_onion', gottalu_snacks: 'sn_finger',
+  cake_valrhona_truffle: 'cc_chocolate', cake_pistachio_rose: 'cc_vanilla', pastry_butter_croissant: 'puff_paneer', pastry_fig_danish: 'ps_chocolate',
+  bread_country_sourdough: 'br_milk', gift_patisserie_coffret: 'bi_osmania',
+};
+
+const SEED_KEY = new Map(INITIAL_STATIC_CATALOG.map((p) => [p.name, p.imageUrl]));
+
+function photoByName(name: string): string | null {
+  const word = BY_WORD.find(([pattern]) => pattern.test(name));
+  if (word) return word[1];
+  const n = name.toLowerCase();
+  const flavour = FLAVOURS.find((f) => n.includes(f))?.replace(' ', '_');
+  if (!flavour) return null;
+  const families = /pastry/.test(n) ? ['ps', 'pp', 'ck', 'cc'] : /\[1 piece\]/.test(n) ? ['pp', 'ps', 'ck'] : /cool cake/.test(n) ? ['cc', 'ck'] : ['ck', 'cc'];
+  for (const family of families) {
+    if (/eggless/.test(n) && PHOTOS.has(`${family}_${flavour}_eggless`)) return `${family}_${flavour}_eggless`;
+    if (PHOTOS.has(`${family}_${flavour}`)) return `${family}_${flavour}`;
+  }
+  return null;
 }
 
-/** The counter still for a product, or null when the counter set has none for it. */
-export function counterStill(product: Pick<Product, 'name' | 'imageUrl'>): string | null {
-  if (isOwnerImage(product.imageUrl)) return product.imageUrl;
-  const named = BY_NAME.find(([pattern]) => pattern.test(product.name));
-  if (named) return `/counter/${named[1]}.webp`;
-  if (SHARED_KEYS_WITH_OTHER_SUBJECTS.has(product.imageUrl)) return null;
-  const key = BY_KEY[product.imageUrl];
-  return key ? `/counter/${key}.webp` : null;
+export interface BakePhoto {
+  src: string;
+  srcSet?: string;
 }
 
-/** Always returns a picture: the counter still, else the catalog photograph. */
-export function counterImage(product?: Pick<Product, 'name' | 'imageUrl'>): string {
-  if (!product) return '/counter/red_velvet_cake.webp';
-  return counterStill(product) ?? resolveProductImage(product.imageUrl);
+export function bakePhoto(product: Pick<Product, 'name' | 'imageUrl'>): BakePhoto | null {
+  const { name, imageUrl } = product;
+  if (/^(data:|https?:|\/)/i.test(imageUrl)) return { src: imageUrl };
+  const untouched = !SEED_KEY.has(name) || SEED_KEY.get(name) === imageUrl;
+  const id = (untouched ? photoByName(name) : null) ?? PHOTO_BY_KEY[imageUrl] ?? photoByName(name);
+  return id ? photoOf(id) : null;
+}
+
+export function photoOf(id: string): BakePhoto {
+  return { src: `/bake/${id}-640.webp`, srcSet: `/bake/${id}-320.webp 320w, /bake/${id}-640.webp 640w` };
 }

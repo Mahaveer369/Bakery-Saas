@@ -1,643 +1,439 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
-  Info,
-  LayoutGrid,
-  List,
-  RotateCcw,
-  Search,
-} from 'lucide-react';
-import { CATEGORY_META, CATEGORY_ORDER, DEFAULT_STORE_CONFIG, formatINR, SHOP_INFO } from '../lib/pricing';
-import { BakeryHero } from './BakeryHero';
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BakeryDetails } from './BakeryDetails';
-import type {
-  Product,
-  ProductCategory,
-  ProductVariant,
-  RecentOrderSummary,
-  StoreConfig,
-} from '../lib/types';
-import { ProductCard } from './ProductCard';
+import { BakeryHero } from './BakeryHero';
+import { type BakeHandlers, ProductCard } from './ProductCard';
+import { RateCard } from './RateCard';
+import { clockHour, displayName, type Lang, lowestPrice, searchProducts } from '../lib/display';
+import { CATEGORY_META, CATEGORY_ORDER, formatINR, lastSameDayOrderHour, SHOP_INFO } from '../lib/pricing';
+import { getCategoryPath } from '../lib/seoSchema';
+import type { Product, ProductCategory, ProductVariant, RecentOrderSummary, StoreConfig } from '../lib/types';
+import { useCartStore } from '../store/useCartStore';
 
-interface StorefrontViewProps {
+type Diet = 'all' | 'eggless' | 'vegan';
+type Sort = 'menu' | 'low' | 'high';
+
+interface StorefrontViewProps extends BakeHandlers {
   products: Product[];
   loading: boolean;
   error: string | null;
-  storeConfig?: StoreConfig;
-  activeCategory?: 'all' | ProductCategory;
-  onCategoryChange?: (category: 'all' | ProductCategory) => void;
-  lang?: 'en' | 'te';
-  onLangChange?: (lang: 'en' | 'te') => void;
-  recentOrders?: RecentOrderSummary[];
-  onReorder?: (summary: RecentOrderSummary) => void;
-  onTrackRecentOrder?: (orderNumber: string, trackingToken: string) => void;
-  onOpenBulkInquiry?: () => void;
+  storeConfig: StoreConfig;
+  category: ProductCategory | null;
+  query: string;
+  lang: Lang;
+  recentOrders: RecentOrderSummary[];
+  onQueryChange: (query: string) => void;
+  onCategoryChange: (category: 'all' | ProductCategory) => void;
+  onReorder: (summary: RecentOrderSummary) => void;
+  onTrackOrder: (orderNumber: string, trackingToken: string) => void;
+  onOpenBulkInquiry: () => void;
   onRetryLoad: () => void;
-  onSelectProduct: (product: Product) => void;
-  onQuickAdd: (product: Product, variant: ProductVariant) => void;
+  onHeroAdd: (product: Product, variant: ProductVariant, message: string, eggless: boolean, picture: HTMLImageElement | null) => void;
 }
 
-const DIETARY_FILTERS: Array<{ key: 'all' | 'eggless' | 'vegan'; label: string; teLabel: string }> = [
-  { key: 'all', label: 'All Items', teLabel: 'అన్నీ' },
-  { key: 'eggless', label: 'Eggless / Veg', teLabel: 'ఎగ్‌లెస్' },
-  { key: 'vegan', label: 'Vegan', teLabel: 'వీగన్' },
-];
+const CATEGORY_PHOTO: Record<ProductCategory, string> = {
+  cool_cakes: 'cc_strawberry',
+  cakes: 'ck_chocolate',
+  pastries: 'ps_red_velvet',
+  puffs: 'puff_curry',
+  breads: 'br_butter_bun',
+  biscuits: 'bi_butter',
+  snacks: 'sn_wheels',
+};
 
-type SortMode = 'menu' | 'price_asc' | 'price_desc';
-type DisplayMode = 'cards' | 'ledger';
+const POCKET_MONEY_PAISE = 5000;
 
-const INITIAL_ALL_LIMIT = 18;
+/** Pick by slug first, then fill up from the same list, so a renamed or removed bake never leaves a hole. */
+function pick(list: Product[], slugs: string[], count: number): Product[] {
+  const first = slugs.flatMap((slug) => list.find((p) => p.slug === slug) ?? []);
+  return [...first, ...list.filter((p) => !first.includes(p))].slice(0, count);
+}
+
+function byDiet(list: Product[], diet: Diet): Product[] {
+  if (diet === 'eggless') return list.filter((p) => p.isEgglessAvailable || p.isVegan);
+  if (diet === 'vegan') return list.filter((p) => p.isVegan);
+  return list;
+}
 
 export function StorefrontView({
   products,
   loading,
   error,
-  storeConfig = DEFAULT_STORE_CONFIG,
-  activeCategory,
+  storeConfig,
+  category,
+  query,
+  lang,
+  recentOrders,
+  onQueryChange,
   onCategoryChange,
-  lang = 'en',
-  onLangChange,
-  recentOrders = [],
   onReorder,
-  onTrackRecentOrder,
+  onTrackOrder,
   onOpenBulkInquiry,
   onRetryLoad,
-  onSelectProduct,
+  onHeroAdd,
+  onSelect,
   onQuickAdd,
 }: StorefrontViewProps) {
-  const [internalCategory, setInternalCategory] = useState<'all' | ProductCategory>('all');
-  const category = activeCategory ?? internalCategory;
-  const setCategory = useCallback(
-    (next: 'all' | ProductCategory) => {
-      if (onCategoryChange) {
-        onCategoryChange(next);
-      } else {
-        setInternalCategory(next);
-      }
-    },
-    [onCategoryChange]
-  );
-
-  const [dietary, setDietary] = useState<'all' | 'eggless' | 'vegan'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortMode, setSortMode] = useState<SortMode>('menu');
-  const [displayMode, setDisplayMode] = useState<DisplayMode>('cards');
-  const [showAllInAllTab, setShowAllInAllTab] = useState(false);
-
-  // Horizontal category rail drag-to-scroll + dynamic chevron arrows (works on mouse & touch)
-  const categoryRailRef = useRef<HTMLDivElement | null>(null);
-  const dragStateRef = useRef({
-    active: false,
-    startX: 0,
-    scrollStart: 0,
-    moved: false,
-  });
-  const [isDraggingRail, setIsDraggingRail] = useState(false);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-
-  const updateRailScrollState = useCallback(() => {
-    const rail = categoryRailRef.current;
-    if (!rail) return;
-    const maxScroll = rail.scrollWidth - rail.clientWidth;
-    setCanScrollLeft(rail.scrollLeft > 4);
-    setCanScrollRight(maxScroll - rail.scrollLeft > 4);
-  }, []);
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const [diet, setDiet] = useState<Diet>('all');
+  const [sort, setSort] = useState<Sort>('menu');
+  const [asList, setAsList] = useState(false);
+  const [ratesOpen, setRatesOpen] = useState(false);
+  const promoCode = useCartStore((s) => s.promoCode);
+  const setPromoCode = useCartStore((s) => s.setPromoCode);
 
   useEffect(() => {
-    const rail = categoryRailRef.current;
-    if (!rail) return;
-    updateRailScrollState();
+    if (category === null) setDiet('all');
+    setSort('menu');
+  }, [category]);
 
-    const onScroll = () => updateRailScrollState();
-    rail.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', updateRailScrollState);
+  // On phones the row of categories scrolls sideways; keep the chosen one in sight.
+  const strip = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const chosen = strip.current?.querySelector<HTMLElement>('[aria-current]')?.parentElement;
+    if (strip.current && chosen) strip.current.scrollLeft = chosen.offsetLeft - (strip.current.clientWidth - chosen.offsetWidth) / 2;
+  }, [category]);
 
-    let resizeObserver: ResizeObserver | undefined;
-    if (typeof ResizeObserver !== 'undefined') {
-      resizeObserver = new ResizeObserver(() => updateRailScrollState());
-      resizeObserver.observe(rail);
-    }
-
-    return () => {
-      rail.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', updateRailScrollState);
-      resizeObserver?.disconnect();
-    };
-  }, [updateRailScrollState, products.length, lang]);
-
-  const scrollCategoryRailBy = (delta: number) => {
-    categoryRailRef.current?.scrollBy({ left: delta, behavior: 'auto' });
-  };
-
-  const handleRailMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    const rail = categoryRailRef.current;
-    if (!rail || rail.scrollWidth <= rail.clientWidth + 2) return;
-    dragStateRef.current = {
-      active: true,
-      startX: e.clientX,
-      scrollStart: rail.scrollLeft,
-      moved: false,
-    };
-    setIsDraggingRail(true);
-  };
-
-  const handleRailMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!dragStateRef.current.active) return;
-    const rail = categoryRailRef.current;
-    if (!rail) return;
-    const dx = e.clientX - dragStateRef.current.startX;
-    if (Math.abs(dx) > 5) {
-      dragStateRef.current.moved = true;
-    }
-    if (dragStateRef.current.moved) {
-      e.preventDefault();
-      rail.scrollLeft = dragStateRef.current.scrollStart - dx;
-    }
-  };
-
-  const endRailDrag = () => {
-    if (!dragStateRef.current.active) return;
-    dragStateRef.current.active = false;
-    setIsDraggingRail(false);
-    // Reset moved flag after the click event loop finishes so genuine clicks still register
-    window.setTimeout(() => {
-      dragStateRef.current.moved = false;
-    }, 0);
-  };
-
-  const handleCategoryTabClick = (nextCategory: 'all' | ProductCategory, el?: HTMLButtonElement | null) => {
-    if (dragStateRef.current.moved) return;
-    setCategory(nextCategory);
-    if (nextCategory === 'all') {
-      setShowAllInAllTab(false);
-    }
-    el?.scrollIntoView({ behavior: 'auto', inline: 'nearest', block: 'nearest' });
-  };
-
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: products.length };
-    for (const cat of CATEGORY_ORDER) {
-      counts[cat] = 0;
-    }
-    for (const p of products) {
-      counts[p.category] = (counts[p.category] ?? 0) + 1;
-    }
-    return counts;
+  const groups = useMemo(() => {
+    const map = Object.fromEntries(CATEGORY_ORDER.map((c) => [c, [] as Product[]])) as Record<ProductCategory, Product[]>;
+    for (const product of products) map[product.category]?.push(product);
+    return map;
   }, [products]);
 
-  const heroSignature = useMemo(
-    () =>
-      products.find((p) => p.slug === 'red-velvet-cool-cake') ??
-      products.find((p) => p.isFeatured) ??
-      products[0],
-    [products]
-  );
-
-  const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = products.filter((product) => {
-      if (category !== 'all' && product.category !== category) return false;
-      if (dietary === 'eggless' && !product.isEgglessAvailable) return false;
-      if (dietary === 'vegan' && !product.isVegan) return false;
-      if (q) {
-        const variantMatch = product.variants.some((v) => v.label.toLowerCase().includes(q));
-        const catLabel = CATEGORY_META[product.category]?.label.toLowerCase() ?? '';
-        if (
-          !product.name.toLowerCase().includes(q) &&
-          !product.description.toLowerCase().includes(q) &&
-          !product.tastingNotes.toLowerCase().includes(q) &&
-          !catLabel.includes(q) &&
-          !variantMatch
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
-
-    if (sortMode === 'price_asc') {
-      return [...list].sort(
-        (a, b) =>
-          Math.min(...a.variants.map((v) => v.pricePaise)) -
-          Math.min(...b.variants.map((v) => v.pricePaise))
-      );
-    }
-    if (sortMode === 'price_desc') {
-      return [...list].sort(
-        (a, b) =>
-          Math.min(...b.variants.map((v) => v.pricePaise)) -
-          Math.min(...a.variants.map((v) => v.pricePaise))
-      );
-    }
-
-    if (category === 'all' && !q && dietary === 'all') {
-      const featured = list.filter((p) => p.isFeatured);
-      const rest = list.filter((p) => !p.isFeatured);
-      return [...featured, ...rest];
-    }
-    return list;
-  }, [products, category, dietary, searchQuery, sortMode]);
-
-  const shouldPaginate =
-    displayMode === 'cards' &&
-    category === 'all' &&
-    dietary === 'all' &&
-    searchQuery.trim() === '' &&
-    !showAllInAllTab &&
-    filteredProducts.length > INITIAL_ALL_LIMIT;
-
-  const visibleProducts = shouldPaginate ? filteredProducts.slice(0, INITIAL_ALL_LIMIT) : filteredProducts;
-
-  const totalVariantsCount = useMemo(
-    () => products.reduce((sum, p) => sum + p.variants.length, 0),
-    [products]
-  );
-
-  const browse = (mode: DisplayMode) => {
-    setDisplayMode(mode);
-    document.getElementById('menu-heading')?.focus({ preventScroll: true });
-    document.getElementById('menu')?.scrollIntoView();
+  const open = (next: 'all' | ProductCategory, nextDiet: Diet = 'all') => {
+    setDiet(nextDiet);
+    onCategoryChange(next);
   };
+  /** Real links, so they can be opened in a new tab; a plain tap stays in the app. */
+  const link = (next: ProductCategory, nextDiet: Diet = 'all') => ({
+    href: getCategoryPath(next),
+    onClick: (event: MouseEvent) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+      event.preventDefault();
+      open(next, nextDiet);
+    },
+  });
 
-  const isTe = lang === 'te';
-
-  return (
-    <main>
-      {/* Store Paused Banner */}
-      {!storeConfig.isOpen && (
-        <div
-          role="status"
-          className="store-banner"
-        >
-          <span>
-            <AlertTriangle size={16} aria-hidden="true" />
-            <span>{storeConfig.closedMessage}</span>
-          </span>
-        </div>
-      )}
-
-      <BakeryHero
-        product={heroSignature}
-        storeConfig={storeConfig}
-        isTe={isTe}
-        onSelectProduct={onSelectProduct}
-        onBrowse={browse}
+  const label = (c: ProductCategory) => (lang === 'te' ? CATEGORY_META[c].teShortLabel : CATEGORY_META[c].shortLabel);
+  const from = (list: Product[]) => formatINR(list.length ? Math.min(...list.map(lowestPrice)) : 0);
+  const tiles = (list: Product[], options?: { eager?: number; sizes?: string; heading?: 'h2' | 'h3' }) =>
+    list.map((product, i) => (
+      <ProductCard
+        key={product.id}
+        product={product}
+        lang={lang}
+        eager={i < (options?.eager ?? 0)}
+        sizes={options?.sizes}
+        heading={options?.heading}
+        onSelect={onSelect}
+        onQuickAdd={onQuickAdd}
       />
+    ));
 
-      {/* Recent Orders Quick Strip (local repeat ordering) */}
-      {recentOrders.length > 0 && (
-        <section aria-labelledby="recent-heading" className="bakery-width recent-orders">
-          <div className="recent-head">
-            <h2 id="recent-heading">{isTe ? 'మీ ఇటీవలి ఆర్డర్లు' : 'Recent orders on this device'}</h2>
-            <p>{isTe ? 'ఒక్క ట్యాప్‌తో మళ్లీ ఆర్డర్ చేయండి' : 'Track or reorder in one tap'}</p>
-          </div>
-          <div className="recent-rail no-scrollbar">
-            {recentOrders.slice(0, 4).map((ro) => (
-              <div key={ro.orderNumber} className="recent-ticket">
-                <p className="recent-number">
-                  <span>{ro.orderNumber}</span>
-                  <strong>{formatINR(ro.totalPaise)}</strong>
-                </p>
-                <p className="recent-items">
-                  {ro.items.map((i) => `${i.quantity}× ${i.productName}`).join(', ')}
-                </p>
-                <div className="recent-actions">
-                  <button type="button" onClick={() => onReorder?.(ro)} className="counter-button">
-                    <RotateCcw size={16} aria-hidden="true" />
-                    <span>{isTe ? 'మళ్లీ ఆర్డర్' : 'Reorder'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onTrackRecentOrder?.(ro.orderNumber, ro.trackingToken)}
-                    className="quiet-button"
-                  >
-                    {isTe ? 'ట్రాక్' : 'Track'}
-                  </button>
-                </div>
-              </div>
+  const paused = !storeConfig.isOpen && (
+    <p role="status" className="wrap paused">
+      <span className="alert">{storeConfig.closedMessage}</span>
+    </p>
+  );
+  const rail = (
+    <nav className="cats" aria-label={t('Shop by category', 'కేటగిరీలు')}>
+      <ul ref={strip}>
+        {CATEGORY_ORDER.map((c) => (
+          <li key={c}>
+            <a {...link(c)} aria-current={c === category ? 'page' : undefined}>
+              <img
+                src={`/bake/${CATEGORY_PHOTO[c]}-320.webp`}
+                srcSet={`/bake/${CATEGORY_PHOTO[c]}-176.webp 176w, /bake/${CATEGORY_PHOTO[c]}-320.webp 320w`}
+                sizes="(min-width: 64rem) 9.6vw, 88px"
+                alt=""
+                width="132"
+                height="132"
+                fetchPriority="low"
+                decoding="async"
+              />
+              <span>{label(c)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+
+  if (loading || error) {
+    return (
+      <div className="page wrap state">
+        <h1>{error ? t('The menu did not load', 'మెనూ లోడ్ కాలేదు') : t('Getting today’s menu', 'ఈరోజు మెనూ వస్తోంది')}</h1>
+        {error && (
+          <>
+            <p className="lead">{t('Check your connection, then try again.', 'కనెక్షన్ చూసి మళ్లీ ప్రయత్నించండి.')}</p>
+            <button type="button" className="buy" onClick={onRetryLoad}>
+              {t('Try again', 'మళ్లీ ప్రయత్నించండి')}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------------------------------------------------------------- Search */
+  const q = query.trim();
+  if (q) {
+    const found = searchProducts(products, q);
+    return (
+      <div className="page wrap" id="menu">
+        <h1 className="page-title" role="status">
+          {found.length > 0
+            ? t(`${found.length} ${found.length === 1 ? 'bake' : 'bakes'} for “${q}”`, `“${q}” కోసం ${found.length} దొరికాయి`)
+            : t(`Nothing called “${q}” today`, `“${q}” ఈరోజు లేదు`)}
+        </h1>
+        {found.length > 0 ? (
+          <div className="tiles">{tiles(found, { eager: 6, heading: 'h2' })}</div>
+        ) : (
+          <div className="page-tools">
+            {['Chocolate', 'Eggless', 'Puff', 'Osmania'].map((word) => (
+              <button key={word} type="button" className="soft" onClick={() => onQueryChange(word)}>
+                {word}
+              </button>
             ))}
           </div>
+        )}
+      </div>
+    );
+  }
+
+  /* -------------------------------------------------------------- Category */
+  if (category) {
+    const all = groups[category];
+    const diets: Array<[Diet, string]> = [
+      ['all', t('Everything', 'అన్నీ')],
+      ['eggless', t('Eggless', 'ఎగ్‌లెస్')],
+      ['vegan', t('Vegan', 'వీగన్')],
+    ];
+    const useful = diets.filter(([key]) => {
+      const count = byDiet(all, key).length;
+      return key === 'all' || (count > 0 && count < all.length);
+    });
+    const shown = byDiet(all, diet);
+    const sorted = sort === 'menu' ? shown : [...shown].sort((a, b) => (sort === 'low' ? 1 : -1) * (lowestPrice(a) - lowestPrice(b)));
+    const line: Record<ProductCategory, [string, string]> = {
+      cool_cakes: ['Cold cream on soft sponge, with your words on top.', 'చల్లని క్రీమ్, మెత్తని కేక్, పైన మీ మాట.'],
+      cakes: ['Cream cakes for the table, tea cakes for the tin.', 'పార్టీకి క్రీమ్ కేక్స్, టీకి టీ కేక్స్.'],
+      pastries: ['One slice, one roll, one doughnut. No sharing needed.', 'ఒక స్లైస్, ఒక రోల్, ఒక డోనట్. మీ కోసమే.'],
+      puffs: ['Flaky, filled and baked through the day.', 'క్రిస్పీగా, రోజంతా వేడిగా.'],
+      breads: ['Milk bread for breakfast, buns for school, rusks for chai.', 'టిఫిన్‌కి బ్రెడ్, స్కూల్‌కి బన్స్, టీకి రస్క్స్.'],
+      biscuits: ['Osmania, Karachi, coconut and butter, weighed and packed.', 'ఉస్మానియా, కరాచీ, కొబ్బరి, బటర్ బిస్కెట్లు.'],
+      snacks: ['Crunchy chips and gottalu for the evening.', 'సాయంత్రానికి కరకరలాడే చిప్స్, గొట్టాలు.'],
+    };
+    return (
+      <div className="page wrap" id="menu">
+        {paused}
+        {rail}
+        <h1 className="page-title">{t(`${CATEGORY_META[category].shortLabel} in Chirala`, `చీరాలలో ${CATEGORY_META[category].teShortLabel}`)}</h1>
+        <p className="lead">
+          {t(...line[category])} <span className="nums">{t(`From ${from(all)}.`, `${from(all)} నుంచి.`)}</span>
+        </p>
+        <div className="page-tools">
+          {useful.length > 1 && (
+            <div className="choice" role="group" aria-label={t('Diet', 'ఆహారం')}>
+              {useful.map(([key, text]) => (
+                <button key={key} type="button" aria-pressed={diet === key} onClick={() => setDiet(key)}>
+                  {text}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="field sorter">
+            <select aria-label={t('Sort by', 'క్రమం')} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+              <option value="menu">{t('Menu order', 'మెనూ క్రమం')}</option>
+              <option value="low">{t('Lowest price', 'తక్కువ ధర')}</option>
+              <option value="high">{t('Highest price', 'ఎక్కువ ధర')}</option>
+            </select>
+          </div>
+          <div className="choice" role="group" aria-label={t('View', 'చూపు')}>
+            <button type="button" aria-pressed={!asList} onClick={() => setAsList(false)}>
+              {t('Pictures', 'ఫోటోలు')}
+            </button>
+            <button type="button" aria-pressed={asList} onClick={() => setAsList(true)}>
+              {t('Price list', 'ధరలు')}
+            </button>
+          </div>
+        </div>
+        {sorted.length === 0 ? (
+          <div className="state">
+            <p className="lead">{t('Nothing here matches that.', 'అలాంటివి ఇక్కడ లేవు.')}</p>
+            <button type="button" className="soft" onClick={() => setDiet('all')}>
+              {t('Show everything', 'అన్నీ చూపించండి')}
+            </button>
+          </div>
+        ) : asList ? (
+          <RateCard products={sorted} lang={lang} onSelect={onSelect} onQuickAdd={onQuickAdd} />
+        ) : (
+          <div className="tiles">{tiles(sorted, { eager: 4, heading: 'h2' })}</div>
+        )}
+        <p className="quiet disclaimer">{SHOP_INFO.imageDisclaimer}</p>
+      </div>
+    );
+  }
+
+  /* ------------------------------------------------------------------ Home */
+  const cool = groups.cool_cakes;
+  const eggless = byDiet([...cool, ...groups.cakes], 'eggless').filter((p) => /eggless/i.test(p.name));
+  const wholeCakes = groups.cakes.filter((p) => p.variants.length > 1);
+  const cheapest = lowestPrice([...wholeCakes].sort((a, b) => lowestPrice(a) - lowestPrice(b))[0] ?? wholeCakes[0] ?? products[0]);
+  const treats = products.filter((p) => p.category !== 'puffs' && p.category !== 'snacks' && p.variants.length === 1 && lowestPrice(p) <= POCKET_MONEY_PAISE);
+  const chai = [...groups.biscuits, ...groups.breads, ...groups.snacks];
+  const promos = storeConfig.promoCodes.filter((p) => p.active !== false).slice(0, 3);
+  const lead = Math.max(2, ...cool.map((p) => p.leadTimeHours));
+
+  const shelf = (id: string, title: string, line: string | null, more: ReactNode, body: ReactNode, className = '') => (
+    <section className={`shelf ${className}`} aria-labelledby={`${id}-title`}>
+      <div className="wrap">
+        <div className="shelf-head">
+          <h2 id={`${id}-title`}>{title}</h2>
+          {line && <p className="lead">{line}</p>}
+          {more}
+        </div>
+        {body}
+      </div>
+    </section>
+  );
+  const seeAll = (c: ProductCategory, en: string, te: string, nextDiet: Diet = 'all') => (
+    <a {...link(c, nextDiet)} className="link shelf-more">
+      {t(en, te)}
+    </a>
+  );
+
+  return (
+    <>
+      <BakeryHero products={products} isOpen={storeConfig.isOpen} lang={lang} onAdd={onHeroAdd} onMoreCakes={() => open('cool_cakes')} />
+      {paused}
+      <div className="wrap">{rail}</div>
+
+      {recentOrders.length > 0 && (
+        <section className="again wrap" aria-labelledby="again-title">
+          <h2 id="again-title">{t('Same again?', 'మళ్లీ అదేనా?')}</h2>
+          <ul>
+            {recentOrders.slice(0, 4).map((order) => (
+              <li key={order.orderNumber}>
+                <p className="again-items">{order.items.map((i) => `${i.quantity} × ${displayName(i.productName)}`).join(', ')}</p>
+                <p className="quiet nums">
+                  {order.orderNumber}, {formatINR(order.totalPaise)}
+                </p>
+                <div>
+                  <button type="button" className="soft on-petal" onClick={() => onReorder(order)}>
+                    {t('Order again', 'మళ్లీ ఆర్డర్')}
+                  </button>
+                  <button type="button" className="link" onClick={() => onTrackOrder(order.orderNumber, order.trackingToken)}>
+                    {t('Track', 'ట్రాక్')}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
-      {/* The counter book: today's full menu */}
-      <section id="menu" aria-labelledby="menu-heading" className="counter-book">
-        <div className="bakery-width">
-          <div className="book-head">
-            <h2 id="menu-heading" tabIndex={-1}>
-              {isTe ? 'ఈరోజు తాజా బేక్స్' : 'Fresh today at the Chirala counter'}
-            </h2>
-            <p className="book-count">
-              <strong>{products.length || 84}</strong> bakes in <strong>{totalVariantsCount || 118}</strong> sizes,
-              at direct counter rates
-            </p>
-            {/* Search, Sort & View Mode Controls (16px inputs prevent iOS Safari zoom) */}
-            <div className="book-tools">
-              <label className="book-search">
-                <Search size={18} aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label="Search full bakery menu"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search cakes, puffs, biscuits"
-                />
-              </label>
-              <select
-                aria-label="Sort menu items"
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="book-sort"
-              >
-                <option value="menu">Popular order</option>
-                <option value="price_asc">Price: low to high</option>
-                <option value="price_desc">Price: high to low</option>
-              </select>
-              <div className="book-view" role="group" aria-label="Menu view">
-                <button
-                  type="button"
-                  aria-label="Gallery card view"
-                  aria-pressed={displayMode === 'cards'}
-                  onClick={() => setDisplayMode('cards')}
-                >
-                  <LayoutGrid size={16} aria-hidden="true" />
-                  <span>Menu</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Menu rate card ledger view"
-                  aria-pressed={displayMode === 'ledger'}
-                  onClick={() => setDisplayMode('ledger')}
-                >
-                  <List size={16} aria-hidden="true" />
-                  <span>Rates</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div id="menu">
+        {shelf(
+          'cool',
+          t('Cut the cake tonight', 'ఈ రాత్రికే కేక్ కట్ చేద్దాం'),
+          t(`Order by ${clockHour(lastSameDayOrderHour(lead))} and it is ready this evening.`, `${clockHour(lastSameDayOrderHour(lead))} లోపు ఆర్డర్ చేస్తే సాయంత్రానికి రెడీ.`),
+          seeAll('cool_cakes', `See all ${cool.length} cool cakes`, `అన్ని ${cool.length} కూల్ కేక్స్`),
+          <div className="tiles">
+            {tiles(pick(cool, ['black-forest-cool-cake', 'red-velvet-cool-cake', 'chocolate-eggless-cool-cake', 'blueberry-cool-cake', 'mango-cool-cake', 'vanilla-cool-cake', 'strawberry-cool-cake', 'butterscotch-eggless-cool-cake'], 8))}
+          </div>,
+          'cool'
+        )}
 
-        <div className="category-strip">
-          <div className="bakery-width category-rail">
-            {canScrollLeft && (
-              <button
-                type="button"
-                aria-label="Scroll categories left"
-                onClick={() => scrollCategoryRailBy(-180)}
-                className="rail-arrow"
-              >
-                <ChevronLeft size={18} aria-hidden="true" />
-              </button>
-            )}
+        {shelf(
+          'puffs',
+          t(`Hot puffs from ${from(groups.puffs)}`, `వేడి పఫ్స్ ${from(groups.puffs)} నుంచి`),
+          t('Crisp outside, steaming inside. One for now, one for the way home.', 'బయట క్రిస్పీ, లోపల వేడి వేడి. ఇప్పుడొకటి, దారిలో ఇంకోటి.'),
+          seeAll('puffs', 'See the puffs', 'పఫ్స్ చూడండి'),
+          <div className="tiles small">{tiles(groups.puffs.slice(0, 6), { sizes: '(min-width: 64rem) 240px, 30vw' })}</div>,
+          'band'
+        )}
 
-            <div
-              ref={categoryRailRef}
-              role="tablist"
-              aria-label="Bakery categories"
-              onMouseDown={handleRailMouseDown}
-              onMouseMove={handleRailMouseMove}
-              onMouseUp={endRailDrag}
-              onMouseLeave={endRailDrag}
-              className="no-scrollbar"
-              data-dragging={isDraggingRail || undefined}
-            >
-              {(['all', ...CATEGORY_ORDER] as const).map((cat) => (
-                <button
-                  key={cat}
-                  role="tab"
-                  type="button"
-                  aria-selected={category === cat}
-                  onClick={(e) => handleCategoryTabClick(cat, e.currentTarget)}
-                >
-                  <span>
-                    {cat === 'all'
-                      ? isTe
-                        ? 'అన్నీ'
-                        : 'All'
-                      : isTe
-                        ? CATEGORY_META[cat].teShortLabel
-                        : CATEGORY_META[cat].shortLabel}
-                  </span>
-                  <span className="tab-count">{categoryCounts[cat] ?? 0}</span>
-                </button>
-              ))}
-            </div>
-
-            {canScrollRight && (
-              <button
-                type="button"
-                aria-label="Scroll categories right"
-                onClick={() => scrollCategoryRailBy(180)}
-                className="rail-arrow"
-              >
-                <ChevronRight size={18} aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="bakery-width">
-          {/* Dietary Filter Row + Language Toggle + Item Count */}
-          <div className="menu-filters">
-            <div className="chip-row" role="group" aria-label="Dietary filters">
-              {DIETARY_FILTERS.map((f) => {
-                const active = dietary === f.key;
-                return (
-                  <button key={f.key} type="button" aria-pressed={active} onClick={() => setDietary(f.key)}>
-                    {isTe ? f.teLabel : f.label}
-                  </button>
-                );
-              })}
-            </div>
-            <div className="filter-end">
-              {onLangChange && (
-                <div className="chip-row lang-switch" role="group" aria-label="Menu language">
-                  <button type="button" aria-pressed={lang === 'en'} onClick={() => onLangChange('en')}>
-                    EN
-                  </button>
-                  <button type="button" aria-pressed={lang === 'te'} onClick={() => onLangChange('te')}>
-                    తెలుగు
-                  </button>
-                </div>
-              )}
-              <span role="status" className="item-count">
-                {filteredProducts.length} item{filteredProducts.length === 1 ? '' : 's'}
-              </span>
-            </div>
-          </div>
-
-          {/* Active Category Editorial Note */}
-          {category !== 'all' && (
-            <p className="category-note">
-              <strong>{isTe ? CATEGORY_META[category].teLabel : CATEGORY_META[category].label}</strong>
-              <span>{CATEGORY_META[category].description}</span>
-            </p>
+        {treats.length > 3 &&
+          shelf(
+            'treats',
+            t('Pocket money treats', 'పాకెట్ మనీ ట్రీట్స్'),
+            t(`Everything here is ${formatINR(POCKET_MONEY_PAISE)} or less.`, `ఇక్కడ అన్నీ ${formatINR(POCKET_MONEY_PAISE)} లోపే.`),
+            seeAll('pastries', 'See all pastries', 'అన్ని పేస్ట్రీస్'),
+            <div className="tiles round">
+              {tiles(pick(treats, ['dark-chocolate-doughnut', 'cupcake-4-pieces', 'cream-bun-1-piece', 'jam-roll', 'strawberry-cake-1-piece', 'chocolate-cake-1-piece', 'vanilla-roll', 'pineapple-cake-1-piece', 'vanilla-cake-1-piece', 'dilkush-1-piece'], 10), { sizes: '(min-width: 64rem) 220px, 38vw' })}
+            </div>,
+            'treats'
           )}
 
-          {/* Product Grid / Ledger States */}
-          {loading ? (
-            <div className="product-grid" aria-busy="true">
-              {[1, 2, 3, 4, 5, 6].map((n) => (
-                <div key={n} className="bake-card is-loading" aria-hidden="true">
-                  <div className="bake-photo" />
-                  <div className="load-line" />
-                  <div className="load-line short" />
-                </div>
-              ))}
-            </div>
-          ) : error ? (
-            <div className="menu-state">
-              <p className="menu-state-title">Could not load today’s menu</p>
-              <p>{error}</p>
-              <button type="button" onClick={onRetryLoad} className="counter-button">
-                Retry
-              </button>
-            </div>
-          ) : filteredProducts.length === 0 ? (
-            <div className="menu-state">
-              <p className="menu-state-title">No bakes match those filters</p>
-              <p>
-                {category !== 'all' && dietary !== 'all'
-                  ? `No ${DIETARY_FILTERS.find((f) => f.key === dietary)?.label.toLowerCase()} items in ${CATEGORY_META[category].label}. Clear the dietary filter or browse all ${products.length} fresh bakes.`
-                  : `Try clearing your search or switching categories to see all ${products.length} fresh items.`}
-              </p>
-              <div className="menu-state-actions">
-                {category !== 'all' && dietary !== 'all' && (
-                  <button type="button" onClick={() => setDietary('all')} className="counter-button">
-                    Show all {CATEGORY_META[category].shortLabel}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCategory('all');
-                    setDietary('all');
-                    setSearchQuery('');
-                  }}
-                  className="quiet-button"
-                >
-                  Reset filters
-                </button>
-              </div>
-            </div>
-          ) : displayMode === 'ledger' ? (
-            /* Printed rate card (direct net counter rates) */
-            <div className="rate-table">
-              <table>
-                <thead>
-                  <tr>
-                    <th scope="col">Item name</th>
-                    <th scope="col">Variant</th>
-                    <th scope="col" className="rate-cat">Category</th>
-                    <th scope="col" className="rate-num">Price (₹)</th>
-                    <th scope="col" className="rate-num">Order</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredProducts.flatMap((product) =>
-                    product.variants.map((variant) => {
-                      const soldOut =
-                        !product.isAvailable ||
-                        (variant.stockRemaining !== null && variant.stockRemaining <= 0);
-                      return (
-                        <tr key={variant.id}>
-                          <td>
-                            <button type="button" onClick={() => onSelectProduct(product)} className="rate-name">
-                              {product.name}
-                            </button>
-                            <span className="rate-diet">
-                              {product.isVegan
-                                ? 'Vegan'
-                                : product.isEgglessAvailable
-                                  ? 'Eggless'
-                                  : product.name.toLowerCase().includes('chicken')
-                                    ? 'Non-Veg'
-                                    : 'With Egg'}
-                            </span>
-                          </td>
-                          <td className="rate-variant">{variant.label}</td>
-                          <td className="rate-cat">{CATEGORY_META[product.category]?.shortLabel}</td>
-                          <td className="rate-num rate-price">{formatINR(variant.pricePaise)}</td>
-                          <td className="rate-num">
-                            <button
-                              type="button"
-                              disabled={soldOut}
-                              onClick={() => onQuickAdd(product, variant)}
-                              className="rate-add"
-                            >
-                              {soldOut ? 'Sold out' : 'Add'}
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <>
-              <div className="product-grid" key={`${category}-${dietary}-${sortMode}`}>
-                {visibleProducts.map((product, index) => (
-                  <ProductCard
-                    key={product.id}
-                    index={index}
-                    product={product}
-                    onSelect={onSelectProduct}
-                    onQuickAdd={onQuickAdd}
-                  />
-                ))}
-              </div>
-
-              {shouldPaginate && (
-                <div className="menu-more">
+        {promos.length > 0 && (
+          <section className="offers wrap" aria-label={t('Coupons', 'కూపన్లు')}>
+            {promos.map((promo) => {
+              const on = promoCode.toUpperCase() === promo.code.toUpperCase();
+              const amount = promo.type === 'PERCENT' ? `${promo.value}%` : formatINR(promo.value);
+              return (
+                <div key={promo.code} className="ticket">
                   <p>
-                    Showing {visibleProducts.length} of {filteredProducts.length} fresh bakes
+                    <strong className="nums">{t(`${amount} off`, `${amount} తగ్గింపు`)}</strong>
+                    <span className="nums">
+                      {t(`on orders of ${formatINR(promo.minSubtotalPaise)} or more`, `${formatINR(promo.minSubtotalPaise)} పైన ఆర్డర్లకు`)}
+                      {promo.maxDiscountPaise ? t(`, up to ${formatINR(promo.maxDiscountPaise)}`, `, గరిష్ఠంగా ${formatINR(promo.maxDiscountPaise)}`) : ''}
+                    </span>
                   </p>
-                  <div className="menu-state-actions">
-                    <button type="button" onClick={() => setShowAllInAllTab(true)} className="counter-button">
-                      Show all {filteredProducts.length} items
-                    </button>
-                    <button type="button" onClick={() => browse('ledger')} className="quiet-button">
-                      Open full rate card
-                    </button>
-                  </div>
+                  <button type="button" className="soft" aria-pressed={on} onClick={() => setPromoCode(on ? '' : promo.code)}>
+                    {on ? t('In your bag', 'బ్యాగ్‌లో ఉంది') : t(`Use ${promo.code}`, `${promo.code} వాడండి`)}
+                  </button>
                 </div>
-              )}
-            </>
+              );
+            })}
+          </section>
+        )}
+
+        {eggless.length > 3 &&
+          shelf(
+            'eggless',
+            t('No egg, all cake', 'ఎగ్ లేదు, రుచి ఫుల్'),
+            t('Every cake here is made without egg.', 'ఇక్కడి కేక్స్ అన్నీ ఎగ్ లేకుండా చేసినవే.'),
+            seeAll('cakes', 'See all eggless cakes', 'అన్ని ఎగ్‌లెస్ కేక్స్', 'eggless'),
+            <div className="tiles">
+              {tiles(pick(eggless, ['strawberry-eggless-cool-cake', 'eggless-chocolate-cake', 'green-apple-eggless-cool-cake', 'eggless-vanilla-cake'], 4))}
+            </div>
           )}
 
-          <p className="menu-caption">
-            <Info size={16} aria-hidden="true" />
-            <span>{SHOP_INFO.imageDisclaimer}</span>
-          </p>
-        </div>
-      </section>
+        {wholeCakes.length > 3 &&
+          shelf(
+            'cakes',
+            t(`A whole cake for ${formatINR(cheapest)}`, `${formatINR(cheapest)}కే ఫుల్ కేక్`),
+            t('Small birthdays and big cravings, sorted.', 'చిన్న పుట్టినరోజుకైనా, పెద్ద కోరికకైనా.'),
+            seeAll('cakes', `See all ${groups.cakes.length} cakes`, `అన్ని ${groups.cakes.length} కేక్స్`),
+            <div className="tiles">
+              {tiles(pick(wholeCakes.filter((p) => lowestPrice(p) === cheapest), ['mango-cake', 'chocolate-cake', 'kiwi-cake', 'orange-cake'], 4))}
+            </div>,
+            'cream'
+          )}
 
-      <section aria-label="Bakery services" className="service-strip">
-        <div className="bakery-width service-grid">
-          <p className="service-statement">Cool cakes, eggless cakes, hot puffs, biscuits and rusks.</p>
-          <dl>
-            <div>
-              <dt>Direct counter rates</dt>
-              <dd>Honest INR prices straight from our kitchen, with no extra charges.</dd>
-            </div>
-            <div>
-              <dt>100% eggless range</dt>
-              <dd>Dedicated eggless cool cakes, biscuits and veg puffs.</dd>
-            </div>
-            <div>
-              <dt>Chirala delivery and pickup</dt>
-              <dd>Muntha Vari Centre, Perala, Epurupalem and Vetapalem.</dd>
-            </div>
-          </dl>
+        {shelf(
+          'chai',
+          t('Something for the chai', 'చాయ్‌తో ఏదైనా కావాలా?'),
+          null,
+          <p className="shelf-more links">
+            {seeAll('biscuits', 'Biscuits', 'బిస్కెట్లు')}
+            {seeAll('breads', 'Breads and rusks', 'బ్రెడ్స్, రస్క్స్')}
+            {seeAll('snacks', 'Snacks', 'స్నాక్స్')}
+          </p>,
+          <div className="tiles bento">
+            {tiles(pick(chai, ['osmania-biscuits-250-grams', 'karachi-biscuits-250-grams', 'fruit-rusk-200-g', 'butter-biscuits-200-grams', 'samosa-chips-75-g', 'coconut-cookie-250-grams', 'vamu-rusk-200-grams'], 7), { sizes: '(min-width: 64rem) 420px, 92vw' })}
+          </div>
+        )}
+
+        <div className="wrap">
+          <details className="rates" onToggle={(event) => setRatesOpen(event.currentTarget.open)}>
+            <summary>{t(`Full price list, all ${products.length} bakes`, `పూర్తి ధరల పట్టిక, మొత్తం ${products.length}`)}</summary>
+            {ratesOpen && <RateCard products={products} lang={lang} grouped onSelect={onSelect} onQuickAdd={onQuickAdd} />}
+          </details>
         </div>
-      </section>
-      <BakeryDetails storeConfig={storeConfig} isTe={isTe} onOpenBulkInquiry={onOpenBulkInquiry} />
-    </main>
+      </div>
+
+      <BakeryDetails storeConfig={storeConfig} lang={lang} onOpenBulkInquiry={onOpenBulkInquiry} />
+    </>
   );
 }

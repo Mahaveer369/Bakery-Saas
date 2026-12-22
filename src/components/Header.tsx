@@ -1,94 +1,150 @@
-import { useRef } from 'react';
-import { Menu, Phone, ShoppingBag, X } from 'lucide-react';
-import { SHOP_INFO } from '../lib/pricing';
+import { useEffect, useRef, useState } from 'react';
+import { Menu, Phone, Search, ShoppingBag, X } from 'lucide-react';
+import type { Lang } from '../lib/display';
+import { formatINR, SHOP_INFO } from '../lib/pricing';
 
 export type AppView = 'storefront' | 'checkout' | 'track';
 
 interface HeaderProps {
   activeView: AppView;
+  pathname: string;
   cartItemCount: number;
+  bagTotalPaise: number;
+  lang: Lang;
+  query: string;
+  onQueryChange: (query: string) => void;
+  onLangChange: (lang: Lang) => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
   onOpenCart: () => void;
 }
 
-export function Header({ activeView, cartItemCount, onNavigate, onOpenCart }: HeaderProps) {
+export function Header({
+  activeView,
+  pathname,
+  cartItemCount,
+  bagTotalPaise,
+  lang,
+  query,
+  onQueryChange,
+  onLangChange,
+  onNavigate,
+  onOpenCart,
+}: HeaderProps) {
   const menu = useRef<HTMLElement>(null);
-  const navigate: HeaderProps['onNavigate'] = (view, sectionId) => {
+  const field = useRef<HTMLInputElement>(null);
+  const find = useRef<HTMLButtonElement>(null);
+  const [searching, setSearching] = useState(false);
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+
+  useEffect(() => {
+    if (searching) field.current?.focus();
+  }, [searching]);
+  useEffect(() => setSearching(false), [pathname]);
+
+  const go: HeaderProps['onNavigate'] = (view, sectionId) => {
     menu.current?.hidePopover?.();
+    setSearching(false);
     onNavigate(view, sectionId);
   };
-  const links = (
-    <>
-      <button type="button" onClick={() => navigate('storefront', 'menu')}>
-        Menu
+  const track = (
+    <button type="button" aria-current={activeView === 'track' ? 'page' : undefined} onClick={() => go('track')}>
+      {t('Track order', 'ఆర్డర్ ట్రాక్')}
+    </button>
+  );
+  const visit = (
+    <button type="button" onClick={() => go('storefront', 'craft')}>
+      {t('Visit us', 'మా షాప్')}
+    </button>
+  );
+  const language = (
+    <button type="button" lang={lang === 'te' ? 'en' : 'te'} onClick={() => onLangChange(lang === 'te' ? 'en' : 'te')}>
+      {lang === 'te' ? 'English' : 'తెలుగు'}
+    </button>
+  );
+
+  return (
+    <header className="bar" data-searching={searching || undefined}>
+      <a
+        href="/"
+        className="shop-name"
+        onClick={(event) => {
+          event.preventDefault();
+          onQueryChange('');
+          go('storefront');
+        }}
+      >
+        {SHOP_INFO.name}
+      </a>
+      <form
+        role="search"
+        className="bar-search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          field.current?.blur();
+        }}
+      >
+        <Search size={20} aria-hidden="true" />
+        <input
+          ref={field}
+          type="search"
+          enterKeyHint="search"
+          aria-label={t('Search the menu', 'మెనూలో వెతకండి')}
+          placeholder={t('Search cakes, puffs, biscuits', 'కేక్స్, పఫ్స్, బిస్కెట్లు')}
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+        />
+        <button
+          type="button"
+          className="bar-close"
+          data-show={query !== '' || undefined}
+          aria-label={t('Close search', 'వెతకడం ఆపండి')}
+          onClick={() => {
+            onQueryChange('');
+            setSearching(false);
+            // Phones go back to the search button, wide screens to the field that is always there.
+            find.current?.focus();
+            if (document.activeElement !== find.current) field.current?.focus();
+          }}
+        >
+          <X size={20} aria-hidden="true" />
+        </button>
+      </form>
+      <nav aria-label="Primary" className="bar-links">
+        {visit}
+        {track}
+        {language}
+      </nav>
+      <button ref={find} type="button" className="bar-icon bar-find" aria-label={t('Search the menu', 'మెనూలో వెతకండి')} onClick={() => setSearching(true)}>
+        <Search size={22} aria-hidden="true" />
       </button>
-      <button type="button" onClick={() => navigate('storefront', 'craft')}>
-        Visit bakery
+      <button type="button" className="bar-icon bar-more" popoverTarget="shop-links" aria-label={t('More', 'మరిన్ని')}>
+        <Menu size={22} aria-hidden="true" />
       </button>
+      <nav ref={menu} id="shop-links" popover="auto" aria-label="More links">
+        {track}
+        {visit}
+        {language}
+        <a href={`tel:+91${SHOP_INFO.phoneRaw}`}>
+          <Phone size={18} aria-hidden="true" />
+          <span className="nums">{SHOP_INFO.phone}</span>
+        </a>
+      </nav>
       <button
         type="button"
-        aria-current={activeView === 'track' ? 'page' : undefined}
-        onClick={() => navigate('track')}
+        className="bar-bag"
+        data-bag
+        data-full={cartItemCount > 0 || undefined}
+        onClick={onOpenCart}
+        aria-label={cartItemCount ? `Open bag, ${cartItemCount} items, ${formatINR(bagTotalPaise)}` : 'Open bag, empty'}
       >
-        Track order
+        <ShoppingBag size={20} aria-hidden="true" />
+        <span className="bar-bag-word">{cartItemCount ? formatINR(bagTotalPaise) : t('Bag', 'బ్యాగ్')}</span>
+        {cartItemCount > 0 && (
+          <span key={cartItemCount} className="bar-count nums">
+            {cartItemCount}
+          </span>
+        )}
       </button>
-    </>
-  );
-  const phone = (
-    <a href={`tel:+91${SHOP_INFO.phoneRaw}`} aria-label={`Call ${SHOP_INFO.name} at ${SHOP_INFO.phone}`}>
-      <Phone size={17} aria-hidden="true" />
-      <span>{SHOP_INFO.phone}</span>
-    </a>
-  );
-  return (
-    <header className="shop-header">
-      <div className="bakery-width shop-nav">
-        <nav aria-label="Primary navigation" className="wide-nav">
-          {links}
-        </nav>
-        <button
-          className="nav-toggle"
-          type="button"
-          popoverTarget="shop-links"
-          aria-label="Toggle navigation"
-        >
-          <Menu size={23} aria-hidden="true" />
-          <X size={23} aria-hidden="true" />
-        </button>
-        <nav ref={menu} id="shop-links" popover="auto" aria-label="Mobile navigation">
-          {links}
-          {phone}
-        </nav>
-        <button type="button" className="shop-name" onClick={() => navigate('storefront')}>
-          <svg
-            viewBox="0 0 48 48"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M5 23 29 13Q41 16 43 25L42 40H6ZM6 24l37 1M6 33l36 1M6 26q5 8 10 0 5 8 10 0 5 8 10 0 4 7 7 0" />
-            <circle cx="24" cy="14" r="5" fill="var(--color-petal)" />
-            <path d="M24 10q0-6 7-7" />
-          </svg>
-          {SHOP_INFO.name}
-        </button>
-        <div className="nav-actions">
-          {phone}
-          <button
-            type="button"
-            className="bag-button"
-            onClick={onOpenCart}
-            aria-label={`Open shopping bag, ${cartItemCount} items`}
-          >
-            <ShoppingBag size={20} aria-hidden="true" />
-            <span>Bag</span>
-            <span key={cartItemCount} className="bag-count" aria-live="polite">{cartItemCount}</span>
-          </button>
-        </div>
-      </div>
     </header>
   );
 }

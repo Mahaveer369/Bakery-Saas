@@ -193,7 +193,8 @@ export function sanitizeInscription(raw: string | undefined | null): string {
   if (!raw) return '';
   return raw
     .replace(/[\r\n\t]+/g, ' ')
-    .replace(/[^\p{L}\p{N}\s.,!?&'’\-heart♥★]/gu, '')
+    // \p{M} and the joiners keep Telugu vowel signs, so a name typed in Telugu survives whole.
+    .replace(/[^\p{L}\p{M}\p{N}\u200C\u200D\s.,!?&'’\-♥★]/gu, '')
     .trim()
     .slice(0, MAX_INSCRIPTION_LENGTH);
 }
@@ -330,6 +331,11 @@ const SLOT_WINDOWS = [
   { startHour: 16, label: '4:00 PM – 6:00 PM' },
   { startHour: 19, label: '7:00 PM – 9:00 PM' },
 ];
+
+/** Latest hour (24h clock) an order can be placed and still get the last slot of the same day. */
+export function lastSameDayOrderHour(leadTimeHours: number): number {
+  return SLOT_WINDOWS[SLOT_WINDOWS.length - 1].startHour - Math.max(2, Math.ceil(leadTimeHours));
+}
 
 export function getAvailableDeliverySlots(
   maxLeadTimeHours: number,

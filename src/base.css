@@ -1,106 +1,229 @@
-html, body { overflow-x: clip; }
+/* Everything below is scoped to .shop, so the kitchen console at /adminmama keeps its own look. */
+html:has(.shop), body:has(.shop) { overflow-x: clip; }
 html:has(.shop) {
   background: var(--color-whip);
-  scrollbar-color: var(--color-muted) var(--color-whip);
-  scroll-padding-top: var(--nav-height);
+  scroll-behavior: auto;
+  scroll-padding-top: calc(var(--bar) + var(--bar-top) + 20px);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
 html:has(.shop dialog[open]) { overflow-y: hidden; }
+body:has(.shop) { margin: 0; }
+.shop, .shop *, .shop *::before, .shop *::after { box-sizing: border-box; }
 .shop {
-  font-family: var(--font-body);
-  line-height: 1.5;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+  font: 500 var(--text-md) / 1.5 var(--font-round);
   font-synthesis: none;
-  caret-color: var(--color-berry);
-  accent-color: var(--color-ink);
+  color: var(--color-ink);
+  background: var(--color-whip);
+  caret-color: var(--color-strawberry);
+  accent-color: var(--color-strawberry);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
-.shop ::selection { background: var(--color-ink); color: var(--color-whip); }
-.shop :is(h1, h2, h3, .font-bake) {
-  font-family: var(--font-bake);
-  letter-spacing: var(--tracking-display);
-  font-variation-settings: "SOFT" 55, "WONK" 1;
+.shop > main { flex: 1 0 auto; }
+.shop ::selection { background: var(--color-petal); color: var(--color-ink); }
+.shop :where(h1, h2, h3, h4, p, ul, ol, dl, dd, figure, fieldset, legend, table) { margin: 0; padding: 0; }
+.shop :where(ul, ol) { list-style: none; }
+.shop :where(fieldset) { border: 0; min-width: 0; }
+.shop :where(img, svg) { display: block; max-width: 100%; }
+.shop :where(img) { height: auto; }
+.shop :is(h1, h2, h3) {
+  font-family: var(--font-round);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -.028em;
   min-width: 0;
   overflow-wrap: break-word;
   text-wrap: balance;
 }
-.shop :where(h1, h2, h3) { font-weight: 600; line-height: 1.05; }
-.shop p { text-wrap: pretty; }
-.shop :is(button:not(:disabled), summary, select) { cursor: pointer; }
-.shop :is(button, a, summary) {
-  transition: color var(--dur-micro), background-color var(--dur-micro), border-color var(--dur-micro),
-    transform var(--dur-micro) var(--ease-cut);
-}
-.shop :is(button, a, input, select, textarea, summary):focus-visible {
+.shop :where(h1) { font-size: var(--text-display); }
+.shop :where(h2) { font-size: var(--text-section); }
+.shop :where(h3) { font-size: var(--text-title); letter-spacing: -.015em; line-height: 1.2; }
+.shop :where(p) { text-wrap: pretty; }
+.shop :where(small) { font-size: var(--text-sm); }
+.shop :where(a) { color: inherit; text-decoration: none; }
+.shop :where(button, input, select, textarea) { font: inherit; letter-spacing: inherit; color: inherit; margin: 0; }
+.shop :where(button) { padding: 0; border: 0; background: none; text-align: inherit; }
+.shop :is(button, a, summary, label, select, input, textarea) { touch-action: manipulation; }
+.shop :is(button, summary, .pill, .tab) { -webkit-user-select: none; user-select: none; }
+.shop :is(button:not(:disabled), summary, select, label[for]) { cursor: pointer; }
+.shop button:disabled { cursor: not-allowed; }
+.shop :is(button, a, summary, input, select, textarea):focus-visible {
   outline: 3px solid var(--color-focus);
   outline-offset: 3px;
 }
-.shop :disabled { cursor: not-allowed; opacity: .62; }
-.shop button:active:not(:disabled) { transform: scale(.97); }
-.shop :is(input:not([type="radio"], [type="checkbox"]), select, textarea) {
-  font-size: 1rem;
-  border-color: var(--color-muted);
+.shop [hidden] { display: none !important; }
+.shop :is(.sums, .ratecard, .step, .bar-count, .visit-delivery) .nums, .shop .nums.bar-count { font-variant-numeric: tabular-nums; }
+.shop .sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
-.shop :is(input, textarea)::placeholder { color: var(--color-muted); }
-.shop dialog {
+.wrap {
   width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
-  color: inherit;
-}
-.shop dialog::backdrop { background: transparent; }
-.bakery-width {
-  width: calc(100% - 2 * var(--gutter));
   max-width: var(--container);
   margin-inline: auto;
+  padding-inline: var(--gutter);
 }
-.shop :is(.counter-button, .add-button, .rate-add) {
+.lead { font-size: var(--text-lead); line-height: 1.4; }
+.quiet { color: var(--color-muted); }
+
+/* One filled button for buying, one soft button for everything else. */
+.buy, .soft {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-xs);
+  gap: 10px;
   min-height: var(--control);
   padding: var(--space-xs) var(--space-lg);
-  font-weight: 600;
-  color: var(--color-whip);
-  background: var(--color-ink);
-  border: 1px solid var(--color-ink);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  font-weight: 700;
+  line-height: 1.1;
   white-space: nowrap;
+  text-align: center;
+  transition: transform var(--dur-press) var(--ease-soft), background-color var(--dur-ui) var(--ease-soft);
 }
-.shop :is(.counter-button, .add-button, .rate-add):hover:not(:disabled) {
-  background: var(--color-berry);
-  border-color: var(--color-berry);
+.shop .buy { font-size: var(--text-buy); color: var(--color-cream); background: var(--color-strawberry); }
+.shop .soft { color: var(--color-ink); background: var(--color-petal); }
+.shop :is(.buy, .soft):active:not(:disabled) { transform: scale(.965); }
+/* Tapped before the script arrived: it breathes until App.tsx carries the tap out. */
+.shop button[aria-busy="true"] { animation: waiting 600ms var(--ease-turn) infinite alternate; }
+@keyframes waiting { to { opacity: .55; } }
+.shop .buy:disabled { color: var(--color-ink); background: var(--color-line); }
+.shop .soft:disabled { color: var(--color-muted); background: var(--color-line); }
+.shop .soft.on-petal { background: var(--color-cream); }
+@media (hover: hover) and (pointer: fine) {
+  .shop .buy:hover:not(:disabled) { background: var(--color-pressed); }
+  .shop .soft:hover:not(:disabled) { background: color-mix(in srgb, var(--color-petal) 82%, var(--color-rose)); }
+  .shop .soft.on-petal:hover:not(:disabled) { background: var(--color-whip); }
 }
-.shop .quiet-button {
+.link {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--space-xs);
-  min-height: var(--control);
-  padding: var(--space-xs) var(--space-lg);
-  font-weight: 600;
-  color: var(--color-ink);
-  background: transparent;
-  border: 1px solid var(--color-ink);
-  border-radius: 999px;
-  white-space: nowrap;
-}
-.shop .quiet-button:hover:not(:disabled) { background: var(--color-petal); }
-.shop .text-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-xs);
+  gap: 6px;
   min-height: 44px;
-  font-weight: 600;
-  white-space: nowrap;
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: var(--color-rose);
+  text-decoration-thickness: 2px;
+  text-underline-offset: .28em;
 }
-.shop .text-link:hover, .shop a:hover { text-decoration: underline; text-underline-offset: .2em; }
+
+/* The poster's pill: a round swatch, then a label. Flavours, sizes and filters all use it. */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 48px;
+  padding: var(--space-2xs) var(--space-ml) var(--space-2xs) var(--space-2xs);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-cream) 58%, transparent);
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background-color var(--dur-ui) var(--ease-soft), transform var(--dur-press) var(--ease-soft);
+}
+.pill:active:not(:disabled) { transform: scale(.97); }
+.pill[aria-pressed="true"], .pill[aria-checked="true"], .pill[aria-current] { background: var(--color-cream); }
+.pill:disabled { color: var(--color-muted); background: var(--color-line); text-decoration: line-through; }
+.pill .swatch {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 2.5px solid var(--color-cream);
+  background: var(--color-petal);
+  overflow: hidden;
+}
+.pill .swatch img { width: 100%; height: 100%; object-fit: cover; }
+
+/* Text fields */
+.field { display: grid; gap: 6px; min-width: 0; }
+.field > label, .field > .label { font-weight: 650; }
+.field :is(input, select, textarea), .shop input.bare {
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-sm) var(--space-md);
+  font-size: 1.0625rem;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-field);
+  background: var(--color-cream);
+  appearance: none;
+}
+.field select {
+  padding-right: 40px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' fill='none' stroke='%23780F3A' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 2 5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 16px center;
+}
+.field textarea { min-height: 104px; resize: vertical; line-height: 1.45; }
+.field :is(input, select, textarea):focus-visible, .shop input.bare:focus-visible {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 0;
+  border-color: transparent;
+}
+.shop ::placeholder { color: var(--color-muted); opacity: 1; }
+.note-bad { display: block; font-weight: 650; }
+.alert {
+  padding: 14px 18px;
+  border-radius: var(--radius-field);
+  background: var(--color-petal);
+  font-weight: 600;
+}
+
+/* Two or three choices in one track */
+.choice {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-2xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-cream) 58%, transparent);
+}
+.choice > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: var(--space-2xs) 14px;
+  border-radius: var(--radius-pill);
+  font-weight: 650;
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+  transition: background-color var(--dur-ui) var(--ease-soft), transform var(--dur-press) var(--ease-soft);
+}
+.choice > button:active:not(:disabled) { transform: scale(.97); }
+.choice > button[aria-pressed="true"] { background: var(--color-cream); }
+.shop .choice > button:disabled { color: var(--color-muted); background: none; text-decoration: line-through; }
+
+/* The square food mark every Indian shopper looks for */
+.mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--mark, var(--color-egg));
+  border-radius: 4px;
+  background: var(--color-cream);
+}
+.mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--mark, var(--color-egg)); }
+.mark[data-veg="true"] { --mark: var(--color-veg); }
 
 @media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .animate-fade-up, .shop *, .shop *::before, .shop *::after {
+  .shop *, .shop *::before, .shop *::after {
+    animation-duration: .01ms !important;
+    animation-delay: 0s !important;
+    transition-duration: .01ms !important;
     scroll-behavior: auto !important;
-    animation: none !important;
-    transition: none !important;
   }
 }

@@ -1,396 +1,178 @@
-import { openSheet } from './openSheet';
-import { useEffect, useState } from 'react';
-import { Clock, Minus, Plus, X } from 'lucide-react';
-import {
-  CATEGORY_META,
-  formatINR,
-  MAX_INSCRIPTION_LENGTH,
-  MAX_LINE_QUANTITY,
-  SHOP_INFO,
-} from '../lib/pricing';
-import { counterImage } from '../lib/counterImages';
-import type { Product } from '../lib/types';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { useSheet } from './openSheet';
+import { Stepper } from './Stepper';
+import { bakePhoto } from '../lib/counterImages';
+import { dietOf, displayName, firstInStock, isVariantInStock, type Lang, sizeLabel, takesInscription } from '../lib/display';
+import { growInto } from '../lib/motion';
+import { formatINR, MAX_INSCRIPTION_LENGTH, MAX_LINE_QUANTITY, SHOP_INFO } from '../lib/pricing';
+import type { Product, ProductVariant } from '../lib/types';
 
-interface ProductCustomizerModalProps {
+interface ProductSheetProps {
   product: Product | null;
+  /** The picture that was tapped; it grows into the sheet. */
+  origin: HTMLImageElement | null;
+  lang: Lang;
   onClose: () => void;
-  onAddToBag: (payload: {
-    productId: string;
-    productSlug: string;
-    productName: string;
-    category: Product['category'];
-    imageUrl: string;
-    variantId: string;
-    variantLabel: string;
-    unitPricePaise: number;
-    taxRateBps: number;
-    quantity: number;
-    isEggless: boolean;
-    customMessage: string;
-    leadTimeHours: number;
-    stockRemaining: number | null;
-  }) => void;
+  onAdd: (product: Product, variant: ProductVariant, quantity: number, isEggless: boolean, message: string) => void;
 }
 
-export function ProductCustomizerModal({
+export function ProductSheet({ product, origin, lang, onClose, onAdd }: ProductSheetProps) {
+  const sheet = useSheet(product !== null, onClose);
+  // Keep the last bake on screen while the sheet slides away.
+  const [shown, setShown] = useState<Product | null>(null);
+  if (product && product !== shown) setShown(product);
+  if (!shown) return null;
+  return (
+    <dialog {...sheet} className="sheet product" aria-labelledby="product-title">
+      <ProductForm key={shown.id} product={shown} origin={origin} host={sheet.ref} lang={lang} onClose={onClose} onAdd={onAdd} />
+    </dialog>
+  );
+}
+
+const WORDS = ['Happy Birthday', 'Happy Anniversary', 'Congratulations'];
+
+function ProductForm({
   product,
+  origin,
+  host,
+  lang,
   onClose,
-  onAddToBag,
-}: ProductCustomizerModalProps) {
-  const [selectedVariantId, setSelectedVariantId] = useState<string>('');
-  const [isEggless, setIsEggless] = useState<boolean>(true);
-  const [customMessage, setCustomMessage] = useState<string>('');
-  const [quantity, setQuantity] = useState<number>(1);
-  const [imgFailed, setImgFailed] = useState<boolean>(false);
+  onAdd,
+}: Omit<ProductSheetProps, 'product'> & { product: Product; host: React.RefObject<HTMLDialogElement | null> }) {
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const picture = useRef<HTMLImageElement>(null);
+  const [variantId, setVariantId] = useState(() => (firstInStock(product) ?? product.variants[0])?.id ?? '');
+  const [eggless, setEggless] = useState(product.isVegan || product.isEgglessAvailable);
+  const [message, setMessage] = useState('');
+  const [quantity, setQuantity] = useState(1);
 
-  useEffect(() => {
-    if (!product) return;
-    const firstAvailable =
-      product.variants.find((v) => v.stockRemaining === null || v.stockRemaining > 0) ??
-      product.variants[0];
-    setSelectedVariantId(firstAvailable?.id ?? '');
-    setIsEggless(product.isVegan || product.isEgglessAvailable);
-    setCustomMessage('');
-    setQuantity(1);
-    setImgFailed(false);
-  }, [product?.id]);
+  useLayoutEffect(() => {
+    // The dialog opens in its parent's layout effect, one step after this one.
+    const frame = requestAnimationFrame(() => growInto(origin, picture.current, host.current));
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  if (!product) return null;
-
-  const selectedVariant =
-    product.variants.find((v) => v.id === selectedVariantId) ?? product.variants[0];
-
-  const stockCap =
-    selectedVariant && selectedVariant.stockRemaining !== null
-      ? selectedVariant.stockRemaining
-      : MAX_LINE_QUANTITY;
-
-  const isUnavailable = !product.isAvailable || !selectedVariant || stockCap <= 0;
-  const supportsInscription =
-    product.category === 'cool_cakes' || product.category === 'cakes';
-
-  const unitPricePaise = selectedVariant?.pricePaise ?? 0;
-  const lineTotalPaise = unitPricePaise * quantity;
-
-  const handleConfirm = () => {
-    if (isUnavailable || !selectedVariant) return;
-    onAddToBag({
-      productId: product.id,
-      productSlug: product.slug,
-      productName: product.name,
-      category: product.category,
-      imageUrl: product.imageUrl,
-      variantId: selectedVariant.id,
-      variantLabel: selectedVariant.label,
-      unitPricePaise: selectedVariant.pricePaise,
-      taxRateBps: 0,
-      quantity,
-      isEggless: product.isVegan ? true : isEggless,
-      customMessage: supportsInscription ? customMessage : '',
-      leadTimeHours: product.leadTimeHours,
-      stockRemaining: selectedVariant.stockRemaining,
-    });
-    onClose();
-  };
+  const name = displayName(product.name);
+  const diet = dietOf(product);
+  const photo = bakePhoto(product);
+  const variant = product.variants.find((v) => v.id === variantId) ?? product.variants[0];
+  const inStock = Boolean(variant && isVariantInStock(product, variant));
+  const cap = Math.min(MAX_LINE_QUANTITY, variant?.stockRemaining ?? MAX_LINE_QUANTITY);
+  const canWrite = takesInscription(product);
+  const canChooseEgg = canWrite && product.isEgglessAvailable && !product.isVegan && !/eggless/i.test(product.name);
 
   return (
-    <dialog
-      ref={openSheet}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}
-      aria-labelledby="customizer-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="sheet-panel relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl bg-whip shadow-2xl sm:rounded-lg md:grid md:max-h-[90dvh] md:grid-cols-12">
-        {/* Mobile bottom-sheet grab handle */}
-        <div className="flex justify-center pt-2.5 pb-1 md:hidden" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-ink/20" />
+    <>
+      <button type="button" className="sheet-close" aria-label={t('Close', 'మూసివేయి')} onClick={onClose}>
+        <X size={22} aria-hidden="true" />
+      </button>
+      <div className="sheet-scroll">
+        <div className="product-pic">
+          {photo && <img ref={picture} {...photo} sizes="(min-width: 64rem) 440px, 100vw" alt="" width="640" height="640" referrerPolicy="no-referrer" />}
         </div>
+        <div className="product-text">
+          <h2 id="product-title">{name}</h2>
+          <p className="product-diet">
+            <span className="mark" data-veg={diet.veg} aria-hidden="true" />
+            {t(diet.label, diet.te)}
+          </p>
+          <p>{product.description}</p>
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close product customizer"
-          className="absolute right-3 top-3 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-whip/95 text-ink shadow-md transition-colors hover:bg-ink hover:text-whip sm:right-4 sm:top-4 sm:h-10 sm:w-10 cursor-pointer"
-        >
-          <X className="h-5 w-5" aria-hidden="true" />
-        </button>
-
-        {/* Scrollable body on mobile; split columns on md+ */}
-        <div className="sheet-scroll flex-1 overflow-y-auto md:contents">
-          {/* Left: realistic food photography + illustration caption */}
-          <div className="relative bg-blush md:col-span-5">
-            {!imgFailed ? (
-              <img
-                src={counterImage(product)}
-                alt={product.name}
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onError={() => setImgFailed(true)}
-                className="h-48 w-full object-cover sm:h-64 md:h-full"
-              />
-            ) : (
-              <div className="flex h-44 items-center justify-center p-6 text-center md:h-full">
-                <span className="font-bake text-xl text-ink">{product.name}</span>
-              </div>
-            )}
-            <p className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/80 to-transparent px-4 pt-8 pb-2.5 text-xs leading-snug text-whip/90">
-              {SHOP_INFO.imageDisclaimer}
-            </p>
-          </div>
-
-          {/* Right: Contiguous Purchase Module */}
-          <div className="flex flex-col p-4 pb-5 sm:p-8 md:col-span-7 md:overflow-y-auto">
-            <div className="pr-8 md:pr-10">
-              <p className="sheet-meta">
-                {[
-                  CATEGORY_META[product.category]?.label,
-                  product.isVegan
-                    ? '100% Plant-Based'
-                    : product.isEgglessAvailable
-                      ? 'Eggless Available'
-                      : product.name.toLowerCase().includes('chicken')
-                        ? 'Non-Veg'
-                        : 'With Egg',
-                ]
-                  .filter(Boolean)
-                  .map((part) => (
-                    <span key={part}>{part}</span>
-                  ))}
-              </p>
-              {product.tastingNotes && (
-                <p className="sheet-notes">
-                  {product.tastingNotes.split('·').map((note) => (
-                    <span key={note}>{note.trim()}</span>
-                  ))}
-                </p>
-              )}
-              <h2
-                id="customizer-title"
-                className="mt-1.5 font-bake text-2xl font-semibold text-ink sm:mt-2 sm:text-3xl"
-              >
-                {product.name}
-              </h2>
-              <p className="mt-2 text-sm leading-relaxed text-muted">{product.description}</p>
-            </div>
-
-            {/* Lead-time notice */}
-            <div className="mt-4 flex items-start gap-2.5 border-y border-ink/10 py-2.5 text-xs text-muted sm:mt-5 sm:py-3">
-              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
-              <span>
-                {product.leadTimeHours >= 24
-                  ? `Handcrafted to order: requires at least ${product.leadTimeHours} hours notice before your delivery or pickup slot.`
-                  : `Baked fresh daily in small batches, eligible for same-day slots (${product.leadTimeHours}h prep).`}
-              </span>
-            </div>
-
-            {/* Variant Selector (2-column side-by-side even on mobile) */}
-            <fieldset className="mt-4 sm:mt-5">
-              <legend className="text-sm font-semibold text-ink">
-                Choose Size / Pack
-              </legend>
-              <div
-                className={`mt-2 grid gap-2 sm:mt-2.5 sm:gap-2.5 ${
-                  product.variants.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
-                }`}
-              >
-                {product.variants.map((variant) => {
-                  const variantOut = variant.stockRemaining !== null && variant.stockRemaining <= 0;
-                  const isSelected = selectedVariant?.id === variant.id;
-                  return (
-                    <button
-                      key={variant.id}
-                      type="button"
-                      disabled={variantOut}
-                      onClick={() => {
-                        setSelectedVariantId(variant.id);
-                        setQuantity(1);
-                      }}
-                      className={`flex min-h-[54px] flex-col justify-center rounded-xl border p-3 text-left transition-colors duration-150 sm:p-3.5 ${
-                        variantOut
-                          ? 'border-ink/10 bg-blush/60 opacity-55 cursor-not-allowed'
-                          : isSelected
-                            ? 'border-ink bg-petal/45 ring-1 ring-ink cursor-pointer'
-                            : 'border-ink/15 bg-paper hover:border-ink/40 cursor-pointer'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-ink sm:text-sm">
-                          {variant.label}
-                        </span>
-                        <span className="text-sm font-bold text-ink tabular-nums">
-                          {formatINR(variant.pricePaise)}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-xs text-muted">
-                        {variantOut
-                          ? 'Sold out today'
-                          : variant.stockRemaining !== null
-                            ? `${variant.stockRemaining} left today`
-                            : 'Freshly prepared'}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </fieldset>
-
-            {/* Dietary Preparation Toggle (for cakes where both eggless & classic apply) */}
-            {product.isEgglessAvailable && !product.isVegan && supportsInscription && !product.name.toLowerCase().includes('eggless') && (
-              <fieldset className="mt-4 sm:mt-5">
-                <legend className="text-sm font-semibold text-ink">
-                  Preparation Style
-                </legend>
-                <div className="mt-2 grid grid-cols-2 rounded-xl border border-ink/15 bg-paper p-1 sm:inline-grid sm:rounded-lg">
+          <fieldset>
+            <legend>{product.variants.length > 1 ? t('How big?', 'ఎంత సైజు?') : t('Size', 'సైజు')}</legend>
+            <div className="sizes">
+              {product.variants.map((v) => {
+                const available = isVariantInStock(product, v);
+                return (
                   <button
+                    key={v.id}
                     type="button"
-                    onClick={() => setIsEggless(true)}
-                    className={`min-h-[38px] rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap sm:min-h-0 sm:rounded-md ${
-                      isEggless
-                        ? 'bg-ink text-whip'
-                        : 'text-muted hover:text-ink'
-                    }`}
+                    aria-pressed={v.id === variant?.id}
+                    disabled={!available}
+                    onClick={() => {
+                      setVariantId(v.id);
+                      setQuantity((n) => Math.min(n, v.stockRemaining ?? MAX_LINE_QUANTITY));
+                    }}
                   >
-                    Eggless
+                    <span>{sizeLabel(v.label)}</span>
+                    <strong className="nums">{formatINR(v.pricePaise)}</strong>
+                    {!available ? (
+                      <small>{t('Sold out today', 'ఈరోజు అయిపోయింది')}</small>
+                    ) : (
+                      v.stockRemaining !== null && <small className="nums">{t(`${v.stockRemaining} left today`, `ఈరోజు ${v.stockRemaining} మాత్రమే`)}</small>
+                    )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsEggless(false)}
-                    className={`min-h-[38px] rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap sm:min-h-0 sm:rounded-md ${
-                      !isEggless
-                        ? 'bg-ink text-whip'
-                        : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    Classic (With Egg)
-                  </button>
-                </div>
-              </fieldset>
-            )}
+                );
+              })}
+            </div>
+          </fieldset>
 
-            {/* Optional Cake Plaque Inscription (16px on mobile prevents iOS Safari zoom) */}
-            {supportsInscription && (
-              <div className="mt-4 sm:mt-5">
-                <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="cake-inscription"
-                    className="text-sm font-semibold text-ink"
-                  >
-                    Chocolate Plaque Inscription (Optional)
-                  </label>
-                  <span className="text-xs text-muted tabular-nums">
-                    {customMessage.length}/{MAX_INSCRIPTION_LENGTH}
-                  </span>
-                </div>
-                <input
-                  id="cake-inscription"
-                  type="text"
-                  maxLength={MAX_INSCRIPTION_LENGTH}
-                  value={customMessage}
-                  onChange={(e) => setCustomMessage(e.target.value)}
-                  placeholder="e.g., Happy Birthday Meera"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink placeholder:text-muted/60 focus:border-berry focus:outline-none sm:rounded-lg sm:text-sm"
-                />
-              </div>
-            )}
-
-            {/* Desktop inline Quantity + Add CTA (md+) */}
-            <div className="mt-auto hidden items-center gap-3 pt-6 md:flex">
-              <div className="inline-flex h-11 items-center overflow-hidden rounded-lg border border-ink/20 bg-paper">
-                <button
-                  type="button"
-                  aria-label="Decrease quantity"
-                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="flex h-full w-10 items-center justify-center text-ink hover:bg-blush cursor-pointer"
-                >
-                  <Minus className="h-4 w-4" aria-hidden="true" />
-                </button>
-                <span className="w-10 text-center text-sm font-semibold text-ink tabular-nums">
-                  {quantity}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Increase quantity"
-                  onClick={() => setQuantity((q) => Math.min(stockCap, MAX_LINE_QUANTITY, q + 1))}
-                  className="flex h-full w-10 items-center justify-center text-ink hover:bg-blush cursor-pointer"
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                disabled={isUnavailable}
-                onClick={handleConfirm}
-                className={`sheet-cta h-12 flex-1 rounded-full px-6 text-base font-semibold transition-colors duration-150 whitespace-nowrap ${
-                  isUnavailable
-                    ? 'bg-ink/20 text-muted cursor-not-allowed'
-                    : 'bg-ink text-whip hover:bg-berry active:scale-[0.99] cursor-pointer'
-                }`}
-              >
-                {isUnavailable ? (
-                  'Sold out today'
-                ) : (
-                  <>
-                    <span>Add to bag</span>
-                    <span className="cut-rate">{formatINR(lineTotalPaise)}</span>
-                  </>
-                )}
+          {canChooseEgg && (
+            <div className="choice" role="group" aria-label={t('Egg or eggless', 'ఎగ్ లేదా ఎగ్‌లెస్')}>
+              <button type="button" aria-pressed={eggless} onClick={() => setEggless(true)}>
+                {t('Eggless', 'ఎగ్‌లెస్')}
+              </button>
+              <button type="button" aria-pressed={!eggless} onClick={() => setEggless(false)}>
+                {t('With egg', 'ఎగ్‌తో')}
               </button>
             </div>
-          </div>
-        </div>
+          )}
 
-        {/* Sticky Thumb-Zone Action Bar on Mobile (< md): always reachable without scrolling */}
-        <div
-          className="flex items-center gap-2.5 border-t border-ink/10 bg-whip px-4 py-3 md:hidden"
-          style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))' }}
-        >
-          <div className="inline-flex h-12 shrink-0 items-center overflow-hidden rounded-xl border border-ink/20 bg-paper">
-            <button
-              type="button"
-              aria-label="Decrease quantity"
-              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-              className="flex h-full w-11 items-center justify-center text-ink active:bg-blush cursor-pointer"
-            >
-              <Minus className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <span className="w-8 text-center text-sm font-bold text-ink tabular-nums">
-              {quantity}
-            </span>
-            <button
-              type="button"
-              aria-label="Increase quantity"
-              onClick={() => setQuantity((q) => Math.min(stockCap, MAX_LINE_QUANTITY, q + 1))}
-              className="flex h-full w-11 items-center justify-center text-ink active:bg-blush cursor-pointer"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
+          {canWrite && (
+            <div className="field">
+              <label htmlFor="cake-words">{t('Write on the cake, free', 'కేక్ మీద ఏం రాయాలి? ఉచితం')}</label>
+              <input
+                id="cake-words"
+                value={message}
+                maxLength={MAX_INSCRIPTION_LENGTH}
+                placeholder="Happy Birthday Meera"
+                autoComplete="off"
+                enterKeyHint="done"
+                onChange={(event) => setMessage(event.target.value)}
+              />
+              <div className="words">
+                {WORDS.map((words) => (
+                  <button key={words} type="button" onClick={() => setMessage(`${words} `)}>
+                    {words}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
-          <button
-            type="button"
-            disabled={isUnavailable}
-            onClick={handleConfirm}
-            className={`sheet-cta h-12 flex-1 rounded-full px-4 text-base font-semibold transition-colors duration-150 whitespace-nowrap ${
-              isUnavailable
-                ? 'bg-ink/20 text-muted cursor-not-allowed'
-                : 'bg-ink text-whip hover:bg-berry active:scale-[0.98] cursor-pointer'
-            }`}
-          >
-            {isUnavailable ? (
-              'Sold out today'
-            ) : (
-              <>
-                <span>Add to bag</span>
-                <span className="cut-rate">{formatINR(lineTotalPaise)}</span>
-              </>
-            )}
-          </button>
+          <p className="quiet">
+            {product.leadTimeHours >= 24
+              ? t(`Needs ${product.leadTimeHours} hours’ notice.`, `${product.leadTimeHours} గంటల ముందు చెప్పాలి.`)
+              : t(`Takes ${product.leadTimeHours} ${product.leadTimeHours === 1 ? 'hour' : 'hours'} to make.`, `తయారు చేయడానికి ${product.leadTimeHours} ${product.leadTimeHours === 1 ? 'గంట' : 'గంటలు'} పడుతుంది.`)}{' '}
+            {SHOP_INFO.imageDisclaimer}
+          </p>
         </div>
       </div>
-    </dialog>
+      <div className="sheet-foot">
+        <Stepper
+          name={name}
+          quantity={quantity}
+          canAdd={quantity < cap}
+          onLess={() => setQuantity((n) => Math.max(1, n - 1))}
+          onMore={() => setQuantity((n) => Math.min(cap, n + 1))}
+        />
+        <button
+          type="button"
+          className="buy"
+          disabled={!inStock}
+          onClick={() => variant && onAdd(product, variant, quantity, product.isVegan || eggless, canWrite ? message : '')}
+        >
+          {inStock ? (
+            <>
+              {t('Add to bag', 'బ్యాగ్‌లో వేయండి')} <span className="nums">{formatINR((variant?.pricePaise ?? 0) * quantity)}</span>
+            </>
+          ) : (
+            t('Sold out today', 'ఈరోజు అయిపోయింది')
+          )}
+        </button>
+      </div>
+    </>
   );
 }

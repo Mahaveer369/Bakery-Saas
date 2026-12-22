@@ -1,7 +1,7 @@
-import { openSheet } from './openSheet';
 import { useState } from 'react';
-import { CheckCircle2, MessageCircle, X } from 'lucide-react';
+import { MessageCircle, X } from 'lucide-react';
 import { buildWhatsAppUrl, SHOP_INFO } from '../lib/pricing';
+import { useSheet } from './openSheet';
 
 interface BulkInquiryModalProps {
   open: boolean;
@@ -30,21 +30,11 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState<{
-    referenceId: string;
-    waText: string;
-  } | null>(null);
+  const [submitted, setSubmitted] = useState<{ referenceId: string; waText: string } | null>(null);
+  const sheet = useSheet(open, onClose);
 
-  if (!open) return null;
-
-  const resetAndClose = () => {
-    setError(null);
-    setSubmitted(null);
-    onClose();
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setError(null);
     setSubmitting(true);
 
@@ -62,12 +52,9 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
           notes: notes.trim(),
         }),
       });
-      const data = (await resp.json()) as {
-        inquiry?: { id: string };
-        error?: string;
-      };
+      const data = (await resp.json()) as { inquiry?: { id: string }; error?: string };
       if (!resp.ok) {
-        setError(data.error ?? 'Could not submit request. Please try WhatsApp below.');
+        setError(data.error ?? 'We could not send that. Please try WhatsApp instead.');
         return;
       }
 
@@ -86,7 +73,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
 
       setSubmitted({ referenceId: refId, waText });
     } catch {
-      setError('Network error. You can send your request directly on WhatsApp below.');
+      setError('We could not reach the bakery. You can send the same details on WhatsApp.');
     } finally {
       setSubmitting(false);
     }
@@ -103,209 +90,103 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
     .join('\n');
 
   return (
-    <dialog
-      ref={openSheet}
-      onCancel={(event) => { event.preventDefault(); resetAndClose(); }}
-      aria-labelledby="bulk-inquiry-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) resetAndClose();
-      }}
-    >
-      <div className="sheet-panel flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-whip shadow-2xl sm:rounded-lg">
-        <div className="flex items-start justify-between gap-3 border-b border-ink/10 px-5 py-4 sm:px-6">
-          <div>
-            <h2
-              id="bulk-inquiry-title"
-              className="font-bake text-xl font-semibold text-ink sm:text-2xl"
-            >
-              Bulk, custom and festival cakes
-            </h2>
+    <dialog {...sheet} className="sheet small" aria-labelledby="bulk-title">
+      <button type="button" className="sheet-close" aria-label="Close" onClick={onClose}>
+        <X size={22} aria-hidden="true" />
+      </button>
+      <h2 id="bulk-title" className="sheet-title">
+        {submitted ? 'Got it. We’ll call you.' : 'Plan a big order'}
+      </h2>
+      {submitted ? (
+        <>
+          <div className="sheet-scroll">
+            <p className="lead">We ring you back to settle the flavour, the design and the price.</p>
+            <p>
+              Your reference is <strong className="nums">{submitted.referenceId}</strong>.
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={resetAndClose}
-            aria-label="Close bulk cake inquiry"
-            className="flex h-10 w-10 items-center justify-center rounded-full text-ink hover:bg-blush cursor-pointer"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="sheet-scroll flex-1 overflow-y-auto px-5 py-4 sm:px-6 sm:py-5">
-          {submitted ? (
-            <div className="py-4 text-center">
-              <CheckCircle2 className="mx-auto h-11 w-11 text-berry" aria-hidden="true" />
-              <h3 className="mt-3 font-bake text-2xl font-semibold text-ink">
-                Request Received!
-              </h3>
-              <p className="mt-1.5 text-sm text-muted">
-                Reference <span className="font-mono font-semibold text-ink">#{submitted.referenceId}</span>.
-                Our Chirala bakehouse team will call you back to confirm flavour, design, and exact counter quote.
-              </p>
-
-              <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
-                <a
-                  href={buildWhatsAppUrl(submitted.waText)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-ink px-5 text-sm font-semibold text-whip transition-colors hover:bg-berry"
-                >
-                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                  <span>Send Details on WhatsApp</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={resetAndClose}
-                  className="h-11 rounded-xl border border-ink/20 bg-paper px-5 text-sm font-semibold text-ink hover:border-ink cursor-pointer"
-                >
-                  Back to Menu
-                </button>
+          <div className="sheet-foot stack">
+            <a className="buy" href={buildWhatsAppUrl(submitted.waText)} target="_blank" rel="noopener noreferrer">
+              <MessageCircle size={20} aria-hidden="true" />
+              Send it on WhatsApp too
+            </a>
+            <button type="button" className="soft" onClick={onClose}>
+              Back to the menu
+            </button>
+          </div>
+        </>
+      ) : (
+        <form onSubmit={handleSubmit}>
+          <div className="sheet-scroll">
+            <div className="fields">
+              <div className="field">
+                <label htmlFor="bulk-name">Your name</label>
+                <input id="bulk-name" autoComplete="name" required value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
               </div>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <p className="text-xs leading-relaxed text-muted">
-                Need a 2 Kg+ tiered cake, festival sweet boxes, or bulk puffs for a school or office function in Chirala? Share your details below for a quick callback.
-              </p>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="bulk-name" className="block text-xs font-semibold text-ink">
-                    Your Name
-                  </label>
-                  <input
-                    id="bulk-name"
-                    type="text"
-                    required
-                    value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
-                    placeholder="Suresh Rao"
-                    className="mt-1 h-11 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink focus:border-berry focus:outline-none sm:text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="bulk-phone" className="block text-xs font-semibold text-ink">
-                    Phone / WhatsApp
-                  </label>
-                  <input
-                    id="bulk-phone"
-                    type="tel"
-                    inputMode="tel"
-                    required
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    placeholder="+91 98480 00000"
-                    className="mt-1 h-11 w-full rounded-xl border border-ink/20 bg-paper px-3.5 text-base text-ink tabular-nums focus:border-berry focus:outline-none sm:text-sm"
-                  />
+              <div className="field">
+                <label htmlFor="bulk-phone">Phone or WhatsApp</label>
+                <input id="bulk-phone" className="nums" type="tel" inputMode="tel" autoComplete="tel" required value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="bulk-occasion">What’s the occasion?</label>
+                <select id="bulk-occasion" value={occasion} onChange={(event) => setOccasion(event.target.value)}>
+                  {OCCASIONS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="bulk-date">When is it?</label>
+                <input id="bulk-date" type="date" required value={eventDate} onChange={(event) => setEventDate(event.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="bulk-weight">Cake weight in kg</label>
+                <input id="bulk-weight" className="nums" type="number" inputMode="decimal" min="0.5" max="50" step="0.5" value={weightKg} onChange={(event) => setWeightKg(event.target.value)} />
+              </div>
+              <div className="field">
+                <span className="label" id="bulk-egg">
+                  Egg or eggless?
+                </span>
+                <div className="choice" role="group" aria-labelledby="bulk-egg">
+                  <button type="button" aria-pressed={isEggless} onClick={() => setIsEggless(true)}>
+                    Eggless
+                  </button>
+                  <button type="button" aria-pressed={!isEggless} onClick={() => setIsEggless(false)}>
+                    With egg
+                  </button>
                 </div>
               </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                <div className="sm:col-span-2">
-                  <label htmlFor="bulk-occasion" className="block text-xs font-semibold text-ink">
-                    Occasion
-                  </label>
-                  <select
-                    id="bulk-occasion"
-                    value={occasion}
-                    onChange={(e) => setOccasion(e.target.value)}
-                    className="mt-1 h-11 w-full rounded-xl border border-ink/20 bg-paper px-3 text-base text-ink focus:border-berry focus:outline-none sm:text-sm"
-                  >
-                    {OCCASIONS.map((item) => (
-                      <option key={item} value={item}>
-                        {item}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="bulk-weight" className="block text-xs font-semibold text-ink">
-                    Weight (Kg)
-                  </label>
-                  <input
-                    id="bulk-weight"
-                    type="number"
-                    min="0.5"
-                    max="50"
-                    step="0.5"
-                    value={weightKg}
-                    onChange={(e) => setWeightKg(e.target.value)}
-                    className="mt-1 h-11 w-full rounded-xl border border-ink/20 bg-paper px-3 text-base text-ink tabular-nums focus:border-berry focus:outline-none sm:text-sm"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label htmlFor="bulk-date" className="block text-xs font-semibold text-ink">
-                    Event Date
-                  </label>
-                  <input
-                    id="bulk-date"
-                    type="date"
-                    required
-                    value={eventDate}
-                    onChange={(e) => setEventDate(e.target.value)}
-                    className="mt-1 h-11 w-full rounded-xl border border-ink/20 bg-paper px-3 text-base text-ink focus:border-berry focus:outline-none sm:text-sm"
-                  />
-                </div>
-                <div className="flex items-end pb-1">
-                  <label className="inline-flex h-10 cursor-pointer items-center gap-2.5 text-sm font-medium text-ink">
-                    <input
-                      type="checkbox"
-                      checked={isEggless}
-                      onChange={(e) => setIsEggless(e.target.checked)}
-                      className="h-4 w-4 accent-berry"
-                    />
-                    <span>100% Eggless Preference</span>
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="bulk-notes" className="block text-xs font-semibold text-ink">
-                  Flavour, Quantity & Design Notes
-                </label>
+              <div className="field wide">
+                <label htmlFor="bulk-notes">Flavours, numbers and design</label>
                 <textarea
                   id="bulk-notes"
                   rows={3}
                   maxLength={500}
                   value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="e.g., 3 Kg Red Velvet two-tier eggless cake + 40 paneer puffs for evening pickup"
-                  className="mt-1 w-full rounded-xl border border-ink/20 bg-paper px-3.5 py-2.5 text-base text-ink focus:border-berry focus:outline-none sm:text-sm"
+                  placeholder="A two-tier red velvet cake and 40 paneer puffs"
+                  onChange={(event) => setNotes(event.target.value)}
                 />
               </div>
-
-              {error && (
-                <p role="alert" className="rounded-lg bg-berry/10 px-3 py-2 text-xs text-berry">
-                  {error}
-                </p>
-              )}
-
-              <div className="flex flex-col gap-2.5 pt-1 sm:flex-row">
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="h-11 flex-1 rounded-full bg-ink px-5 text-sm font-semibold text-whip transition-colors hover:bg-berry disabled:opacity-60 cursor-pointer"
-                >
-                  {submitting ? 'Submitting…' : 'Send Bulk Inquiry'}
-                </button>
-                <a
-                  href={buildWhatsAppUrl(fallbackWaText)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-berry/40 bg-paper px-4 text-xs font-semibold text-berry hover:bg-berry/5"
-                >
-                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                  <span>WhatsApp Instead</span>
-                </a>
-              </div>
-            </form>
-          )}
-        </div>
-      </div>
+            </div>
+            {error && (
+              <p role="alert" className="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          <div className="sheet-foot stack">
+            <button type="submit" className="buy" disabled={submitting}>
+              {submitting ? 'Sending' : 'Ask for a price'}
+            </button>
+            <a className="link" href={buildWhatsAppUrl(fallbackWaText)} target="_blank" rel="noopener noreferrer">
+              <MessageCircle size={18} aria-hidden="true" />
+              Use WhatsApp instead
+            </a>
+          </div>
+        </form>
+      )}
     </dialog>
   );
 }
