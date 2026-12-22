@@ -7,7 +7,7 @@ const root = document.getElementById('root')!;
 const path = window.location.pathname.replace(/\/+$/, '') || '/';
 const app = (
   <StrictMode>
-    <App initialPath={path} />
+    <App initialPath={path} builtAt={Number(root.dataset.now) || Date.now()} />
   </StrictMode>
 );
 

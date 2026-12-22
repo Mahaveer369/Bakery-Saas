@@ -20,22 +20,25 @@ const LARGEST = 150;
 /** Telugu letters are rounder and sit higher than Latin ones: a finer nozzle keeps their loops open. */
 const hand = (text: string) => (/[\u0C00-\u0C7F]/.test(text) ? { drop: 0.7, nozzle: 0.022 } : { drop: 0.47, nozzle: 0.09 });
 
-interface BakeryHeroProps {
+export interface BakeryHeroProps {
   products: Product[];
   isOpen: boolean;
   lang: Lang;
+  /** This is the first thing on the page, so its cake is fetched first. */
+  leads: boolean;
   onAdd: (product: Product, variant: ProductVariant, message: string, eggless: boolean, picture: HTMLImageElement | null) => void;
   onMoreCakes: () => void;
 }
 
-function measure(text: string): number {
+/** Width of a name in icing, at 100 px. */
+export function measure(text: string): number {
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return text.length * 52;
   ctx.font = '100px Icing';
   return ctx.measureText(text).width;
 }
 
-export function BakeryHero({ products, isOpen, lang, onAdd, onMoreCakes }: BakeryHeroProps) {
+export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }: BakeryHeroProps) {
   const t = (en: string, te: string) => (lang === 'te' ? te : en);
   const cakes = CAKES.flatMap((cake) => {
     const classic = products.find((p) => p.slug === cake.slug && firstInStock(p));
@@ -149,7 +152,7 @@ export function BakeryHero({ products, isOpen, lang, onAdd, onMoreCakes }: Baker
                   alt={shown ? `${c.en} cool cake seen from above, plain on top and ready for a name` : ''}
                   width="900"
                   height="900"
-                  fetchPriority={c.id === CAKES[0].id ? 'high' : 'low'}
+                  fetchPriority={leads && c.id === CAKES[0].id ? 'high' : 'low'}
                   loading={c.id === CAKES[0].id ? 'eager' : 'lazy'}
                   decoding="async"
                 />

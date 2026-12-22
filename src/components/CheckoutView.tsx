@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
 import { displayName, sizeLabel } from '../lib/display';
+import { festiveSlot } from '../lib/occasions';
 import {
   calculateOrderPricing,
   DEFAULT_STORE_CONFIG,
   formatINR,
   getAvailableDeliverySlots,
+  isDeliverySlotValid,
   SHOP_INFO,
   validatePinCode,
 } from '../lib/pricing';
@@ -49,7 +51,11 @@ export function CheckoutView({
   const pickup = fulfillmentType === 'PICKUP';
 
   const maxLeadTimeHours = useMemo(() => items.reduce((max, item) => Math.max(max, item.leadTimeHours), 2), [items]);
-  const slots = useMemo(() => getAvailableDeliverySlots(maxLeadTimeHours), [maxLeadTimeHours]);
+  // Every slot the server accepts, which is up to 14 days ahead.
+  const slots = useMemo(() => {
+    const now = new Date();
+    return getAvailableDeliverySlots(maxLeadTimeHours, now, 15).filter((slot) => isDeliverySlotValid(slot.iso, maxLeadTimeHours, now));
+  }, [maxLeadTimeHours]);
   const days = useMemo(() => [...new Set(slots.map((s) => s.dayLabel))], [slots]);
 
   const [customerName, setCustomerName] = useState('');
@@ -57,7 +63,8 @@ export function CheckoutView({
   const [customerPhone, setCustomerPhone] = useState('');
   const [addressLine1, setAddressLine1] = useState('');
   const [landmark, setLandmark] = useState('');
-  const [selectedSlot, setSelectedSlot] = useState(slots[0]?.iso ?? '');
+  // A cake that says "Merry Christmas" starts on Christmas, not on the first free day.
+  const [selectedSlot, setSelectedSlot] = useState(() => festiveSlot(items.map((item) => item.customMessage), maxLeadTimeHours, new Date()) ?? slots[0]?.iso ?? '');
 
   const [payAtPickup, setPayAtPickup] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -72,6 +79,12 @@ export function CheckoutView({
   }, [slots, selectedSlot]);
 
   const selectedDay = slots.find((s) => s.iso === selectedSlot)?.dayLabel ?? days[0];
+  // On phones the days scroll sideways; open the row on the chosen one.
+  const dayRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const day = dayRow.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (dayRow.current && day) dayRow.current.scrollLeft = day.offsetLeft - (dayRow.current.clientWidth - day.offsetWidth) / 2;
+  }, []);
   const pricing = calculateOrderPricing({ items, fulfillmentType, promoCode, storeConfig });
   const total = formatINR(pricing.totalPaise);
   const payMethod: PaymentMethod = pickup && payAtPickup ? 'PAY_AT_PICKUP' : 'ONLINE';
@@ -308,7 +321,7 @@ export function CheckoutView({
 
         <section aria-labelledby="co-when">
           <h2 id="co-when">When do you want it?</h2>
-          <div className="chips" role="group" aria-label="Day">
+          <div className="chips days" role="group" aria-label="Day" ref={dayRow}>
             {days.map((day) => (
               <button
                 key={day}

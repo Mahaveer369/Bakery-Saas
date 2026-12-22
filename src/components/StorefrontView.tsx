@@ -1,12 +1,13 @@
 import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BakeryDetails } from './BakeryDetails';
-import { BakeryHero } from './BakeryHero';
+import type { BakeryHeroProps } from './BakeryHero';
+import { HeroSlider } from './HeroSlider';
 import { type BakeHandlers, ProductCard } from './ProductCard';
 import { RateCard } from './RateCard';
 import { clockHour, displayName, type Lang, lowestPrice, searchProducts } from '../lib/display';
 import { CATEGORY_META, CATEGORY_ORDER, formatINR, lastSameDayOrderHour, SHOP_INFO } from '../lib/pricing';
 import { getCategoryPath } from '../lib/seoSchema';
-import type { Product, ProductCategory, ProductVariant, RecentOrderSummary, StoreConfig } from '../lib/types';
+import type { Product, ProductCategory, RecentOrderSummary, StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
 
 type Diet = 'all' | 'eggless' | 'vegan';
@@ -20,6 +21,7 @@ interface StorefrontViewProps extends BakeHandlers {
   category: ProductCategory | null;
   query: string;
   lang: Lang;
+  builtAt: number;
   recentOrders: RecentOrderSummary[];
   onQueryChange: (query: string) => void;
   onCategoryChange: (category: 'all' | ProductCategory) => void;
@@ -27,7 +29,7 @@ interface StorefrontViewProps extends BakeHandlers {
   onTrackOrder: (orderNumber: string, trackingToken: string) => void;
   onOpenBulkInquiry: () => void;
   onRetryLoad: () => void;
-  onHeroAdd: (product: Product, variant: ProductVariant, message: string, eggless: boolean, picture: HTMLImageElement | null) => void;
+  onHeroAdd: BakeryHeroProps['onAdd'];
 }
 
 const CATEGORY_PHOTO: Record<ProductCategory, string> = {
@@ -62,6 +64,7 @@ export function StorefrontView({
   category,
   query,
   lang,
+  builtAt,
   recentOrders,
   onQueryChange,
   onCategoryChange,
@@ -304,7 +307,7 @@ export function StorefrontView({
 
   return (
     <>
-      <BakeryHero products={products} isOpen={storeConfig.isOpen} lang={lang} onAdd={onHeroAdd} onMoreCakes={() => open('cool_cakes')} />
+      <HeroSlider products={products} isOpen={storeConfig.isOpen} lang={lang} builtAt={builtAt} onAdd={onHeroAdd} onQuickAdd={onQuickAdd} onMoreCakes={() => open('cool_cakes')} />
       {paused}
       <div className="wrap">{rail}</div>
 

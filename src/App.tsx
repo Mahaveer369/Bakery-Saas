@@ -78,7 +78,7 @@ function cartLine(product: Product, variant: ProductVariant, quantity: number, i
   };
 }
 
-export function App({ initialPath }: { initialPath: string }) {
+export function App({ initialPath, builtAt }: { initialPath: string; builtAt: number }) {
   const [pathname, setPathname] = useState(initialPath);
   const [activeView, setActiveView] = useState<AppView>('storefront');
   // The first render uses the bundled menu in English, exactly like the prerendered page.
@@ -591,6 +591,7 @@ export function App({ initialPath }: { initialPath: string }) {
             category={routeCategory}
             query={query}
             lang={lang}
+            builtAt={builtAt}
             recentOrders={recentOrders}
             onQueryChange={handleQueryChange}
             onCategoryChange={handleCategoryChange}

@@ -1,6 +1,32 @@
 import { INITIAL_STATIC_CATALOG } from './staticCatalog';
 import type { Product } from './types';
 
+/** Photos taken in Andhra Pradesh, by the photographer's own title. Both licences ask for the credit shown in the footer. */
+export const AP_PHOTOS = {
+  pineapple: {
+    id: 'ap_pineapple',
+    shows: { en: 'Pineapple cake', te: 'పైనాపిల్ కేక్' },
+    place: { en: 'Guntur', te: 'గుంటూరు' },
+    title: 'Pine apple cake, guntur, andhra pradesh',
+    author: 'V Bhavya',
+    licence: 'CC BY-SA 4.0',
+    licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0',
+    source: 'https://commons.wikimedia.org/wiki/File:Pine_apple_cake,_guntur,_andhra_pradesh-DSC_0021.jpg',
+    changes: 'resized',
+  },
+  newYear: {
+    id: 'ap_new_year',
+    shows: { en: 'New Year cake', te: 'న్యూ ఇయర్ కేక్' },
+    place: { en: 'Visakhapatnam', te: 'విశాఖపట్నం' },
+    title: 'New year cake at Kommadi, Visakhapatnam',
+    author: 'Adityamadhav83',
+    licence: 'CC BY-SA 3.0',
+    licenceUrl: 'https://creativecommons.org/licenses/by-sa/3.0',
+    source: 'https://commons.wikimedia.org/wiki/File:New_year_cake_at_Kommadi.JPG',
+    changes: 'cropped',
+  },
+};
+
 /**
  * Storefront photographs in /public/bake, two sizes each (320 and 640 px).
  * Order of preference: the owner's own upload, then the photo of that exact bake,
@@ -19,6 +45,7 @@ const PHOTOS = new Set([
 ]);
 
 const BY_WORD: Array<[RegExp, string]> = [
+  [/^pineapple cool cake/i, AP_PHOTOS.pineapple.id],
   [/doughnut/i, 'pa_doughnut'], [/jam roll/i, 'pa_jam_roll'], [/vanilla roll/i, 'pa_vanilla_roll'], [/cupcake/i, 'pa_cupcakes'],
   [/paneer puff/i, 'puff_paneer'], [/chicken puff/i, 'puff_chicken'], [/egg puff/i, 'puff_egg'], [/curry puff/i, 'puff_curry'],
   [/sweet puff/i, 'puff_sweet'], [/boost puff/i, 'puff_boost'],

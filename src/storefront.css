@@ -720,6 +720,7 @@
 .fields > p:empty { display: none; }
 .checkout .choice { max-width: 440px; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+@media (max-width: 63.99rem) { .chips.days { position: relative; flex-wrap: nowrap; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); overflow-x: auto; scrollbar-width: none; } .chips.days > button { flex: none; } }
 .shop .chips > button { min-height: 50px; padding: 0 var(--space-ml); border-radius: var(--radius-pill); font-weight: 650; white-space: nowrap; }
 .pays { display: grid; gap: 10px; }
 .shop .pays > button { display: grid; gap: 2px; padding: var(--space-md) var(--space-ml); }

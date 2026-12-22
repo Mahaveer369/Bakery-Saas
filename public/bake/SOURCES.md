@@ -1,5 +1,16 @@
 # Where the shop photos come from
 
+## Taken in Andhra Pradesh
+
+Places are from the photographers’ own titles. Both licences require the credit in the footer. Details are in `src/lib/counterImages.ts`.
+
+| File in /public/bake | Photo | By | Licence | Changes |
+| --- | --- | --- | --- | --- |
+| ap_pineapple | https://commons.wikimedia.org/wiki/File:Pine_apple_cake,_guntur,_andhra_pradesh-DSC_0021.jpg | V Bhavya | CC BY-SA 4.0 | resized |
+| ap_new_year | https://commons.wikimedia.org/wiki/File:New_year_cake_at_Kommadi.JPG | Adityamadhav83 | CC BY-SA 3.0 | cropped |
+
+## Stock photos
+
 Free stock photos from Pexels (https://www.pexels.com/license/). They show the kind of bake, not this counter’s own work; replace any of them from the kitchen console by uploading a real photo.
 
 | File in /public/bake | Photo |

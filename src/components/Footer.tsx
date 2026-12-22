@@ -1,3 +1,5 @@
+import { PhotoCredit } from './PhotoCredit';
+import { AP_PHOTOS } from '../lib/counterImages';
 import type { Lang } from '../lib/display';
 import { buildWhatsAppUrl, CATEGORY_META, CATEGORY_ORDER, SHOP_INFO } from '../lib/pricing';
 import { getCategoryPath } from '../lib/seoSchema';
@@ -50,6 +52,9 @@ export function Footer({ lang, onNavigate, onOpenBulkInquiry }: FooterProps) {
             <strong>{SHOP_INFO.name}</strong>, {SHOP_INFO.shortLocation}. FSSAI licence <span className="nums">{SHOP_INFO.fssai}</span>.
           </p>
           <p>{SHOP_INFO.imageDisclaimer}</p>
+          {Object.values(AP_PHOTOS).map((photo) => (
+            <PhotoCredit key={photo.id} photo={photo} lang={lang} />
+          ))}
         </div>
       </div>
     </footer>

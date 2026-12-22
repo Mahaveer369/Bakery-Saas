@@ -1,0 +1,143 @@
+/* The hero slider and its festival slides. */
+
+.credit { display: block; color: var(--color-muted); line-height: 1.35; }
+.credit a { text-decoration: underline; text-underline-offset: .2em; }
+.foot .credit a { display: inline; }
+
+/* One hero, one slide per occasion ----------------------------------------------------- */
+.slider { --head: calc(var(--bar) + var(--bar-top)); --squeeze: 0px; --stage: clamp(600px, 100svh - 72px, 920px); position: relative; isolation: isolate; margin-top: calc(-1 * (var(--bar) + var(--bar-top))); }
+.slider[data-many] { --tabs: 48px; --squeeze: 34px; --head: calc(var(--bar) + var(--bar-top) + 8px + var(--tabs)); }
+.slider-track { display: flex; align-items: flex-start; overflow: auto hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
+.slide { flex: 0 0 100%; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; }
+/* Slides you are not on take no height, so a short one never ends in a gap. */
+.slide[inert] { height: 0; }
+/* A swipe that runs out inside a row of chips must not turn the slide. */
+.slide :is(.flavours, .ic-flavours) { overscroll-behavior-x: contain; }
+.slider-tabs { position: absolute; z-index: 2; top: calc(var(--bar) + var(--bar-top) + 8px); left: 50%; translate: -50%; display: flex; max-width: calc(100% - 2 * var(--gutter)); height: var(--tabs); padding: 0 4px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--color-cream) 86%, transparent); overflow: auto hidden; scrollbar-width: none; }
+.shop .slider-tabs button { position: relative; flex: none; display: grid; justify-items: center; align-content: center; padding: 0 clamp(12px, 3.7vw, 22px); border-radius: var(--radius-pill); font-size: .9375rem; font-weight: 700; line-height: 1.1; white-space: nowrap; transition: color var(--dur-ui) var(--ease-soft); }
+.shop .slider-tabs button:focus-visible { outline-offset: -5px; }
+.slider-tabs small { font-size: .8125rem; font-weight: 600; }
+.shop[lang="te"] .slider-tabs button { line-height: 1.36; }
+.shop .slider-tabs [aria-selected="true"] { color: var(--color-cream); }
+.shop .slider-tabs [aria-selected="true"]:focus-visible { outline-color: var(--color-petal); }
+.slider-mark { position: absolute; left: 0; top: 4px; bottom: 4px; border-radius: var(--radius-pill); background: var(--color-ink); }
+.shop .slider-arrow { position: absolute; z-index: 2; top: calc((var(--head) + var(--stage)) / 2); display: none; place-items: center; width: 48px; height: 48px; margin-top: -24px; border-radius: 50%; background: color-mix(in srgb, var(--color-cream) 86%, transparent); transition: background-color var(--dur-ui) var(--ease-soft), transform var(--dur-press) var(--ease-soft); }
+.shop .slider-arrow:active { transform: scale(.94); }
+.slider-arrow path { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.slider-arrow[data-step="-1"] { left: calc((var(--gutter) - 48px) / 2); }
+.slider-arrow[data-step="1"] { right: calc((var(--gutter) - 48px) / 2); }
+@media (hover: hover) and (pointer: fine) { .shop .slider-arrow:hover { background: var(--color-cream); } }
+@media (min-width: 80rem) { .shop .slider-arrow { display: grid; } }
+
+/* The birthday hero is the shop's own component. Only the room for the tabs is added here. */
+.slide .hero { margin-top: 0; }
+@media (min-width: 64rem) { .slide > * { min-height: var(--stage); } }
+.slider[data-many] .hero { padding-top: calc(var(--head) + 8px); }
+.slider[data-many] .cake { width: clamp(210px, min(92vw, 100svh - 376px - var(--squeeze)), 460px); }
+@media (min-width: 64rem) {
+  .slider[data-many] .hero { padding-top: 0; }
+  .slider[data-many] .hero-in { padding-top: var(--head); }
+  .slider[data-many] .cake { width: min(45vw, 100svh - 72px - var(--head) - 60px, 700px); }
+}
+
+/* This build is older than its first festival: only the birthday hero, as if it were alone, until the script has set the clock. */
+[data-late] .slider[data-many] { --head: calc(var(--bar) + var(--bar-top)); --squeeze: 0px; }
+[data-late] .slider > :not(.slider-track, .sr), [data-late] .slide:not(:last-child) { display: none; }
+[data-late] .slide { height: auto; }
+
+/* Festivals: the greeting is the hero ------------------------------------------------- */
+.ic { --field: var(--color-strawberry); --icing: var(--color-cream); }
+.ic[data-occasion="new-year"] { --field: var(--color-ink); }
+.ic[data-occasion="sankranti"] { --field: var(--color-rose); }
+.ic-field { position: relative; isolation: isolate; overflow: clip; display: grid; justify-items: center; align-content: start; padding: calc(var(--head) + 6px) var(--gutter) 60px; background: var(--field); text-align: center; }
+.shop .ice { --px: min(76px, (100vw - 2 * var(--gutter)) / var(--word)); color: var(--icing); font-family: var(--font-icing); font-size: var(--px); font-weight: 400; letter-spacing: 0; line-height: 1.12; -webkit-text-stroke: .045em currentColor; paint-order: stroke fill; filter: url(#ice-s); }
+.shop h1.ice { max-width: 100%; margin: .06em 0 -.12em; padding-top: .36em; text-wrap: balance; }
+.shop h1.ice[lang="te"] { line-height: 1.3; padding-top: .22em; -webkit-text-stroke-width: .012em; }
+.ice > span { display: inline-block; white-space: pre; animation: pipe 520ms calc(var(--i) * 190ms) var(--ease-turn) both; }
+@keyframes pipe { from { clip-path: inset(-70% 104% -90% -6%); } to { clip-path: inset(-70% -10% -90% -6%); } }
+.shop .ic-name { width: min(100%, 1060px); height: 2.2em; margin: -.38em 0 -.7em; padding: 0; border: 0; border-radius: 28px; background: none; font-size: calc(var(--px) * var(--fit)); line-height: 2.1; text-align: center; caret-color: var(--icing); appearance: none; }
+.shop .ic-name:not([data-filled]) { width: auto; max-width: 100%; height: 56px; margin: 0; padding: 0 28px; border-radius: var(--radius-pill); background: var(--color-cream); color: var(--color-ink); font: 650 1.1875rem / 1 var(--font-round); -webkit-text-stroke: 0; filter: none; caret-color: var(--color-strawberry); }
+.shop .ic-name::placeholder { color: var(--color-ink); }
+.ic-hint { margin-top: 6px; color: var(--icing); font-size: 1.1875rem; font-weight: 700; }
+.ic[data-occasion="sankranti"] .ic-hint { color: var(--color-ink); }
+.ic-art { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.motif { position: absolute; overflow: visible; }
+.shop .motif { max-width: none; }
+.ic-edge { position: absolute; left: 0; bottom: -1px; width: 100%; height: 46px; }
+.shell { fill: var(--color-whip); }
+.shell-line { fill: none; stroke: var(--color-petal); stroke-width: 2; stroke-linecap: round; }
+
+.ic .m-a { fill: color-mix(in srgb, var(--color-cream) 9%, var(--field)); }
+.ic .m-b { fill: color-mix(in srgb, var(--color-cream) 17%, var(--field)); }
+.ic .m-c { fill: color-mix(in srgb, var(--color-cream) 25%, var(--field)); }
+.ic .m-d { fill: color-mix(in srgb, var(--color-cream) 38%, var(--field)); }
+.ic .muggu { width: min(128vw, 900px); left: 50%; top: 50%; translate: -50% -46%; }
+.muggu path, .muggu circle { fill: none; stroke: color-mix(in srgb, var(--color-cream) 46%, var(--field, var(--color-rose))); stroke-width: .8; stroke-linecap: round; stroke-linejoin: round; }
+.muggu circle { fill: color-mix(in srgb, var(--color-cream) 46%, var(--field, var(--color-rose))); stroke: none; }
+.muggu path { stroke-dasharray: 1; animation: draw 1100ms var(--ease-turn) both; }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.ic .star { width: min(74vw, 560px); right: -16vw; top: 6%; animation: hang 700ms var(--ease-soft) both; transform-origin: 50% -40%; }
+@keyframes hang { from { transform: rotate(9deg); opacity: 0; } }
+.ic .balls { inset: 0; width: 100%; height: 100%; }
+.ic-print { margin: 0; padding: 8px 8px 12px; border-radius: 4px; background: var(--color-cream); color: var(--color-ink); box-shadow: 0 16px 34px -16px var(--color-ink); text-align: left; }
+.ic-print img { width: 100%; border-radius: 2px; }
+.ic-print figcaption { margin-top: 8px; font-size: var(--text-sm); font-weight: 600; line-height: 1.3; text-wrap: balance; }
+.ic-field .ic-print { display: none; }
+.ic-proof { display: grid; gap: 10px; margin-top: 10px; }
+.ic-proof .ic-print { width: min(100%, 300px); rotate: -2deg; justify-self: center; }
+
+.ic-order { display: grid; gap: 12px; width: 100%; max-width: 620px; margin-inline: auto; padding: 14px var(--gutter) 0; }
+.ic-cake { display: flex; align-items: center; gap: 14px; }
+.shop .ic-cake img { flex: none; width: 84px; aspect-ratio: 1; border-radius: 14%; object-fit: cover; }
+.shop .ic-cake h2 { font-size: var(--text-title); }
+.ic-cake p { color: var(--color-muted); line-height: 1.35; }
+.ic-flavours { display: flex; gap: 6px; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); overflow-x: auto; scrollbar-width: none; }
+.shop .ic-flavours :is(button, a) { display: inline-flex; flex: none; align-items: center; min-height: 46px; padding: 0 16px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--color-cream) 58%, transparent); font-weight: 650; transition: background-color var(--dur-ui) var(--ease-soft), transform var(--dur-press) var(--ease-soft); }
+.shop .ic-flavours [aria-pressed="true"] { background: var(--color-ink); color: var(--color-cream); }
+.shop .ic-flavours a { background: none; text-decoration: underline; text-decoration-color: var(--color-rose); text-decoration-thickness: 2px; text-underline-offset: .28em; padding-inline: 8px; }
+.ic-buy { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ic-buy > :is(.buy, .ic-extra, .ic-when) { grid-column: 1 / -1; }
+.shop .ic-buy .buy { min-height: 58px; }
+.ic-when { text-align: center; font-weight: 600; }
+.ic-extra { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 18px 0 14px; border-radius: 18px; background: var(--color-petal); font-weight: 650; }
+.ic-extra input { width: 22px; height: 22px; flex: none; }
+.ic-extra b { margin-left: auto; }
+@media (min-width: 64rem) {
+  .shop .ice { --px: min(138px, (min(100vw - 2 * var(--gutter), 1240px)) / var(--len)); filter: url(#ice-l); }
+  .ic { display: grid; grid-template-rows: 1fr auto; }
+  .ic-field { align-content: center; padding-bottom: 78px; }
+  .shop h1.ice { padding-top: .48em; }
+  .shop h1.ice[lang="te"] { padding-top: .34em; }
+  .ic .m-a { fill: color-mix(in srgb, var(--color-cream) 20%, var(--field)); }
+  .ic .m-b { fill: color-mix(in srgb, var(--color-cream) 34%, var(--field)); }
+  .ic .m-c { fill: color-mix(in srgb, var(--color-cream) 48%, var(--field)); }
+  .ic .m-d { fill: color-mix(in srgb, var(--color-cream) 66%, var(--field)); }
+  .ic-order { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.5fr); gap: 14px 40px; max-width: 1180px; padding-top: 22px; }
+  .ic-cake { grid-row: 1 / span 2; }
+  .shop .ic-cake img { width: 156px; }
+  .ic-flavours { margin: 0; padding: 0; flex-wrap: wrap; }
+  .ic-buy { grid-template-columns: auto auto 1fr; }
+  .ic-buy > .buy { grid-column: auto; }
+  .ic-extra { order: 1; }
+  .ic-when { order: 2; text-align: left; }
+  .ic-proof { grid-column: 1 / -1; justify-items: center; margin: 0; }
+  .ic-proof .ic-print { display: none; }
+  /* New Year: the greeting steps aside for the real thing. */
+  .ic-field:has(.ic-print) { grid-template-columns: minmax(0, 1fr) 288px; column-gap: 40px; padding-inline: max(var(--gutter), (100vw - 1240px) / 2); --len: var(--word); }
+  .shop .ic-field:has(.ic-print) .ice { --px: min(128px, (min(100vw - 2 * var(--gutter), 1240px) - 328px) / var(--word)); }
+  .ic-field .ic-print { display: block; grid-column: 2; grid-row: 1 / span 3; align-self: center; rotate: 3deg; }
+}
+
+/* Short phones, with the browser's bars showing: the buy button stays on the first screen. */
+@media (max-width: 63.99rem) and (max-height: 760px) {
+  .shop .ice { --px: min(7.8svh, (100vw - 2 * var(--gutter)) / var(--word)); }
+  .shop[lang="te"] .ice { --px: min(6.8svh, (100vw - 2 * var(--gutter)) / var(--word)); }
+  .ic-field { padding-bottom: 50px; }
+  .shop .ic-name:not([data-filled]) { height: 50px; }
+  .ic-hint { margin-top: 2px; }
+  .ic-order { gap: 8px; padding-top: 6px; }
+  .shop .ic-buy .buy { min-height: 54px; }
+  .shop .ic-cake img { width: 52px; }
+  .ic-extra { order: 1; }
+  .ic-when { order: 2; }
+}
