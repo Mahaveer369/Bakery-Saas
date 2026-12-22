@@ -139,12 +139,12 @@ export function CheckoutView({
           Your bag is currently empty
         </h1>
         <p className="mt-3 text-sm text-muted">
-          Add freshly baked cakes, viennoiserie, or sourdough from our menu before proceeding to checkout.
+          Add cool cakes, hot puffs or biscuits from our menu first.
         </p>
         <button
           type="button"
           onClick={onBackToMenu}
-          className="mt-6 bg-berry px-6 py-3 text-sm font-semibold text-whip hover:bg-ink cursor-pointer"
+          className="mt-6 rounded-full bg-ink px-6 py-3 text-sm font-semibold text-whip hover:bg-berry cursor-pointer"
         >
           Return to Menu
         </button>
@@ -264,8 +264,8 @@ export function CheckoutView({
     setPaymentError(null);
     setPaymentStageText(
       outcome === 'paid'
-        ? 'Authorizing payment and confirming via Razorpay webhook...'
-        : 'Recording failed payment webhook...'
+        ? 'Authorizing payment and confirming via Razorpay webhook…'
+        : 'Recording failed payment webhook…'
     );
 
     try {
@@ -338,7 +338,7 @@ export function CheckoutView({
               Guest Checkout
             </h1>
             <p className="mt-1.5 text-sm text-muted">
-              No account required. Your order receipt and live kitchen updates will be linked to your phone and email.
+              No account needed. Receipts and kitchen updates reach your phone and email.
             </p>
           </div>
 
@@ -485,10 +485,9 @@ export function CheckoutView({
               </div>
             ) : (
               <div className="mt-4 rounded-xl border border-ink/10 bg-blush/60 p-4 text-sm text-ink">
-                <p className="font-semibold">{SHOP_INFO.name} — {SHOP_INFO.shortLocation}</p>
-                <p className="mt-1 text-xs text-muted">
-                  {SHOP_INFO.fullAddress} · Open {SHOP_INFO.hours}
-                </p>
+                <p className="font-semibold">{SHOP_INFO.name}, {SHOP_INFO.shortLocation}</p>
+                <p className="mt-1 text-xs text-muted">{SHOP_INFO.fullAddress}</p>
+                <p className="mt-0.5 text-xs text-muted">Open daily {SHOP_INFO.hours}</p>
               </div>
             )}
           </div>
@@ -517,12 +516,12 @@ export function CheckoutView({
                     onClick={() => setSelectedSlot(slot.iso)}
                     className={`min-h-[56px] rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer sm:rounded-lg sm:px-4 sm:py-3 ${
                       isSelected
-                        ? 'border-berry bg-berry/[0.08] ring-1 ring-berry/30'
+                        ? 'border-ink bg-petal/45 ring-1 ring-ink'
                         : 'border-ink/15 bg-paper hover:border-ink/40'
                     }`}
                   >
                     <p className="text-xs font-semibold text-ink">{slot.dayLabel}</p>
-                    <p className="mt-0.5 text-[11px] text-muted tabular-nums sm:text-xs">
+                    <p className="mt-0.5 text-xs text-muted tabular-nums sm:text-xs">
                       {slot.windowLabel}
                     </p>
                   </button>
@@ -542,14 +541,14 @@ export function CheckoutView({
                 onClick={() => setOrderPayMethod('ONLINE')}
                 className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                   orderPayMethod === 'ONLINE'
-                    ? 'border-berry bg-berry/[0.08] ring-1 ring-berry/30'
+                    ? 'border-ink bg-petal/45 ring-1 ring-ink'
                     : 'border-ink/15 bg-paper hover:border-ink/40'
                 }`}
               >
                 <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
                 <div>
-                  <p className="text-xs font-semibold text-ink">Online Pay (UPI / Card / Netbanking)</p>
-                  <p className="mt-0.5 text-[11px] text-muted">Instant Razorpay confirmation for delivery or pickup.</p>
+                  <p className="text-xs font-semibold text-ink">Pay online now</p>
+                  <p className="mt-0.5 text-xs text-muted">UPI, card or netbanking, with instant Razorpay confirmation for delivery or pickup.</p>
                 </div>
               </button>
 
@@ -561,14 +560,14 @@ export function CheckoutView({
                 }}
                 className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-colors cursor-pointer ${
                   orderPayMethod === 'PAY_AT_PICKUP' && fulfillmentType === 'PICKUP'
-                    ? 'border-berry bg-berry/[0.08] ring-1 ring-berry/30'
+                    ? 'border-ink bg-petal/45 ring-1 ring-ink'
                     : 'border-ink/15 bg-paper hover:border-ink/40'
                 }`}
               >
                 <Store className="mt-0.5 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
                 <div>
                   <p className="text-xs font-semibold text-ink">Pay at Pickup (Counter)</p>
-                  <p className="mt-0.5 text-[11px] text-muted">
+                  <p className="mt-0.5 text-xs text-muted">
                     {fulfillmentType === 'PICKUP'
                       ? 'Reserve now and pay cash/UPI at our Chirala counter.'
                       : 'Selects Bakery Counter Pickup automatically (₹0 fee).'}
@@ -599,14 +598,14 @@ export function CheckoutView({
           <button
             type="submit"
             disabled={submitting || !storeConfig.isOpen}
-            className="h-12 w-full rounded-xl bg-berry text-sm font-semibold tracking-wide text-whip transition-colors hover:bg-ink active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer sm:rounded-lg"
+            className="h-12 w-full rounded-full bg-ink text-sm font-semibold text-whip transition-colors hover:bg-berry active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer"
           >
             {submitting
-              ? 'Verifying inventory & reserving order...'
+              ? 'Verifying inventory & reserving order…'
               : !storeConfig.isOpen
                 ? 'Kitchen Ordering Temporarily Paused'
                 : orderPayMethod === 'PAY_AT_PICKUP' && fulfillmentType === 'PICKUP'
-                  ? `Confirm Pickup Order · Pay ${formatINR(pricing.totalPaise, { showDecimals: true })} at Counter`
+                  ? `Confirm order, pay ${formatINR(pricing.totalPaise, { showDecimals: true })} at counter`
                   : `Pay ${formatINR(pricing.totalPaise, { showDecimals: true })} via Razorpay`}
           </button>
         </form>
@@ -626,7 +625,7 @@ export function CheckoutView({
                       {item.quantity} × {item.productName}
                     </p>
                     <p className="text-xs text-muted">
-                      {item.variantLabel} · {item.isEggless ? 'Eggless' : 'Classic'}
+                      {item.variantLabel}, {item.isEggless ? 'eggless' : 'classic'}
                     </p>
                     {item.customMessage && (
                       <p className="mt-0.5 text-xs italic text-berry">
@@ -693,13 +692,12 @@ export function CheckoutView({
           <div className="animate-fade-up w-full max-w-md overflow-hidden rounded-2xl bg-paper shadow-2xl">
             <div className="flex items-center justify-between bg-ink px-6 py-5 text-whip">
               <div>
-                <p className="text-xs text-whip/70">Razorpay Checkout · Test Mode</p>
+                <p className="text-xs text-whip/70">Razorpay checkout in test mode</p>
                 <h2 id="razorpay-modal-title" className="mt-0.5 font-bake text-xl font-semibold">
                   {SHOP_INFO.name}
                 </h2>
-                <p className="mt-0.5 font-mono text-xs text-whip/75">
-                  {paymentSession.orderNumber} · {paymentSession.razorpayOrderId}
-                </p>
+                <p className="mt-0.5 font-mono text-xs text-whip/75">{paymentSession.orderNumber}</p>
+                <p className="font-mono text-xs text-whip/60">{paymentSession.razorpayOrderId}</p>
               </div>
               <div className="text-right">
                 <p className="text-lg font-bold tabular-nums">
@@ -723,7 +721,7 @@ export function CheckoutView({
                 <div className="py-8 text-center">
                   <CheckCircle2 className="mx-auto h-10 w-10 text-berry" aria-hidden="true" />
                   <p className="mt-3 font-bake text-xl text-ink">
-                    Confirming your bake...
+                    Confirming your bake…
                   </p>
                   <p className="mt-1 text-xs text-muted">{paymentStageText}</p>
                 </div>
@@ -736,7 +734,7 @@ export function CheckoutView({
                       onClick={() => setPaymentMethod('upi')}
                       className={`flex flex-col items-center gap-1.5 border py-3 text-xs font-semibold cursor-pointer ${
                         paymentMethod === 'upi'
-                          ? 'border-berry bg-berry/8 text-ink'
+                          ? 'border-ink bg-petal/45 text-ink'
                           : 'border-ink/15 text-muted'
                       }`}
                     >
@@ -748,7 +746,7 @@ export function CheckoutView({
                       onClick={() => setPaymentMethod('card')}
                       className={`flex flex-col items-center gap-1.5 border py-3 text-xs font-semibold cursor-pointer ${
                         paymentMethod === 'card'
-                          ? 'border-berry bg-berry/8 text-ink'
+                          ? 'border-ink bg-petal/45 text-ink'
                           : 'border-ink/15 text-muted'
                       }`}
                     >
@@ -760,7 +758,7 @@ export function CheckoutView({
                       onClick={() => setPaymentMethod('netbanking')}
                       className={`flex flex-col items-center gap-1.5 border py-3 text-xs font-semibold cursor-pointer ${
                         paymentMethod === 'netbanking'
-                          ? 'border-berry bg-berry/8 text-ink'
+                          ? 'border-ink bg-petal/45 text-ink'
                           : 'border-ink/15 text-muted'
                       }`}
                     >
@@ -786,7 +784,9 @@ export function CheckoutView({
 
                   {paymentMethod === 'card' && (
                     <div className="mt-4 border border-ink/10 bg-whip p-3 text-xs text-muted">
-                      Test Visa · 4111 •••• •••• 1111 · Exp 12/29
+                      <span className="block">Test Visa</span>
+                      <span className="block tabular-nums">4111 •••• •••• 1111</span>
+                      <span className="block tabular-nums">Exp 12/29</span>
                     </div>
                   )}
 
@@ -807,9 +807,9 @@ export function CheckoutView({
                       type="button"
                       disabled={processingPayment}
                       onClick={() => handleSandboxPayment('paid')}
-                      className="h-11 w-full bg-berry text-sm font-semibold text-whip transition-colors hover:bg-ink cursor-pointer"
+                      className="h-11 w-full rounded-full bg-ink text-sm font-semibold text-whip transition-colors hover:bg-berry cursor-pointer"
                     >
-                      Complete Payment · {formatINR(paymentSession.amountPaise, { showDecimals: true })}
+                      Complete payment of {formatINR(paymentSession.amountPaise, { showDecimals: true })}
                     </button>
                     <button
                       type="button"
@@ -817,7 +817,7 @@ export function CheckoutView({
                       onClick={() => handleSandboxPayment('failed')}
                       className="h-9 w-full border border-ink/15 text-xs font-medium text-muted transition-colors hover:border-berry hover:text-berry cursor-pointer"
                     >
-                      Simulate Failed Payment Webhook
+                      Simulate failed payment
                     </button>
                   </div>
                 </>

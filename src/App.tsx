@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ArrowLeft, Shield, ShoppingBag } from 'lucide-react';
 import { BulkInquiryModal } from './components/BulkInquiryModal';
 import { CartDrawer } from './components/CartDrawer';
@@ -387,13 +388,25 @@ export function App() {
   );
 
   const handleNavigate = (view: AppView, sectionId?: string) => {
-    setActiveView(view);
-    if (view === 'storefront' && sectionId) {
-      window.setTimeout(() => {
-        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'auto' });
-      }, 60);
+    const go = () => {
+      setActiveView(view);
+      if (view === 'storefront' && sectionId) {
+        window.setTimeout(() => {
+          document.getElementById(sectionId)?.scrollIntoView({ behavior: 'auto' });
+        }, 60);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    };
+    // A view change is cut in like a slice (View Transitions); skipped for reduced motion.
+    const canCut =
+      view !== activeView &&
+      typeof document.startViewTransition === 'function' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (canCut) {
+      document.startViewTransition(() => flushSync(go));
     } else {
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      go();
     }
   };
 
@@ -546,7 +559,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-berry/25 bg-berry/10 px-4 py-2 text-center text-xs font-medium text-ink"
+          className="store-banner"
         >
           <span>{liveSyncBanner}</span>
         </div>
@@ -598,34 +611,27 @@ export function App() {
 
       {/* Sticky Floating Bag Bar for effortless thumb-first ordering on mobile & desktop */}
       {activeView === 'storefront' && cartItemCount > 0 && !isDrawerOpen && bagPreviewPricing && (
-        <div
-          className="fixed inset-x-3 bottom-3 z-40 sm:inset-x-auto sm:right-6 sm:bottom-6"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
-        >
+        <div className="bag-bar">
           <button
             type="button"
+            className="counter-button"
             onClick={handleOpenCart}
             aria-label={`View bag with ${cartItemCount} items, subtotal ${formatINR(
               bagPreviewPricing.taxablePaise
             )}`}
-            className="flex h-[52px] w-full items-center justify-between gap-4 rounded-2xl bg-ink px-4 text-whip shadow-xl ring-1 ring-whip/12 transition-colors duration-150 hover:bg-berry active:scale-[0.98] sm:h-auto sm:w-auto sm:min-w-[300px] sm:rounded-xl sm:px-5 sm:py-3 cursor-pointer"
           >
-            <div className="flex items-center gap-3 text-left">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-berry text-xs font-bold text-whip tabular-nums sm:rounded-lg">
-                {cartItemCount}
+            <span className="bag-bar-count" key={cartItemCount}>
+              {cartItemCount}
+            </span>
+            <span className="bag-bar-sum">
+              <span>
+                {cartItemCount} {cartItemCount === 1 ? 'item' : 'items'} in bag
               </span>
-              <div className="leading-tight">
-                <p className="text-xs font-semibold tabular-nums">
-                  {cartItemCount} {cartItemCount === 1 ? 'item' : 'items'} in bag
-                </p>
-                <p className="mt-0.5 text-[11px] text-whip/85 tabular-nums">
-                  {formatINR(bagPreviewPricing.taxablePaise)}
-                </p>
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap">
-              <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-              <span>View Bag →</span>
+              <strong>{formatINR(bagPreviewPricing.taxablePaise)}</strong>
+            </span>
+            <span className="bag-bar-go">
+              <ShoppingBag size={18} aria-hidden="true" />
+              <span>View bag</span>
             </span>
           </button>
         </div>

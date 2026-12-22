@@ -8,7 +8,7 @@ import {
   formatINR,
   SHOP_INFO,
 } from '../lib/pricing';
-import { resolveProductImage } from '../lib/productImages';
+import { counterImage } from '../lib/counterImages';
 import type { StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
 
@@ -69,7 +69,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
     `Hi ${SHOP_INFO.name}! I would like to place an order:`,
     ...items.map(
       (i) =>
-        `• ${i.quantity} × ${i.productName} (${i.variantLabel}${i.isEggless ? ', Eggless' : ''})${i.customMessage ? ` — "${i.customMessage}"` : ''}`
+        `• ${i.quantity} × ${i.productName} (${i.variantLabel}${i.isEggless ? ', Eggless' : ''})${i.customMessage ? `: "${i.customMessage}"` : ''}`
     ),
     `Fulfillment: ${fulfillmentType === 'PICKUP' ? 'Counter Pickup' : `Delivery (PIN ${pinCode || 'TBD'})`}`,
     `Approx Total: ${formatINR(pricing.totalPaise)}`,
@@ -94,12 +94,12 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
       ref={openSheet}
       onCancel={(event) => { event.preventDefault(); closeDrawer(); }}
       aria-label="Shopping bag"
-      className="fixed inset-0 z-50 flex items-end justify-end bg-ink/55 backdrop-blur-[2px] sm:items-stretch"
+      className="fixed inset-0 z-50 flex items-end justify-end bg-ink/55 sm:items-stretch"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeDrawer();
       }}
     >
-      <aside className="animate-fade-up flex h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-whip shadow-2xl sm:h-full sm:rounded-none">
+      <aside className="drawer-panel flex h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl bg-whip shadow-2xl sm:h-full sm:rounded-none">
         {/* Mobile grab handle */}
         <div className="flex justify-center pt-2.5 pb-0.5 sm:hidden" aria-hidden="true">
           <span className="h-1 w-10 rounded-full bg-ink/20" />
@@ -112,7 +112,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               Your Bag
             </h2>
             <p className="mt-0.5 text-xs text-muted tabular-nums">
-              {items.reduce((acc, item) => acc + item.quantity, 0)} item(s) · Server-verified INR pricing
+              {items.reduce((acc, item) => acc + item.quantity, 0)} item(s), server-verified INR pricing
             </p>
           </div>
           <button
@@ -210,7 +210,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
             </div>
           ) : (
             <p className="mt-2.5 text-xs text-muted">
-              Collect fresh from {SHOP_INFO.name}, {SHOP_INFO.fullAddress} · Zero delivery fee.
+              Collect fresh from {SHOP_INFO.name}, {SHOP_INFO.fullAddress}. Zero delivery fee.
             </p>
           )}
         </div>
@@ -241,7 +241,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               <button
                 type="button"
                 onClick={closeDrawer}
-                className="mt-6 h-11 rounded-xl bg-berry px-6 text-xs font-semibold text-whip transition-colors hover:bg-ink cursor-pointer sm:rounded-lg"
+                className="mt-6 h-11 rounded-full bg-ink px-6 text-xs font-semibold text-whip transition-colors hover:bg-berry cursor-pointer"
               >
                 Browse Today’s Menu
               </button>
@@ -251,7 +251,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               {items.map((item) => (
                 <li key={item.key} className="flex gap-3.5 py-3.5 first:pt-0 sm:gap-4 sm:py-4">
                   <img
-                    src={resolveProductImage(item.imageUrl)}
+                    src={counterImage({ name: item.productName, imageUrl: item.imageUrl })}
                     alt={item.productName}
                     decoding="async"
                     referrerPolicy="no-referrer"
@@ -272,7 +272,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
                       </button>
                     </div>
                     <p className="text-xs text-muted">
-                      {item.variantLabel} · {item.isEggless ? 'Eggless' : 'Classic'}
+                      {item.variantLabel}, {item.isEggless ? 'eggless' : 'classic'}
                     </p>
                     {item.customMessage && (
                       <p className="mt-1 text-xs italic text-berry">
@@ -420,11 +420,16 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               type="button"
               disabled={!storeConfig.isOpen}
               onClick={handleCheckoutClick}
-              className="mt-3.5 h-12 w-full rounded-xl bg-berry text-sm font-semibold tracking-wide text-whip transition-colors duration-150 hover:bg-ink active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:mt-4 sm:h-11 sm:rounded-lg"
+              className="sheet-cta mt-3.5 inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink text-sm font-semibold text-whip transition-colors duration-150 hover:bg-berry active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:mt-4 sm:h-11"
             >
-              {storeConfig.isOpen
-                ? `Proceed to Checkout · ${formatINR(pricing.totalPaise)}`
-                : 'Ordering Temporarily Paused'}
+              {storeConfig.isOpen ? (
+                <>
+                  Proceed to checkout
+                  <span className="cut-rate">{formatINR(pricing.totalPaise)}</span>
+                </>
+              ) : (
+                'Ordering Temporarily Paused'
+              )}
             </button>
 
             <a

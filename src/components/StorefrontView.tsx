@@ -271,10 +271,10 @@ export function StorefrontView({
       {!storeConfig.isOpen && (
         <div
           role="status"
-          className="border-b border-berry/25 bg-berry/10 px-4 py-2.5 text-center text-xs font-medium text-ink"
+          className="store-banner"
         >
-          <span className="inline-flex items-center justify-center gap-2">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            <AlertTriangle size={16} aria-hidden="true" />
             <span>{storeConfig.closedMessage}</span>
           </span>
         </div>
@@ -290,103 +290,81 @@ export function StorefrontView({
 
       {/* Recent Orders Quick Strip (local repeat ordering) */}
       {recentOrders.length > 0 && (
-        <section aria-label="Recent orders" className="mx-auto max-w-6xl px-3.5 pt-1 pb-2 sm:px-6 lg:px-8">
-          <div className="rounded-2xl border border-ink/10 bg-paper/80 p-3.5 sm:p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-ink">
-                {isTe ? 'మీ ఇటీవలి ఆర్డర్లు' : 'Recent Orders on This Device'}
-              </p>
-              <span className="text-[11px] text-muted">
-                {isTe ? 'ఒక్క ట్యాప్‌తో మళ్లీ ఆర్డర్ చేయండి' : 'Track or reorder in one tap'}
-              </span>
-            </div>
-            <div className="mt-2.5 flex gap-2.5 overflow-x-auto no-scrollbar pb-0.5">
-              {recentOrders.slice(0, 4).map((ro) => (
-                <div
-                  key={ro.orderNumber}
-                  className="flex min-w-[235px] shrink-0 flex-col justify-between rounded-xl border border-ink/12 bg-whip p-3"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="font-mono font-semibold text-ink">{ro.orderNumber}</span>
-                      <span className="font-semibold text-ink tabular-nums">
-                        {formatINR(ro.totalPaise)}
-                      </span>
-                    </div>
-                    <p className="mt-1 truncate text-xs text-muted">
-                      {ro.items.map((i) => `${i.quantity}× ${i.productName}`).join(', ')}
-                    </p>
-                  </div>
-                  <div className="mt-2.5 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onReorder?.(ro)}
-                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-berry px-2.5 text-[11px] font-semibold text-whip hover:bg-ink cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                      <span>{isTe ? 'మళ్లీ ఆర్డర్' : 'Reorder'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onTrackRecentOrder?.(ro.orderNumber, ro.trackingToken)}
-                      className="inline-flex h-8 items-center justify-center rounded-lg border border-ink/20 bg-paper px-2.5 text-[11px] font-semibold text-ink hover:border-ink cursor-pointer"
-                    >
-                      {isTe ? 'ట్రాక్' : 'Track'}
-                    </button>
-                  </div>
+        <section aria-labelledby="recent-heading" className="bakery-width recent-orders">
+          <div className="recent-head">
+            <h2 id="recent-heading">{isTe ? 'మీ ఇటీవలి ఆర్డర్లు' : 'Recent orders on this device'}</h2>
+            <p>{isTe ? 'ఒక్క ట్యాప్‌తో మళ్లీ ఆర్డర్ చేయండి' : 'Track or reorder in one tap'}</p>
+          </div>
+          <div className="recent-rail no-scrollbar">
+            {recentOrders.slice(0, 4).map((ro) => (
+              <div key={ro.orderNumber} className="recent-ticket">
+                <p className="recent-number">
+                  <span>{ro.orderNumber}</span>
+                  <strong>{formatINR(ro.totalPaise)}</strong>
+                </p>
+                <p className="recent-items">
+                  {ro.items.map((i) => `${i.quantity}× ${i.productName}`).join(', ')}
+                </p>
+                <div className="recent-actions">
+                  <button type="button" onClick={() => onReorder?.(ro)} className="counter-button">
+                    <RotateCcw size={16} aria-hidden="true" />
+                    <span>{isTe ? 'మళ్లీ ఆర్డర్' : 'Reorder'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onTrackRecentOrder?.(ro.orderNumber, ro.trackingToken)}
+                    className="quiet-button"
+                  >
+                    {isTe ? 'ట్రాక్' : 'Track'}
+                  </button>
                 </div>
-              ))}
-            </div>
+              </div>
+            ))}
           </div>
         </section>
       )}
 
-      {/* SECTION 2: Today's Full Bake Menu */}
-      <section id="menu" aria-labelledby="menu-heading" className="bakery-width bake-menu">
-        <div className="menu-heading-row">
-          <h2 id="menu-heading" tabIndex={-1}>
-            {isTe ? 'ఈరోజు తాజా బేక్స్' : 'Today’s Fresh Bakes'}
-          </h2>
-          {/* Search, Sort & View Mode Controls (16px mobile inputs prevent iOS Safari zoom) */}
-          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            <div className="relative w-full sm:w-64">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                aria-label="Search full bakery menu"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search cakes, puffs, biscuits..."
-                className="h-11 w-full rounded-xl border border-ink/18 bg-paper pl-10 pr-3 text-base text-ink placeholder:text-muted/65 focus:border-berry focus:outline-none sm:h-10 sm:rounded-lg sm:pl-9 sm:text-sm"
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-2 sm:justify-start">
+      {/* The counter book: today's full menu */}
+      <section id="menu" aria-labelledby="menu-heading" className="counter-book">
+        <div className="bakery-width">
+          <div className="book-head">
+            <h2 id="menu-heading" tabIndex={-1}>
+              {isTe ? 'ఈరోజు తాజా బేక్స్' : 'Fresh today at the Chirala counter'}
+            </h2>
+            <p className="book-count">
+              <strong>{products.length || 84}</strong> bakes in <strong>{totalVariantsCount || 118}</strong> sizes,
+              at direct counter rates
+            </p>
+            {/* Search, Sort & View Mode Controls (16px inputs prevent iOS Safari zoom) */}
+            <div className="book-tools">
+              <label className="book-search">
+                <Search size={18} aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search full bakery menu"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search cakes, puffs, biscuits"
+                />
+              </label>
               <select
                 aria-label="Sort menu items"
                 value={sortMode}
                 onChange={(e) => setSortMode(e.target.value as SortMode)}
-                className="h-11 flex-1 rounded-xl border border-ink/18 bg-paper px-3 text-base font-medium text-ink focus:border-berry focus:outline-none sm:h-10 sm:flex-none sm:rounded-lg sm:px-2.5 sm:text-xs"
+                className="book-sort"
               >
-                <option value="menu">Popular Order</option>
-                <option value="price_asc">Price: Low to High</option>
-                <option value="price_desc">Price: High to Low</option>
+                <option value="menu">Popular order</option>
+                <option value="price_asc">Price: low to high</option>
+                <option value="price_desc">Price: high to low</option>
               </select>
-
-              <div className="inline-flex h-11 shrink-0 rounded-xl border border-ink/18 bg-paper p-1 sm:h-10 sm:rounded-lg sm:p-0.5">
+              <div className="book-view" role="group" aria-label="Menu view">
                 <button
                   type="button"
                   aria-label="Gallery card view"
                   aria-pressed={displayMode === 'cards'}
                   onClick={() => setDisplayMode('cards')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer sm:rounded-md ${
-                    displayMode === 'cards' ? 'bg-ink text-whip' : 'text-muted hover:text-ink'
-                  }`}
                 >
-                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <LayoutGrid size={16} aria-hidden="true" />
                   <span>Menu</span>
                 </button>
                 <button
@@ -394,11 +372,8 @@ export function StorefrontView({
                   aria-label="Menu rate card ledger view"
                   aria-pressed={displayMode === 'ledger'}
                   onClick={() => setDisplayMode('ledger')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer sm:rounded-md ${
-                    displayMode === 'ledger' ? 'bg-ink text-whip' : 'text-muted hover:text-ink'
-                  }`}
                 >
-                  <List className="h-3.5 w-3.5" aria-hidden="true" />
+                  <List size={16} aria-hidden="true" />
                   <span>Rates</span>
                 </button>
               </div>
@@ -407,15 +382,15 @@ export function StorefrontView({
         </div>
 
         <div className="category-strip">
-          <div className="relative flex items-center gap-1.5">
+          <div className="bakery-width category-rail">
             {canScrollLeft && (
               <button
                 type="button"
                 aria-label="Scroll categories left"
                 onClick={() => scrollCategoryRailBy(-180)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-ink/18 bg-paper text-ink shadow-xs transition-colors hover:border-berry hover:text-berry cursor-pointer"
+                className="rail-arrow"
               >
-                <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                <ChevronLeft size={18} aria-hidden="true" />
               </button>
             )}
 
@@ -427,9 +402,8 @@ export function StorefrontView({
               onMouseMove={handleRailMouseMove}
               onMouseUp={endRailDrag}
               onMouseLeave={endRailDrag}
-              className={`flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar select-none ${
-                isDraggingRail ? 'cursor-grabbing' : 'cursor-grab'
-              }`}
+              className="no-scrollbar"
+              data-dragging={isDraggingRail || undefined}
             >
               {(['all', ...CATEGORY_ORDER] as const).map((cat) => (
                 <button
@@ -439,11 +413,6 @@ export function StorefrontView({
                   aria-selected={category === cat}
                   onClick={(e) => handleCategoryTabClick(cat, e.currentTarget)}
                 >
-                  {cat === 'all' ? (
-                    <LayoutGrid size={22} aria-hidden="true" />
-                  ) : (
-                    <img src={`/bakes/category-${cat}.webp`} alt="" draggable={false} />
-                  )}
                   <span>
                     {cat === 'all'
                       ? isTe
@@ -451,9 +420,9 @@ export function StorefrontView({
                         : 'All'
                       : isTe
                         ? CATEGORY_META[cat].teShortLabel
-                        : CATEGORY_META[cat].shortLabel}{' '}
-                    ({categoryCounts[cat] ?? 0})
+                        : CATEGORY_META[cat].shortLabel}
                   </span>
+                  <span className="tab-count">{categoryCounts[cat] ?? 0}</span>
                 </button>
               ))}
             </div>
@@ -463,129 +432,82 @@ export function StorefrontView({
                 type="button"
                 aria-label="Scroll categories right"
                 onClick={() => scrollCategoryRailBy(180)}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-ink/18 bg-paper text-ink shadow-xs transition-colors hover:border-berry hover:text-berry cursor-pointer"
+                className="rail-arrow"
               >
-                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                <ChevronRight size={18} aria-hidden="true" />
               </button>
             )}
           </div>
         </div>
 
-        {/* Non-Sticky Dietary Filter Row + Language Toggle + Item Count */}
-        <div className="menu-filters">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Dietary filters">
-            {DIETARY_FILTERS.map((f) => {
-              const active = dietary === f.key;
-              return (
-                <button
-                  key={f.key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setDietary(f.key)}
-                  className={`inline-flex h-9 items-center rounded-xl px-3.5 text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer sm:h-8 sm:rounded-lg sm:px-3 ${
-                    active
-                      ? 'bg-berry text-whip'
-                      : 'border border-ink/15 bg-paper text-muted hover:border-berry hover:text-ink'
-                  }`}
-                >
-                  {isTe ? f.teLabel : f.label}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            {onLangChange && (
-              <div
-                className="inline-flex h-8 items-center rounded-lg border border-ink/15 bg-paper p-0.5 text-[11px] font-semibold"
-                role="group"
-                aria-label="Menu language"
-              >
-                <button
-                  type="button"
-                  aria-pressed={lang === 'en'}
-                  onClick={() => onLangChange('en')}
-                  className={`h-full rounded-md px-2 cursor-pointer ${
-                    lang === 'en' ? 'bg-ink text-whip' : 'text-muted'
-                  }`}
-                >
-                  EN
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={lang === 'te'}
-                  onClick={() => onLangChange('te')}
-                  className={`h-full rounded-md px-2 cursor-pointer ${
-                    lang === 'te' ? 'bg-ink text-whip' : 'text-muted'
-                  }`}
-                >
-                  తెలుగు
-                </button>
-              </div>
-            )}
-            <span role="status" className="shrink-0 text-sm font-medium text-muted tabular-nums">
-              {filteredProducts.length} item{filteredProducts.length === 1 ? '' : 's'}
-            </span>
-          </div>
-        </div>
-
-        <p className="menu-caption">
-          <Info size={15} aria-hidden="true" />
-          <span>
-            {isTe ? 'లైవ్ మెనూ & ధరల పట్టిక' : 'Live Menu & Rate Card'} · {SHOP_INFO.imageDisclaimer}
-          </span>
-        </p>
-
-        {/* Active Category Editorial Note */}
-        {category !== 'all' && (
-          <div className="mt-4 flex flex-wrap items-baseline justify-between gap-2 sm:mt-5">
-            <p className="text-xs text-muted sm:text-sm">
-              <span className="font-bake text-base font-semibold text-ink mr-2 sm:text-lg">
-                {isTe ? CATEGORY_META[category].teLabel : CATEGORY_META[category].label}
+        <div className="bakery-width">
+          {/* Dietary Filter Row + Language Toggle + Item Count */}
+          <div className="menu-filters">
+            <div className="chip-row" role="group" aria-label="Dietary filters">
+              {DIETARY_FILTERS.map((f) => {
+                const active = dietary === f.key;
+                return (
+                  <button key={f.key} type="button" aria-pressed={active} onClick={() => setDietary(f.key)}>
+                    {isTe ? f.teLabel : f.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="filter-end">
+              {onLangChange && (
+                <div className="chip-row lang-switch" role="group" aria-label="Menu language">
+                  <button type="button" aria-pressed={lang === 'en'} onClick={() => onLangChange('en')}>
+                    EN
+                  </button>
+                  <button type="button" aria-pressed={lang === 'te'} onClick={() => onLangChange('te')}>
+                    తెలుగు
+                  </button>
+                </div>
+              )}
+              <span role="status" className="item-count">
+                {filteredProducts.length} item{filteredProducts.length === 1 ? '' : 's'}
               </span>
-              {CATEGORY_META[category].description}
-            </p>
+            </div>
           </div>
-        )}
 
-        {/* Product Grid / Ledger States */}
-        {loading ? (
-          <div className="mt-6 grid grid-cols-1 gap-6 sm:mt-10 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-12 lg:grid-cols-3">
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <div key={n} className="animate-pulse">
-                <div className="h-28 w-full rounded-xl bg-petal sm:aspect-[4/5] sm:h-auto" />
-                <div className="mt-3 h-4 w-1/3 rounded bg-petal" />
-                <div className="mt-2 h-5 w-3/4 rounded bg-petal" />
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <div className="mt-8 rounded-xl border border-berry/25 bg-paper p-8 text-center">
-            <p className="font-bake text-xl text-ink">Could not load today’s menu</p>
-            <p className="mt-2 text-sm text-muted">{error}</p>
-            <button
-              type="button"
-              onClick={onRetryLoad}
-              className="mt-5 rounded-lg bg-berry px-5 py-2.5 text-xs font-semibold text-whip hover:bg-ink cursor-pointer"
-            >
-              Retry
-            </button>
-          </div>
-        ) : filteredProducts.length === 0 ? (
-          <div className="mt-4 pb-24 sm:mt-6 sm:pb-0">
-            <div className="rounded-xl border border-ink/10 bg-blush/55 px-5 py-7 text-center sm:px-6 sm:py-10">
-              <p className="font-bake text-xl text-ink">No bakes match those filters</p>
-              <p className="mx-auto mt-2 max-w-md text-sm text-muted">
+          {/* Active Category Editorial Note */}
+          {category !== 'all' && (
+            <p className="category-note">
+              <strong>{isTe ? CATEGORY_META[category].teLabel : CATEGORY_META[category].label}</strong>
+              <span>{CATEGORY_META[category].description}</span>
+            </p>
+          )}
+
+          {/* Product Grid / Ledger States */}
+          {loading ? (
+            <div className="product-grid" aria-busy="true">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <div key={n} className="bake-card is-loading" aria-hidden="true">
+                  <div className="bake-photo" />
+                  <div className="load-line" />
+                  <div className="load-line short" />
+                </div>
+              ))}
+            </div>
+          ) : error ? (
+            <div className="menu-state">
+              <p className="menu-state-title">Could not load today’s menu</p>
+              <p>{error}</p>
+              <button type="button" onClick={onRetryLoad} className="counter-button">
+                Retry
+              </button>
+            </div>
+          ) : filteredProducts.length === 0 ? (
+            <div className="menu-state">
+              <p className="menu-state-title">No bakes match those filters</p>
+              <p>
                 {category !== 'all' && dietary !== 'all'
                   ? `No ${DIETARY_FILTERS.find((f) => f.key === dietary)?.label.toLowerCase()} items in ${CATEGORY_META[category].label}. Clear the dietary filter or browse all ${products.length} fresh bakes.`
                   : `Try clearing your search or switching categories to see all ${products.length} fresh items.`}
               </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <div className="menu-state-actions">
                 {category !== 'all' && dietary !== 'all' && (
-                  <button
-                    type="button"
-                    onClick={() => setDietary('all')}
-                    className="rounded-lg bg-berry px-5 py-2.5 text-xs font-semibold text-whip transition-colors hover:bg-ink cursor-pointer"
-                  >
+                  <button type="button" onClick={() => setDietary('all')} className="counter-button">
                     Show all {CATEGORY_META[category].shortLabel}
                   </button>
                 )}
@@ -596,148 +518,123 @@ export function StorefrontView({
                     setDietary('all');
                     setSearchQuery('');
                   }}
-                  className="rounded-lg border border-ink/25 bg-paper px-5 py-2.5 text-xs font-semibold text-ink transition-colors hover:border-ink cursor-pointer"
+                  className="quiet-button"
                 >
-                  Reset Filters
+                  Reset filters
                 </button>
               </div>
             </div>
-          </div>
-        ) : displayMode === 'ledger' ? (
-          /* Editorial Menu Rate Card Table (Direct Net Counter Rates) */
-          <div className="rate-table mt-6 overflow-x-auto rounded-xl border border-ink/12 bg-paper sm:mt-8">
-            <table className="w-full border-collapse text-left text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-ink/15 bg-blush/80 text-xs font-semibold text-ink">
-                  <th className="px-3 py-3 sm:px-4">Item Name</th>
-                  <th className="px-3 py-3 sm:px-4">Variant</th>
-                  <th className="hidden px-4 py-3 md:table-cell">Category</th>
-                  <th className="px-3 py-3 text-right sm:px-4">Price (₹)</th>
-                  <th className="px-3 py-3 text-right sm:px-4">Order</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-ink/10">
-                {filteredProducts.flatMap((product) =>
-                  product.variants.map((variant) => {
-                    const soldOut =
-                      !product.isAvailable ||
-                      (variant.stockRemaining !== null && variant.stockRemaining <= 0);
-                    return (
-                      <tr key={variant.id} className="hover:bg-whip">
-                        <td className="px-3 py-3 sm:px-4">
-                          <button
-                            type="button"
-                            onClick={() => onSelectProduct(product)}
-                            className="font-bake text-sm font-medium text-ink hover:text-berry cursor-pointer text-left sm:text-base"
-                          >
-                            {product.name}
-                          </button>
-                          <p className="text-[10px] text-berry sm:text-[11px]">
-                            {product.isVegan
-                              ? 'Vegan'
-                              : product.isEgglessAvailable
-                                ? 'Eggless'
-                                : product.name.toLowerCase().includes('chicken')
-                                  ? 'Non-Veg'
-                                  : 'With Egg'}
-                          </p>
-                        </td>
-                        <td className="px-3 py-3 text-xs text-muted whitespace-nowrap sm:px-4">
-                          {variant.label}
-                        </td>
-                        <td className="hidden px-4 py-3 text-xs text-muted whitespace-nowrap md:table-cell">
-                          {CATEGORY_META[product.category]?.shortLabel}
-                        </td>
-                        <td className="px-3 py-3 text-right font-semibold text-ink tabular-nums whitespace-nowrap sm:px-4">
-                          {formatINR(variant.pricePaise)}
-                        </td>
-                        <td className="px-3 py-3 text-right whitespace-nowrap sm:px-4">
-                          <button
-                            type="button"
-                            disabled={soldOut}
-                            onClick={() => onQuickAdd(product, variant)}
-                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                              soldOut
-                                ? 'border border-ink/15 text-muted cursor-not-allowed'
-                                : 'bg-berry text-whip hover:bg-ink cursor-pointer'
-                            }`}
-                          >
-                            {soldOut ? 'Sold Out' : '+ Add'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <>
-            <div className="product-grid">
-              {visibleProducts.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onSelect={onSelectProduct}
-                  onQuickAdd={onQuickAdd}
-                />
-              ))}
+          ) : displayMode === 'ledger' ? (
+            /* Printed rate card (direct net counter rates) */
+            <div className="rate-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Item name</th>
+                    <th scope="col">Variant</th>
+                    <th scope="col" className="rate-cat">Category</th>
+                    <th scope="col" className="rate-num">Price (₹)</th>
+                    <th scope="col" className="rate-num">Order</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredProducts.flatMap((product) =>
+                    product.variants.map((variant) => {
+                      const soldOut =
+                        !product.isAvailable ||
+                        (variant.stockRemaining !== null && variant.stockRemaining <= 0);
+                      return (
+                        <tr key={variant.id}>
+                          <td>
+                            <button type="button" onClick={() => onSelectProduct(product)} className="rate-name">
+                              {product.name}
+                            </button>
+                            <span className="rate-diet">
+                              {product.isVegan
+                                ? 'Vegan'
+                                : product.isEgglessAvailable
+                                  ? 'Eggless'
+                                  : product.name.toLowerCase().includes('chicken')
+                                    ? 'Non-Veg'
+                                    : 'With Egg'}
+                            </span>
+                          </td>
+                          <td className="rate-variant">{variant.label}</td>
+                          <td className="rate-cat">{CATEGORY_META[product.category]?.shortLabel}</td>
+                          <td className="rate-num rate-price">{formatINR(variant.pricePaise)}</td>
+                          <td className="rate-num">
+                            <button
+                              type="button"
+                              disabled={soldOut}
+                              onClick={() => onQuickAdd(product, variant)}
+                              className="rate-add"
+                            >
+                              {soldOut ? 'Sold out' : 'Add'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
-
-            {shouldPaginate && (
-              <div className="mt-8 flex flex-col items-center border-t border-ink/10 pt-6 text-center sm:mt-10 sm:pt-8">
-                <p className="text-xs text-muted tabular-nums">
-                  Showing {visibleProducts.length} of {filteredProducts.length} fresh bakes
-                </p>
-                <div className="mt-4 flex w-full flex-col items-stretch justify-center gap-2.5 sm:w-auto sm:flex-row sm:items-center sm:gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAllInAllTab(true)}
-                    className="h-11 rounded-xl bg-ink px-6 text-xs font-semibold tracking-wide text-whip transition-colors hover:bg-berry cursor-pointer sm:rounded-lg"
-                  >
-                    Show All {filteredProducts.length} Items
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => browse('ledger')}
-                    className="h-11 rounded-xl border border-ink/25 bg-paper px-6 text-xs font-semibold tracking-wide text-ink transition-colors hover:border-ink cursor-pointer sm:rounded-lg"
-                  >
-                    Open Full Rate Card
-                  </button>
-                </div>
+          ) : (
+            <>
+              <div className="product-grid" key={`${category}-${dietary}-${sortMode}`}>
+                {visibleProducts.map((product, index) => (
+                  <ProductCard
+                    key={product.id}
+                    index={index}
+                    product={product}
+                    onSelect={onSelectProduct}
+                    onQuickAdd={onQuickAdd}
+                  />
+                ))}
               </div>
-            )}
-          </>
-        )}
+
+              {shouldPaginate && (
+                <div className="menu-more">
+                  <p>
+                    Showing {visibleProducts.length} of {filteredProducts.length} fresh bakes
+                  </p>
+                  <div className="menu-state-actions">
+                    <button type="button" onClick={() => setShowAllInAllTab(true)} className="counter-button">
+                      Show all {filteredProducts.length} items
+                    </button>
+                    <button type="button" onClick={() => browse('ledger')} className="quiet-button">
+                      Open full rate card
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          <p className="menu-caption">
+            <Info size={16} aria-hidden="true" />
+            <span>{SHOP_INFO.imageDisclaimer}</span>
+          </p>
+        </div>
       </section>
 
-      <section aria-label="Bakery services" className="bakery-width service-strip">
-        <div className="min-w-0">
-          <p className="text-base font-semibold text-ink tabular-nums">
-            {products.length || 84} Items · {totalVariantsCount || 118} Sizes
-          </p>
-          <p className="mt-0.5 text-sm text-muted sm:mt-1">
-            Cool cakes, eggless cakes, hot puffs, biscuits & rusks.
-          </p>
-        </div>
-        <div className="min-w-0">
-          <p className="text-base font-semibold text-ink">Direct Counter Rates</p>
-          <p className="mt-0.5 text-sm text-muted sm:mt-1">
-            Honest INR prices straight from our kitchen — no extra charges.
-          </p>
-        </div>
-        <div className="min-w-0">
-          <p className="text-base font-semibold text-ink">100% Eggless Range</p>
-          <p className="mt-0.5 text-sm text-muted sm:mt-1">
-            Dedicated eggless cool cakes, biscuits & veg puffs.
-          </p>
-        </div>
-        <div className="min-w-0">
-          <p className="text-base font-semibold text-ink">Chirala Delivery & Pickup</p>
-          <p className="mt-0.5 text-sm text-muted sm:mt-1">
-            Muntha Vari Centre, Perala, Epurupalem & Vetapalem.
-          </p>
+      <section aria-label="Bakery services" className="service-strip">
+        <div className="bakery-width service-grid">
+          <p className="service-statement">Cool cakes, eggless cakes, hot puffs, biscuits and rusks.</p>
+          <dl>
+            <div>
+              <dt>Direct counter rates</dt>
+              <dd>Honest INR prices straight from our kitchen, with no extra charges.</dd>
+            </div>
+            <div>
+              <dt>100% eggless range</dt>
+              <dd>Dedicated eggless cool cakes, biscuits and veg puffs.</dd>
+            </div>
+            <div>
+              <dt>Chirala delivery and pickup</dt>
+              <dd>Muntha Vari Centre, Perala, Epurupalem and Vetapalem.</dd>
+            </div>
+          </dl>
         </div>
       </section>
       <BakeryDetails storeConfig={storeConfig} isTe={isTe} onOpenBulkInquiry={onOpenBulkInquiry} />

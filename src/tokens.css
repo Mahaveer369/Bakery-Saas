@@ -1,0 +1,109 @@
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/fraunces.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url("/fonts/hanken-grotesk.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Noto Sans Telugu";
+  src: url("/fonts/noto-sans-telugu.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0C00-0C7F,U+200C-200D,U+25CC;
+}
+
+@theme static {
+  /* Strawberry Whip. Ink, paper and rule tints are derived from these four swatches. */
+  --color-whip: #FDE9EE;
+  --color-petal: #F7B7C9;
+  --color-rose: #EB6B8F;
+  --color-strawberry: #D44A74;
+  --color-ink: color-mix(in srgb, var(--color-strawberry) 34%, black);
+  --color-muted: color-mix(in srgb, var(--color-ink) 76%, var(--color-whip));
+  --color-berry: color-mix(in srgb, var(--color-strawberry) 56%, var(--color-ink));
+  --color-blush: color-mix(in srgb, var(--color-petal) 45%, var(--color-whip));
+  --color-paper: color-mix(in srgb, var(--color-whip) 38%, white);
+  --color-rule: color-mix(in srgb, var(--color-ink) 27%, transparent);
+  --color-wall: color-mix(in srgb, var(--color-petal) 86%, var(--color-rose));
+  --color-shadow: color-mix(in srgb, var(--color-ink) 30%, transparent);
+  --color-veg: oklch(47% 0.11 152);
+  --color-rule-light: color-mix(in srgb, var(--color-whip) 24%, transparent);
+  --color-accent: var(--color-strawberry);
+  --color-accent-ink: var(--color-ink);
+  --color-focus: var(--color-ink);
+  --font-bake: "Fraunces", "Noto Sans Telugu", Georgia, serif;
+  --font-body: "Hanken Grotesk", "Noto Sans Telugu", sans-serif;
+  --text-display: clamp(3rem, 8.6vw, 9.25rem);
+  --text-section: clamp(2.625rem, 5.25vw, 5.5rem);
+  --text-title: clamp(1.5rem, 2.15vw, 2.25rem);
+  --text-lead: clamp(1.125rem, 1.55vw, 1.5rem);
+  --radius-card: 4px;
+  --tracking-display: -0.055em;
+  --ease-cut: cubic-bezier(.18, .76, .16, 1);
+  --ease-turn: cubic-bezier(.65, 0, .25, 1);
+}
+
+:root {
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-ml: 20px;
+  --space-lg: 24px;
+  --space-lg-plus: 32px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+  --container: 1440px;
+  --gutter: clamp(32px, 5.6vw, 96px);
+  --gap-columns: 32px;
+  --section-gap-s: 120px;
+  --section-gap: 144px;
+  --section-gap-l: 176px;
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+  --rule-hair: 1px;
+  --nav-height: clamp(76px, 6vw, 96px);
+  --control: 48px;
+  --line: var(--color-rule);
+}
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 28px;
+    --gap-columns: 24px;
+    --section-gap-s: 80px;
+    --section-gap: 96px;
+    --section-gap-l: 120px;
+    --nav-height: 68px;
+  }
+}
+@media (max-width: 40rem) {
+  :root {
+    --gutter: clamp(16px, 5vw, 24px);
+    --section-gap-s: 56px;
+    --section-gap: 72px;
+    --section-gap-l: 96px;
+    --gap-columns: 16px;
+    --nav-height: 64px;
+  }
+}

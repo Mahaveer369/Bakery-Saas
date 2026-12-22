@@ -10,88 +10,64 @@ interface FooterProps {
 
 export function Footer({ onNavigate, onOpenBulkInquiry }: FooterProps) {
   return (
-    <footer className="border-t border-ink/10 bg-petal pb-24 sm:pb-0">
-      <div className="bakery-width py-12">
-        <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
-          <div className="md:col-span-5">
-            <p className="font-bake text-2xl font-semibold text-ink">
-              {SHOP_INFO.name}
-            </p>
-            <p className="mt-2.5 flex items-start gap-2 max-w-sm text-sm leading-relaxed text-muted">
-              <MapPin className="mt-1 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
+    <footer className="colophon">
+      <div className="bakery-width">
+        <p className="colophon-mark" aria-hidden="true">
+          {SHOP_INFO.name}
+        </p>
+        <div className="colophon-grid">
+          <div className="colophon-where">
+            <p className="colophon-name">{SHOP_INFO.name}</p>
+            <p className="colophon-address">
+              <MapPin size={18} aria-hidden="true" />
               <span>{SHOP_INFO.fullAddress}</span>
             </p>
-            <p className="mt-3 text-xs leading-relaxed text-muted/90">
-              {SHOP_INFO.imageDisclaimer}
-            </p>
+            <p className="colophon-note">{SHOP_INFO.imageDisclaimer}</p>
           </div>
 
-          <div className="md:col-span-3">
-            <p className="text-xs font-semibold text-ink">Order Online</p>
-            <ul className="mt-3 space-y-2 text-sm text-muted">
+          <nav aria-label="Footer" className="colophon-links">
+            <p className="colophon-label">Order online</p>
+            <ul>
               <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('storefront', 'menu')}
-                  className="transition-colors hover:text-ink cursor-pointer"
-                >
-                  Today’s Fresh Menu
+                <button type="button" onClick={() => onNavigate('storefront', 'menu')}>
+                  Today’s fresh menu
                 </button>
               </li>
               <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('storefront', 'craft')}
-                  className="transition-colors hover:text-ink cursor-pointer"
-                >
-                  Visit Our Bakery
+                <button type="button" onClick={() => onNavigate('storefront', 'craft')}>
+                  Visit our bakery
                 </button>
               </li>
               <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('track')}
-                  className="transition-colors hover:text-ink cursor-pointer"
-                >
-                  Track Your Order
+                <button type="button" onClick={() => onNavigate('track')}>
+                  Track your order
                 </button>
               </li>
               {onOpenBulkInquiry && (
                 <li>
-                  <button
-                    type="button"
-                    onClick={onOpenBulkInquiry}
-                    className="transition-colors hover:text-ink cursor-pointer"
-                  >
-                    Bulk & Custom Cakes
+                  <button type="button" onClick={onOpenBulkInquiry}>
+                    Bulk and custom cakes
                   </button>
                 </li>
               )}
             </ul>
-            <div className="mt-4 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted">
+            <ul className="colophon-cats">
               {CATEGORY_ORDER.map((cat) => (
-                <a
-                  key={cat}
-                  href={getCategoryPath(cat)}
-                  className="hover:text-berry hover:underline"
-                >
-                  {CATEGORY_META[cat].shortLabel}
-                </a>
+                <li key={cat}>
+                  <a href={getCategoryPath(cat)}>{CATEGORY_META[cat].shortLabel}</a>
+                </li>
               ))}
-            </div>
-          </div>
+            </ul>
+          </nav>
 
-          <div className="md:col-span-4">
-            <p className="text-xs font-semibold text-ink">Hours & Contact</p>
-            <ul className="mt-3 space-y-2 text-sm text-muted">
-              <li>Open Daily: {SHOP_INFO.hours}</li>
+          <div className="colophon-contact">
+            <p className="colophon-label">Hours and contact</p>
+            <ul>
+              <li>Open daily {SHOP_INFO.hours}</li>
               <li>
-                <a
-                  href={`tel:+91${SHOP_INFO.phoneRaw}`}
-                  className="inline-flex items-center gap-1.5 font-medium text-ink transition-colors hover:text-berry"
-                >
-                  <Phone className="h-3.5 w-3.5 text-berry" aria-hidden="true" />
-                  <span className="tabular-nums">{SHOP_INFO.phone}</span>
+                <a href={`tel:+91${SHOP_INFO.phoneRaw}`}>
+                  <Phone size={16} aria-hidden="true" />
+                  <span>{SHOP_INFO.phone}</span>
                 </a>
               </li>
               <li>
@@ -99,27 +75,23 @@ export function Footer({ onNavigate, onOpenBulkInquiry }: FooterProps) {
                   href={buildWhatsAppUrl(`Hi ${SHOP_INFO.name}! I'd like to ask about an order.`)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 font-medium text-berry hover:underline"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>WhatsApp Bakery Counter</span>
+                  <MessageCircle size={16} aria-hidden="true" />
+                  <span>WhatsApp bakery counter</span>
                 </a>
               </li>
-              <li className="font-mono text-xs text-ink">
-                FSSAI Lic. No. {SHOP_INFO.fssai}
-              </li>
-              <li className="text-xs text-muted">
-                Direct bakery counter rates in INR (₹)
-              </li>
+              <li className="colophon-fssai">FSSAI Lic. No. {SHOP_INFO.fssai}</li>
+              <li>Direct bakery counter rates in INR (₹)</li>
             </ul>
           </div>
         </div>
 
-        <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t border-ink/10 pt-6 text-xs text-muted sm:flex-row sm:items-center">
+        <div className="colophon-base">
           <p>
-            © {new Date().getFullYear()} {SHOP_INFO.name}, {SHOP_INFO.city}. All rights reserved.
+            © {new Date().getFullYear()} {SHOP_INFO.name}, {SHOP_INFO.city}.
           </p>
-          <p>Server-verified pricing · Secured by Razorpay</p>
+          <p>Server-verified pricing</p>
+          <p>Secured by Razorpay</p>
         </div>
       </div>
     </footer>

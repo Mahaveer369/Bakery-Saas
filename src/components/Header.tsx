@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { Menu, Phone, ShoppingBag } from 'lucide-react';
+import { Menu, Phone, ShoppingBag, X } from 'lucide-react';
 import { SHOP_INFO } from '../lib/pricing';
 
 export type AppView = 'storefront' | 'checkout' | 'track';
@@ -23,20 +23,42 @@ export function Header({ activeView, cartItemCount, onNavigate, onOpenCart }: He
         Menu
       </button>
       <button type="button" onClick={() => navigate('storefront', 'craft')}>
-        Visit Bakery
+        Visit bakery
       </button>
       <button
         type="button"
         aria-current={activeView === 'track' ? 'page' : undefined}
         onClick={() => navigate('track')}
       >
-        Track Order
+        Track order
       </button>
     </>
+  );
+  const phone = (
+    <a href={`tel:+91${SHOP_INFO.phoneRaw}`} aria-label={`Call ${SHOP_INFO.name} at ${SHOP_INFO.phone}`}>
+      <Phone size={17} aria-hidden="true" />
+      <span>{SHOP_INFO.phone}</span>
+    </a>
   );
   return (
     <header className="shop-header">
       <div className="bakery-width shop-nav">
+        <nav aria-label="Primary navigation" className="wide-nav">
+          {links}
+        </nav>
+        <button
+          className="nav-toggle"
+          type="button"
+          popoverTarget="shop-links"
+          aria-label="Toggle navigation"
+        >
+          <Menu size={23} aria-hidden="true" />
+          <X size={23} aria-hidden="true" />
+        </button>
+        <nav ref={menu} id="shop-links" popover="auto" aria-label="Mobile navigation">
+          {links}
+          {phone}
+        </nav>
         <button type="button" className="shop-name" onClick={() => navigate('storefront')}>
           <svg
             viewBox="0 0 48 48"
@@ -53,37 +75,18 @@ export function Header({ activeView, cartItemCount, onNavigate, onOpenCart }: He
           </svg>
           {SHOP_INFO.name}
         </button>
-        <nav aria-label="Primary navigation" className="wide-nav">
-          {links}
-        </nav>
         <div className="nav-actions">
-          <a
-            href={`tel:+91${SHOP_INFO.phoneRaw}`}
-            aria-label={`Call ${SHOP_INFO.name} at ${SHOP_INFO.phone}`}
-          >
-            <Phone size={17} />
-            <span>{SHOP_INFO.phone}</span>
-          </a>
+          {phone}
           <button
             type="button"
             className="bag-button"
             onClick={onOpenCart}
             aria-label={`Open shopping bag, ${cartItemCount} items`}
           >
-            <ShoppingBag size={18} />
-            <span>Bag ({cartItemCount})</span>
+            <ShoppingBag size={20} aria-hidden="true" />
+            <span>Bag</span>
+            <span key={cartItemCount} className="bag-count" aria-live="polite">{cartItemCount}</span>
           </button>
-          <button
-            type="button"
-            className="nav-toggle"
-            popoverTarget="shop-links"
-            aria-label="Open navigation"
-          >
-            <Menu size={23} />
-          </button>
-          <nav ref={menu} id="shop-links" popover="auto" aria-label="Mobile navigation">
-            {links}
-          </nav>
         </div>
       </div>
     </header>

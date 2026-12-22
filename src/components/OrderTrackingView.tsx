@@ -109,12 +109,11 @@ export function OrderTrackingView({
   return (
     <section className="mx-auto max-w-4xl px-4 py-12 sm:px-6 lg:px-8">
       <div className="border-b border-ink/10 pb-8">
-        <p className="text-xs font-medium text-muted">Live Bakehouse Status</p>
-        <h1 className="mt-1.5 font-bake text-3xl font-semibold text-ink sm:text-4xl">
-          Track Your Order
+        <h1 className="font-bake text-3xl font-semibold text-ink sm:text-4xl">
+          Track your order live
         </h1>
         <p className="mt-2 text-sm text-muted">
-          Enter your order number to check live payment confirmation, kitchen baking stage, and order receipt.
+          Enter your order number to see payment, baking stage and receipt.
         </p>
 
         <form onSubmit={handleLookup} className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:flex-row sm:gap-3">
@@ -150,9 +149,9 @@ export function OrderTrackingView({
           <button
             type="submit"
             disabled={loading}
-            className="h-12 rounded-xl bg-berry px-6 text-sm font-semibold text-whip transition-colors hover:bg-ink active:scale-[0.98] cursor-pointer whitespace-nowrap sm:h-11 sm:rounded-lg"
+            className="h-12 rounded-full bg-ink px-6 text-sm font-semibold text-whip transition-colors hover:bg-berry active:scale-[0.98] cursor-pointer whitespace-nowrap sm:h-11"
           >
-            {loading ? 'Checking...' : 'Track Order'}
+            {loading ? 'Checking…' : 'Track Order'}
           </button>
         </form>
 
@@ -169,7 +168,7 @@ export function OrderTrackingView({
           >
             BAK-2026-0041
           </button>
-          <span aria-hidden="true">·</span>
+          <span>or</span>
           <button
             type="button"
             onClick={() => {
@@ -198,7 +197,6 @@ export function OrderTrackingView({
             <div>
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted">
                 <span className="font-mono font-medium text-ink">{order.orderNumber}</span>
-                <span aria-hidden="true">·</span>
                 <span
                   className={
                     order.paymentStatus === 'PAID'
@@ -214,7 +212,6 @@ export function OrderTrackingView({
                       ? 'Payment: Pay at Pickup (Counter)'
                       : `Payment: ${order.paymentStatus.replace(/_/g, ' ')}`}
                 </span>
-                <span aria-hidden="true">·</span>
                 <span>
                   {order.fulfillmentType === 'PICKUP' ? 'Bakehouse Pickup' : 'Chilled Delivery'}
                 </span>
@@ -259,9 +256,9 @@ export function OrderTrackingView({
                     <div
                       className={`flex h-7 w-7 shrink-0 items-center justify-center text-xs font-semibold tabular-nums ${
                         isDone
-                          ? 'bg-berry text-whip'
+                          ? 'bg-ink text-whip'
                           : isCurrent
-                            ? 'bg-berry text-whip'
+                            ? 'bg-ink text-whip'
                             : 'border border-ink/20 text-muted'
                       }`}
                     >
@@ -275,7 +272,7 @@ export function OrderTrackingView({
                       >
                         {step.label}
                       </p>
-                      <p className="mt-0.5 text-[11px] leading-snug text-muted">{step.detail}</p>
+                      <p className="mt-0.5 text-xs leading-snug text-muted">{step.detail}</p>
                     </div>
                   </li>
                 );
@@ -297,7 +294,7 @@ export function OrderTrackingView({
                         {item.quantity} × {item.productNameSnapshot}
                       </p>
                       <p className="text-xs text-muted">
-                        {item.variantLabelSnapshot} · {item.isEggless ? 'Eggless' : 'Classic'}
+                        {item.variantLabelSnapshot}, {item.isEggless ? 'eggless' : 'classic'}
                       </p>
                       {item.customMessage && (
                         <p className="mt-1 text-xs italic text-berry">
@@ -314,14 +311,14 @@ export function OrderTrackingView({
 
               <div className="mt-4 border-t border-ink/10 pt-4 text-xs text-muted">
                 <p className="font-semibold text-ink">Recipient</p>
-                <p className="mt-1">
-                  {order.customerName} · {order.customerPhone} · {order.customerEmail}
-                </p>
+                <p className="mt-1">{order.customerName}</p>
+                <p className="tabular-nums">{order.customerPhone}</p>
+                {order.customerEmail && <p>{order.customerEmail}</p>}
                 {order.deliveryAddress ? (
                   <p className="mt-1">
                     {order.deliveryAddress.line1}
                     {order.deliveryAddress.landmark ? `, ${order.deliveryAddress.landmark}` : ''},{' '}
-                    {order.deliveryAddress.city} — {order.deliveryAddress.pinCode}
+                    {order.deliveryAddress.city} {order.deliveryAddress.pinCode}
                   </p>
                 ) : (
                   <p className="mt-1">
@@ -366,7 +363,7 @@ export function OrderTrackingView({
                 </div>
               </dl>
 
-              <div className="mt-4 space-y-1 border-t border-ink/10 pt-3 font-mono text-[11px] text-muted">
+              <div className="mt-4 space-y-1 border-t border-ink/10 pt-3 text-xs text-muted tabular-nums">
                 {order.razorpayPaymentId && <p>Razorpay Ref: {order.razorpayPaymentId}</p>}
                 <p>FSSAI Lic. No.: {SHOP_INFO.fssai}</p>
                 <p>
@@ -394,7 +391,7 @@ export function OrderTrackingView({
               )}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-berry px-5 text-xs font-semibold text-whip hover:bg-ink"
+              className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-xs font-semibold text-whip hover:bg-berry"
             >
               <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Confirm / Share on WhatsApp</span>

@@ -1,20 +1,31 @@
+/* Hallmark · shape: Marquee Hero · genre: editorial · theme: brand · redesign: full · paper: oklch(95% 0.023 359) · accent: oklch(61% 0.177 4) · display: Fraunces · body: Hanken Grotesk · hero: Poster · nav: masthead · footer: colophon · signature: The First Cut · axes: light/serif/pink · posture: Full-palette · job: buy · draw: 938dea · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H5 E4 S4 R5 V4 · weakest: S, the cake needed to belong to Chirala; pair the lifted slice with its live weight, counter rate and pickup address. */
+/* Hallmark · hero-review: fix · 5 findings · 5 resolved · finish-review: subagent, fix · 8 findings · 5 resolved, 1 partial (the counter-book idea reaches the cards as weight and rate pairs on every size button, no further), 2 dismissed on measurement (375 cards are already 96px-thumb rows; footer links compute at 15 to 16px) · gap: none */
+/* Hallmark · dismissed 28a · the LCP is the hero plate with fetchpriority high; the lazy images in BakeryDetails and ProductCard sit below the fold */
+/* Hallmark · dismissed 49 · the checkout payment choice is a radio card, title "Pay online now" over a description; the title never wraps and the description is meant to */
+/* Hallmark · dismissed F7 · the pills it names sit inside controls: the bag count, the order price chip, the bag bar count and its View bag tab, the view toggle segments */
+/* Hallmark · dismissed kept localhost:3000 · that is the owner's dev server on the real database; it now serves this same working copy, so the before record is compared by links and handlers (10/10, 106/106) and the before screenshots in .hallmark/before */
+/* Hallmark · open 37 and 7b · the Playfair, Plus Jakarta and JetBrains tokens and the black-on-white KOT print belong to the kitchen admin console, which the owner said not to disturb; the storefront renders Fraunces, Hanken Grotesk and Noto Sans Telugu only, on the brand pinks */
+/* Hallmark · dropped category thumbnail images in the category tabs · the tab strip reads as type with live counts; the seven category photos stay in public/bakes for SEO routes */
+/* Hallmark · dropped "Gurukrupa Bakery · Custom & Festival Orders" eyebrow · 54 and 63 name it; folded into the heading "Bulk, custom and festival cakes" (was "Bulk & Custom Cake Request") */
+/* Hallmark · reworded "Request Custom / Bulk Cake" to "Request a custom cake" · 49a names it (wrapped at 320) */
+/* Hallmark · reworded "Sold Out Today, Next Batch Tomorrow" (joined by a dash) to "Sold out today" on the photo and "Next batch tomorrow" in place of the add button · 19 names the dash, 49 the long label */
+/* Hallmark · dropped "Live Bakehouse Status" eyebrow · 54 names it; folded into the heading "Track your order live" (was "Track Your Order") */
+/* Hallmark · reworded "Online Pay (UPI / Card / Netbanking)" to "Pay online now", the methods moved into its description, and "Simulate Failed Payment Webhook" to "Simulate failed payment" · 49 names the long labels */
+/* Hallmark · reworded "Live Menu & Rate Card · <disclaimer>" to the disclaimer alone, and "View Bag →" to "View bag" · 63 names the dot and the glued arrow */
+/* Hallmark · reworded "© <year> Gurukrupa Bakery. All rights reserved." to "© <year> Gurukrupa Bakery, Chirala." · 69 names the filler */
+/* Hallmark · reworded item meta "<size> · Eggless" to "<size>, eggless", "Proceed to Checkout · ₹x" to "Proceed to checkout ₹x", "Confirm Pickup Order · Pay ₹x at Counter" to "Confirm order, pay ₹x at counter", "Complete Payment · ₹x" to "Complete payment of ₹x" · 63 names the dot */
+/* Hallmark · reworded the empty-bag line "Add freshly baked cakes, viennoiserie, or sourdough…" to "Add cool cakes, hot puffs or biscuits from our menu first." · the old line named breads this counter does not sell */
+/* Hallmark · reworded "Today’s fresh bakes" to "Fresh today at the Chirala counter" and "Fresh batches from dawn, honest rates at every counter." to "Fresh batches from dawn, opposite HDFC Bank in Chirala." · finish review: copy that passes on any bakery site; the Telugu menu head is unchanged */
 @import "tailwindcss";
+@import "./tokens.css";
+@import "./base.css";
+@import "./first-cut.css";
 @import "./storefront.css";
 @source not "../.taste-skill";
 
 @theme static {
-  /* Strawberry Whip. Darker ink tints keep small labels above 4.5:1. */
-  --color-whip: #FDE9EE;
-  --color-petal: #F7B7C9;
-  --color-rose: #EB6B8F;
-  --color-strawberry: #D44A74;
-  --color-ink: color-mix(in srgb, var(--color-strawberry) 37%, black);
-  --color-muted: color-mix(in srgb, var(--color-ink) 79%, var(--color-whip));
-  --color-berry: color-mix(in srgb, var(--color-strawberry) 66%, var(--color-ink));
-  --color-blush: color-mix(in srgb, var(--color-petal) 45%, var(--color-whip));
-  --color-paper: color-mix(in srgb, var(--color-whip) 38%, white);
-  --font-bake: "Anybody", "Familjen Grotesk", sans-serif;
-
+  /* Kitchen console */
   --color-alabaster: #FAF7F2;
   --color-alabaster-deep: #F3EDE3;
   --color-espresso: #2C1E1A;
@@ -28,6 +39,8 @@
   --font-display: "Playfair Display", Georgia, serif;
   --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --print-paper: white;
+  --print-ink: black;
 }
 
 @layer base {
@@ -39,11 +52,6 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
-    overflow-x: clip;
-  }
-
-  body {
-    overflow-x: clip;
   }
 
   button,
@@ -79,26 +87,6 @@
   animation: fadeUp 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  .animate-fade-up, .shop *, .shop *::before, .shop *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-
-/* Lag-free virtualization for large product menus */
-.product-card-perf {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 1px auto 240px;
-}
-
-@media (min-width: 640px) {
-  .product-card-perf {
-    contain-intrinsic-size: auto 1px auto 510px;
-  }
-}
-
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -129,8 +117,8 @@
     width: 80mm;
     max-width: 100%;
     padding: 4mm;
-    background: #ffffff !important;
-    color: #000000 !important;
+    background: var(--print-paper) !important;
+    color: var(--print-ink) !important;
     box-shadow: none !important;
     border: none !important;
   }

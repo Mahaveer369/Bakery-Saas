@@ -1,0 +1,106 @@
+html, body { overflow-x: clip; }
+html:has(.shop) {
+  background: var(--color-whip);
+  scrollbar-color: var(--color-muted) var(--color-whip);
+  scroll-padding-top: var(--nav-height);
+}
+html:has(.shop dialog[open]) { overflow-y: hidden; }
+.shop {
+  font-family: var(--font-body);
+  line-height: 1.5;
+  font-synthesis: none;
+  caret-color: var(--color-berry);
+  accent-color: var(--color-ink);
+}
+.shop ::selection { background: var(--color-ink); color: var(--color-whip); }
+.shop :is(h1, h2, h3, .font-bake) {
+  font-family: var(--font-bake);
+  letter-spacing: var(--tracking-display);
+  font-variation-settings: "SOFT" 55, "WONK" 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+.shop :where(h1, h2, h3) { font-weight: 600; line-height: 1.05; }
+.shop p { text-wrap: pretty; }
+.shop :is(button:not(:disabled), summary, select) { cursor: pointer; }
+.shop :is(button, a, summary) {
+  transition: color var(--dur-micro), background-color var(--dur-micro), border-color var(--dur-micro),
+    transform var(--dur-micro) var(--ease-cut);
+}
+.shop :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 3px;
+}
+.shop :disabled { cursor: not-allowed; opacity: .62; }
+.shop button:active:not(:disabled) { transform: scale(.97); }
+.shop :is(input:not([type="radio"], [type="checkbox"]), select, textarea) {
+  font-size: 1rem;
+  border-color: var(--color-muted);
+}
+.shop :is(input, textarea)::placeholder { color: var(--color-muted); }
+.shop dialog {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  color: inherit;
+}
+.shop dialog::backdrop { background: transparent; }
+.bakery-width {
+  width: calc(100% - 2 * var(--gutter));
+  max-width: var(--container);
+  margin-inline: auto;
+}
+.shop :is(.counter-button, .add-button, .rate-add) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  min-height: var(--control);
+  padding: var(--space-xs) var(--space-lg);
+  font-weight: 600;
+  color: var(--color-whip);
+  background: var(--color-ink);
+  border: 1px solid var(--color-ink);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.shop :is(.counter-button, .add-button, .rate-add):hover:not(:disabled) {
+  background: var(--color-berry);
+  border-color: var(--color-berry);
+}
+.shop .quiet-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  min-height: var(--control);
+  padding: var(--space-xs) var(--space-lg);
+  font-weight: 600;
+  color: var(--color-ink);
+  background: transparent;
+  border: 1px solid var(--color-ink);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.shop .quiet-button:hover:not(:disabled) { background: var(--color-petal); }
+.shop .text-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  min-height: 44px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.shop .text-link:hover, .shop a:hover { text-decoration: underline; text-underline-offset: .2em; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .animate-fade-up, .shop *, .shop *::before, .shop *::after {
+    scroll-behavior: auto !important;
+    animation: none !important;
+    transition: none !important;
+  }
+}

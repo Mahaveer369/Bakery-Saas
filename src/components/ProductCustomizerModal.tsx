@@ -8,7 +8,7 @@ import {
   MAX_LINE_QUANTITY,
   SHOP_INFO,
 } from '../lib/pricing';
-import { resolveProductImage } from '../lib/productImages';
+import { counterImage } from '../lib/counterImages';
 import type { Product } from '../lib/types';
 
 interface ProductCustomizerModalProps {
@@ -98,12 +98,12 @@ export function ProductCustomizerModal({
       ref={openSheet}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       aria-labelledby="customizer-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 backdrop-blur-[2px] p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="animate-fade-up relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl bg-whip shadow-2xl sm:rounded-2xl md:grid md:max-h-[90vh] md:grid-cols-12">
+      <div className="sheet-panel relative flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl bg-whip shadow-2xl sm:rounded-lg md:grid md:max-h-[90dvh] md:grid-cols-12">
         {/* Mobile bottom-sheet grab handle */}
         <div className="flex justify-center pt-2.5 pb-1 md:hidden" aria-hidden="true">
           <span className="h-1 w-10 rounded-full bg-ink/20" />
@@ -124,7 +124,7 @@ export function ProductCustomizerModal({
           <div className="relative bg-blush md:col-span-5">
             {!imgFailed ? (
               <img
-                src={resolveProductImage(product.imageUrl)}
+                src={counterImage(product)}
                 alt={product.name}
                 decoding="async"
                 referrerPolicy="no-referrer"
@@ -136,7 +136,7 @@ export function ProductCustomizerModal({
                 <span className="font-bake text-xl text-ink">{product.name}</span>
               </div>
             )}
-            <p className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/80 to-transparent px-4 pt-8 pb-2.5 text-[10px] leading-snug text-whip/90">
+            <p className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/80 to-transparent px-4 pt-8 pb-2.5 text-xs leading-snug text-whip/90">
               {SHOP_INFO.imageDisclaimer}
             </p>
           </div>
@@ -144,7 +144,7 @@ export function ProductCustomizerModal({
           {/* Right: Contiguous Purchase Module */}
           <div className="flex flex-col p-4 pb-5 sm:p-8 md:col-span-7 md:overflow-y-auto">
             <div className="pr-8 md:pr-10">
-              <p className="text-xs font-medium text-berry">
+              <p className="sheet-meta">
                 {[
                   CATEGORY_META[product.category]?.label,
                   product.isVegan
@@ -154,11 +154,19 @@ export function ProductCustomizerModal({
                       : product.name.toLowerCase().includes('chicken')
                         ? 'Non-Veg'
                         : 'With Egg',
-                  product.tastingNotes || null,
                 ]
                   .filter(Boolean)
-                  .join(' · ')}
+                  .map((part) => (
+                    <span key={part}>{part}</span>
+                  ))}
               </p>
+              {product.tastingNotes && (
+                <p className="sheet-notes">
+                  {product.tastingNotes.split('·').map((note) => (
+                    <span key={note}>{note.trim()}</span>
+                  ))}
+                </p>
+              )}
               <h2
                 id="customizer-title"
                 className="mt-1.5 font-bake text-2xl font-semibold text-ink sm:mt-2 sm:text-3xl"
@@ -173,14 +181,14 @@ export function ProductCustomizerModal({
               <Clock className="mt-0.5 h-4 w-4 shrink-0 text-berry" aria-hidden="true" />
               <span>
                 {product.leadTimeHours >= 24
-                  ? `Handcrafted to order — requires at least ${product.leadTimeHours} hours notice before your delivery or pickup slot.`
-                  : `Baked fresh daily in small batches — eligible for same-day slots (${product.leadTimeHours}h prep).`}
+                  ? `Handcrafted to order: requires at least ${product.leadTimeHours} hours notice before your delivery or pickup slot.`
+                  : `Baked fresh daily in small batches, eligible for same-day slots (${product.leadTimeHours}h prep).`}
               </span>
             </div>
 
             {/* Variant Selector (2-column side-by-side even on mobile) */}
             <fieldset className="mt-4 sm:mt-5">
-              <legend className="text-xs font-semibold tracking-wide text-ink">
+              <legend className="text-sm font-semibold text-ink">
                 Choose Size / Pack
               </legend>
               <div
@@ -204,7 +212,7 @@ export function ProductCustomizerModal({
                         variantOut
                           ? 'border-ink/10 bg-blush/60 opacity-55 cursor-not-allowed'
                           : isSelected
-                            ? 'border-berry bg-berry/[0.07] ring-1 ring-berry/30 cursor-pointer'
+                            ? 'border-ink bg-petal/45 ring-1 ring-ink cursor-pointer'
                             : 'border-ink/15 bg-paper hover:border-ink/40 cursor-pointer'
                       }`}
                     >
@@ -216,7 +224,7 @@ export function ProductCustomizerModal({
                           {formatINR(variant.pricePaise)}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-[11px] text-muted">
+                      <p className="mt-0.5 text-xs text-muted">
                         {variantOut
                           ? 'Sold out today'
                           : variant.stockRemaining !== null
@@ -232,7 +240,7 @@ export function ProductCustomizerModal({
             {/* Dietary Preparation Toggle (for cakes where both eggless & classic apply) */}
             {product.isEgglessAvailable && !product.isVegan && supportsInscription && !product.name.toLowerCase().includes('eggless') && (
               <fieldset className="mt-4 sm:mt-5">
-                <legend className="text-xs font-semibold tracking-wide text-ink">
+                <legend className="text-sm font-semibold text-ink">
                   Preparation Style
                 </legend>
                 <div className="mt-2 grid grid-cols-2 rounded-xl border border-ink/15 bg-paper p-1 sm:inline-grid sm:rounded-lg">
@@ -241,7 +249,7 @@ export function ProductCustomizerModal({
                     onClick={() => setIsEggless(true)}
                     className={`min-h-[38px] rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap sm:min-h-0 sm:rounded-md ${
                       isEggless
-                        ? 'bg-berry text-whip'
+                        ? 'bg-ink text-whip'
                         : 'text-muted hover:text-ink'
                     }`}
                   >
@@ -268,7 +276,7 @@ export function ProductCustomizerModal({
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="cake-inscription"
-                    className="text-xs font-semibold tracking-wide text-ink"
+                    className="text-sm font-semibold text-ink"
                   >
                     Chocolate Plaque Inscription (Optional)
                   </label>
@@ -316,13 +324,20 @@ export function ProductCustomizerModal({
                 type="button"
                 disabled={isUnavailable}
                 onClick={handleConfirm}
-                className={`h-11 flex-1 rounded-lg px-6 text-sm font-semibold tracking-wide transition-colors duration-150 whitespace-nowrap ${
+                className={`sheet-cta h-12 flex-1 rounded-full px-6 text-base font-semibold transition-colors duration-150 whitespace-nowrap ${
                   isUnavailable
                     ? 'bg-ink/20 text-muted cursor-not-allowed'
-                    : 'bg-berry text-whip hover:bg-ink active:scale-[0.99] cursor-pointer'
+                    : 'bg-ink text-whip hover:bg-berry active:scale-[0.99] cursor-pointer'
                 }`}
               >
-                {isUnavailable ? 'Sold Out Today' : `Add to Bag — ${formatINR(lineTotalPaise)}`}
+                {isUnavailable ? (
+                  'Sold out today'
+                ) : (
+                  <>
+                    <span>Add to bag</span>
+                    <span className="cut-rate">{formatINR(lineTotalPaise)}</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -359,13 +374,20 @@ export function ProductCustomizerModal({
             type="button"
             disabled={isUnavailable}
             onClick={handleConfirm}
-            className={`h-12 flex-1 rounded-xl px-4 text-sm font-semibold tracking-wide transition-colors duration-150 whitespace-nowrap ${
+            className={`sheet-cta h-12 flex-1 rounded-full px-4 text-base font-semibold transition-colors duration-150 whitespace-nowrap ${
               isUnavailable
                 ? 'bg-ink/20 text-muted cursor-not-allowed'
-                : 'bg-berry text-whip hover:bg-ink active:scale-[0.98] cursor-pointer'
+                : 'bg-ink text-whip hover:bg-berry active:scale-[0.98] cursor-pointer'
             }`}
           >
-            {isUnavailable ? 'Sold Out Today' : `Add to Bag · ${formatINR(lineTotalPaise)}`}
+            {isUnavailable ? (
+              'Sold out today'
+            ) : (
+              <>
+                <span>Add to bag</span>
+                <span className="cut-rate">{formatINR(lineTotalPaise)}</span>
+              </>
+            )}
           </button>
         </div>
       </div>

@@ -107,22 +107,19 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
       ref={openSheet}
       onCancel={(event) => { event.preventDefault(); resetAndClose(); }}
       aria-labelledby="bulk-inquiry-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 backdrop-blur-[2px] p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) resetAndClose();
       }}
     >
-      <div className="animate-fade-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-whip shadow-2xl sm:rounded-2xl">
+      <div className="sheet-panel flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-whip shadow-2xl sm:rounded-lg">
         <div className="flex items-start justify-between gap-3 border-b border-ink/10 px-5 py-4 sm:px-6">
           <div>
-            <p className="text-[11px] font-medium text-muted">
-              {SHOP_INFO.name} · Custom & Festival Orders
-            </p>
             <h2
               id="bulk-inquiry-title"
-              className="mt-0.5 font-bake text-xl font-semibold text-ink sm:text-2xl"
+              className="font-bake text-xl font-semibold text-ink sm:text-2xl"
             >
-              Bulk & Custom Cake Request
+              Bulk, custom and festival cakes
             </h2>
           </div>
           <button
@@ -152,7 +149,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                   href={buildWhatsAppUrl(submitted.waText)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-berry px-5 text-sm font-semibold text-whip transition-colors hover:bg-ink"
+                  className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-ink px-5 text-sm font-semibold text-whip transition-colors hover:bg-berry"
                 >
                   <MessageCircle className="h-4 w-4" aria-hidden="true" />
                   <span>Send Details on WhatsApp</span>
@@ -291,9 +288,9 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="h-11 flex-1 rounded-xl bg-berry px-5 text-sm font-semibold text-whip transition-colors hover:bg-ink disabled:opacity-60 cursor-pointer"
+                  className="h-11 flex-1 rounded-full bg-ink px-5 text-sm font-semibold text-whip transition-colors hover:bg-berry disabled:opacity-60 cursor-pointer"
                 >
-                  {submitting ? 'Submitting...' : 'Send Bulk Inquiry'}
+                  {submitting ? 'Submitting…' : 'Send Bulk Inquiry'}
                 </button>
                 <a
                   href={buildWhatsAppUrl(fallbackWaText)}
