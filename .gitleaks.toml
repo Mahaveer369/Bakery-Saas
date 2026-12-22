@@ -1,0 +1,23 @@
+[extend]
+useDefault = true
+
+# Exact, non-credential literals in recentOrders.ts and razorpay.test.ts.
+[[allowlists]]
+regexTarget = "secret"
+regexes = [
+  '''^gurukrupa_recent_orders_v1$''',
+  '''^whsec_test_bakery_secret_123$''',
+]
+
+[[rules]]
+id = "bakery-server-config"
+description = "Literal server credential in configuration or an env template"
+regex = '''(?im)^[ \t]*(?:export[ \t]+)?(?:DATABASE_URL|POSTGRES_URL(?:_NON_POOLING)?|POSTGRES_PRISMA_URL|SUPABASE_DB_URL|ADMIN_PASSCODE|CRON_SECRET|RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET|RESEND_API_KEY)[ \t]*=[ \t]*["']?([^\s"'#$]+)'''
+secretGroup = 1
+[[rules.allowlists]]
+regexes = ['''^postgres://\.\.\.$''']
+
+[[rules]]
+id = "postgres-data-export"
+description = "Review PostgreSQL dumps and COPY data before sharing"
+regex = '''(?im)^(?:-- PostgreSQL database dump\b|COPY [^\n]+ FROM stdin;)'''
