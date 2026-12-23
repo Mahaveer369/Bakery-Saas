@@ -113,6 +113,11 @@ ALTER TABLE products ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAU
 ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'ONLINE';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS admin_acknowledged_at TIMESTAMPTZ;
+UPDATE orders
+  SET admin_acknowledged_at = updated_at
+  WHERE admin_acknowledged_at IS NULL
+    AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED');
 
 -- Distributed DB-backed rate limits (survives serverless cold starts)
 CREATE TABLE IF NOT EXISTS rate_limits (

@@ -531,3 +531,31 @@ test('admin_acknowledged_at persists, survives query filters, and clears via ack
   assert.equal((await listUnacknowledgedAdminOrders()).length, 0);
 });
 
+test('listAdminOrdersPaginated self-heals missing admin_acknowledged_at column on legacy DB', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const rawDb = new DatabaseSync(tmpDbPath);
+  try {
+    rawDb.exec(`ALTER TABLE orders DROP COLUMN admin_acknowledged_at`);
+  } finally {
+    rawDb.close();
+  }
+
+  const res = await listAdminOrdersPaginated({
+    includeUnpaid: false,
+    page: 1,
+    pageSize: 20,
+  });
+  assert.ok(res.total >= 1, 'Expected orders to be returned after self-healing migration');
+  assert.ok(Array.isArray(res.orders) && res.orders.length >= 1);
+  assert.ok(
+    res.orders.every((o) => 'adminAcknowledgedAt' in o),
+    'Expected hydrated orders to include adminAcknowledgedAt'
+  );
+  // Historical BAKING/DELIVERED orders should have been backfilled as seen
+  for (const o of res.orders) {
+    if (['BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'].includes(o.fulfillmentStatus)) {
+      assert.ok(o.adminAcknowledgedAt, `Expected ${o.orderNumber} to be backfilled as seen`);
+    }
+  }
+});
+

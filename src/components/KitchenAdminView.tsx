@@ -146,7 +146,9 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
 
   const [loadingData, setLoadingData] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
+  const ordersRequestIdRef = useRef(0);
 
   // Rate Card Manager state
   const [rateSearch, setRateSearch] = useState('');
@@ -237,81 +239,16 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     return played;
   }, [ensureAudioReady]);
 
-  const loadOrdersOnly = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (!adminToken) return;
-      try {
-        const headers = { Authorization: `Bearer ${adminToken}` };
-        const ordersResp = await fetch(`/api/admin/orders?${buildOrdersQuery()}`, { headers });
-        if (ordersResp.status === 401) {
-          setAdminToken(null);
-          setAuthError('Your session expired. Please sign in again.');
-          return;
-        }
-        if (!ordersResp.ok) return;
-        const ordersData = (await ordersResp.json()) as Partial<PaginatedOrdersResponse>;
-        const nextOrders = ordersData.orders ?? [];
-        const nextUnseen = ordersData.unacknowledgedOrders ?? nextOrders.filter(isOrderUnseenByAdmin);
+  const applyOrdersPayload = useCallback(
+    (ordersData: Partial<PaginatedOrdersResponse>) => {
+      const nextOrders = Array.isArray(ordersData.orders) ? ordersData.orders : [];
+      const nextTotal =
+        typeof ordersData.total === 'number' ? ordersData.total : nextOrders.length;
+      const nextUnseen = Array.isArray(ordersData.unacknowledgedOrders)
+        ? ordersData.unacknowledgedOrders
+        : nextOrders.filter(isOrderUnseenByAdmin);
 
-        // Send browser popup + vibration only once per newly detected unseen order
-        for (const order of nextUnseen) {
-          if (!notifiedOrderIdsRef.current.has(order.id)) {
-            notifiedOrderIdsRef.current.add(order.id);
-            triggerOrderVibration();
-            if (browserNotifyEnabled) {
-              sendBrowserOrderNotification(order);
-            }
-          }
-        }
-
-        setOrders(nextOrders);
-        setUnacknowledgedOrders(nextUnseen);
-        setOrderTotal(typeof ordersData.total === 'number' ? ordersData.total : nextOrders.length);
-        if (ordersData.summary) {
-          setOrderSummary(ordersData.summary);
-        }
-      } catch {
-        if (!options?.silent) {
-          setBoardError('Could not refresh orders. Please retry.');
-        }
-      }
-    },
-    [adminToken, buildOrdersQuery, browserNotifyEnabled]
-  );
-
-  const loadKitchenData = useCallback(async (options?: { silent?: boolean }) => {
-    if (!adminToken) return;
-    if (!options?.silent) setLoadingData(true);
-    setBoardError(null);
-    try {
-      const headers = { Authorization: `Bearer ${adminToken}` };
-      const [ordersResp, productsResp, auditResp, storeCfgResp, inquiriesResp, secLogsResp] =
-        await Promise.all([
-          fetch(`/api/admin/orders?${buildOrdersQuery()}`, { headers }),
-          fetch('/api/products?fresh=1', { cache: 'no-store' }),
-          fetch('/api/admin/pricing/audit', { headers }),
-          fetch('/api/admin/store-config', { headers }),
-          fetch('/api/admin/inquiries', { headers }),
-          fetch('/api/admin/audit-logs', { headers }),
-        ]);
-
-      if (ordersResp.status === 401 || auditResp.status === 401) {
-        setAdminToken(null);
-        setAuthError('Your session expired. Please sign in again.');
-        return;
-      }
-
-      const ordersData = (await ordersResp.json()) as Partial<PaginatedOrdersResponse> & {
-        error?: string;
-      };
-      const productsData = (await productsResp.json()) as { products?: Product[] };
-      const auditData = (await auditResp.json()) as { logs?: PriceAuditLogEntry[] };
-      const cfgData = (await storeCfgResp.json()) as { storeConfig?: StoreConfig };
-      const inqData = (await inquiriesResp.json()) as { inquiries?: BulkInquiryRecord[] };
-      const secData = (await secLogsResp.json()) as { logs?: AdminAuditLogEntry[] };
-
-      const nextOrders = ordersData.orders ?? [];
-      const nextUnseen = ordersData.unacknowledgedOrders ?? nextOrders.filter(isOrderUnseenByAdmin);
+      // Send browser popup + vibration only once per newly detected unseen order
       for (const order of nextUnseen) {
         if (!notifiedOrderIdsRef.current.has(order.id)) {
           notifiedOrderIdsRef.current.add(order.id);
@@ -324,23 +261,164 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
 
       setOrders(nextOrders);
       setUnacknowledgedOrders(nextUnseen);
-      setOrderTotal(typeof ordersData.total === 'number' ? ordersData.total : nextOrders.length);
+      setOrderTotal(nextTotal);
       if (ordersData.summary) {
         setOrderSummary(ordersData.summary);
       }
-      setProducts(productsData.products ?? []);
-      setAuditLogs(auditData.logs ?? []);
-      if (cfgData.storeConfig) setStoreConfig(cfgData.storeConfig);
-      if (inqData.inquiries) setInquiries(inqData.inquiries);
-      if (secData.logs) setSecurityLogs(secData.logs);
-    } catch {
-      if (!options?.silent) {
-        setBoardError('Could not refresh shop board. Please retry.');
+      setOrdersError(null);
+
+      // Prevent getting trapped on an empty page after filtering or deletions
+      if (nextTotal > 0 && nextOrders.length === 0 && orderPage > 1) {
+        setOrderPage(1);
       }
-    } finally {
-      if (!options?.silent) setLoadingData(false);
+    },
+    [browserNotifyEnabled, orderPage]
+  );
+
+  const safeParseJson = async <T,>(resp: Response): Promise<T | null> => {
+    try {
+      return (await resp.json()) as T;
+    } catch {
+      return null;
     }
-  }, [adminToken, buildOrdersQuery, browserNotifyEnabled]);
+  };
+
+  const loadOrdersOnly = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!adminToken) return;
+      const reqId = ++ordersRequestIdRef.current;
+      try {
+        const headers = { Authorization: `Bearer ${adminToken}` };
+        const ordersResp = await fetch(`/api/admin/orders?${buildOrdersQuery()}`, {
+          headers,
+          cache: 'no-store',
+        });
+        if (reqId !== ordersRequestIdRef.current) return;
+        if (ordersResp.status === 401) {
+          setAdminToken(null);
+          setAuthError('Your session expired. Please sign in again.');
+          return;
+        }
+        const ordersData = await safeParseJson<
+          Partial<PaginatedOrdersResponse> & { error?: string }
+        >(ordersResp);
+        if (!ordersResp.ok || !ordersData) {
+          const message =
+            ordersData?.error || `Could not load orders (HTTP ${ordersResp.status}).`;
+          setOrdersError(message);
+          if (!options?.silent) {
+            setBoardError(message);
+          }
+          return;
+        }
+        applyOrdersPayload(ordersData);
+        if (!options?.silent) {
+          setBoardError(null);
+        }
+      } catch {
+        if (reqId !== ordersRequestIdRef.current) return;
+        const message = 'Could not reach the server to load orders. Please retry.';
+        setOrdersError(message);
+        if (!options?.silent) {
+          setBoardError(message);
+        }
+      }
+    },
+    [adminToken, buildOrdersQuery, applyOrdersPayload]
+  );
+
+  const loadKitchenData = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!adminToken) return;
+      const reqId = ++ordersRequestIdRef.current;
+      if (!options?.silent) setLoadingData(true);
+      setBoardError(null);
+      try {
+        const headers = { Authorization: `Bearer ${adminToken}` };
+        const [
+          ordersResult,
+          productsResult,
+          auditResult,
+          storeCfgResult,
+          inquiriesResult,
+          secLogsResult,
+        ] = await Promise.allSettled([
+          fetch(`/api/admin/orders?${buildOrdersQuery()}`, { headers, cache: 'no-store' }),
+          fetch('/api/products?fresh=1', { cache: 'no-store' }),
+          fetch('/api/admin/pricing/audit', { headers, cache: 'no-store' }),
+          fetch('/api/admin/store-config', { headers, cache: 'no-store' }),
+          fetch('/api/admin/inquiries', { headers, cache: 'no-store' }),
+          fetch('/api/admin/audit-logs', { headers, cache: 'no-store' }),
+        ]);
+
+        // Only abort session if auth actually returned 401
+        if (
+          (ordersResult.status === 'fulfilled' && ordersResult.value.status === 401) ||
+          (auditResult.status === 'fulfilled' && auditResult.value.status === 401)
+        ) {
+          setAdminToken(null);
+          setAuthError('Your session expired. Please sign in again.');
+          return;
+        }
+
+        // Orders are isolated so secondary endpoint errors never wipe or hide the queue
+        if (reqId === ordersRequestIdRef.current) {
+          if (ordersResult.status === 'fulfilled') {
+            const ordersResp = ordersResult.value;
+            const ordersData = await safeParseJson<
+              Partial<PaginatedOrdersResponse> & { error?: string }
+            >(ordersResp);
+            if (!ordersResp.ok || !ordersData) {
+              const message =
+                ordersData?.error || `Could not load orders (HTTP ${ordersResp.status}).`;
+              setOrdersError(message);
+              setBoardError(message);
+            } else {
+              applyOrdersPayload(ordersData);
+            }
+          } else {
+            const message = 'Could not reach the server to load orders. Please retry.';
+            setOrdersError(message);
+            setBoardError(message);
+          }
+        }
+
+        if (productsResult.status === 'fulfilled' && productsResult.value.ok) {
+          const productsData = await safeParseJson<{ products?: Product[] }>(productsResult.value);
+          if (Array.isArray(productsData?.products)) {
+            setProducts(productsData.products);
+          }
+        }
+        if (auditResult.status === 'fulfilled' && auditResult.value.ok) {
+          const auditData = await safeParseJson<{ logs?: PriceAuditLogEntry[] }>(auditResult.value);
+          if (Array.isArray(auditData?.logs)) {
+            setAuditLogs(auditData.logs);
+          }
+        }
+        if (storeCfgResult.status === 'fulfilled' && storeCfgResult.value.ok) {
+          const cfgData = await safeParseJson<{ storeConfig?: StoreConfig }>(storeCfgResult.value);
+          if (cfgData?.storeConfig) setStoreConfig(cfgData.storeConfig);
+        }
+        if (inquiriesResult.status === 'fulfilled' && inquiriesResult.value.ok) {
+          const inqData = await safeParseJson<{ inquiries?: BulkInquiryRecord[] }>(
+            inquiriesResult.value
+          );
+          if (Array.isArray(inqData?.inquiries)) setInquiries(inqData.inquiries);
+        }
+        if (secLogsResult.status === 'fulfilled' && secLogsResult.value.ok) {
+          const secData = await safeParseJson<{ logs?: AdminAuditLogEntry[] }>(secLogsResult.value);
+          if (Array.isArray(secData?.logs)) setSecurityLogs(secData.logs);
+        }
+      } catch {
+        if (!options?.silent) {
+          setBoardError('Could not refresh shop board. Please retry.');
+        }
+      } finally {
+        if (!options?.silent) setLoadingData(false);
+      }
+    },
+    [adminToken, buildOrdersQuery, applyOrdersPayload]
+  );
 
   useEffect(() => {
     if (adminToken) {
@@ -1280,15 +1358,18 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     );
   }
 
-  // Group orders by delivery slot window
+  // Group orders by delivery slot window (safe against malformed timestamps)
   const groupedOrders = orders.reduce<Record<string, OrderRecord[]>>((acc, order) => {
-    const slotKey = new Date(order.deliverySlot).toLocaleString('en-IN', {
-      weekday: 'short',
-      day: 'numeric',
-      month: 'short',
-      hour: 'numeric',
-      minute: '2-digit',
-    });
+    const parsedSlot = new Date(order.deliverySlot);
+    const slotKey = Number.isNaN(parsedSlot.getTime())
+      ? 'Pickup Time Pending'
+      : parsedSlot.toLocaleString('en-IN', {
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          hour: 'numeric',
+          minute: '2-digit',
+        });
     if (!acc[slotKey]) acc[slotKey] = [];
     acc[slotKey].push(order);
     return acc;
@@ -1576,9 +1657,17 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       {boardError && (
         <div
           role="alert"
-          className="mt-4 border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm text-[#A63A24]"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm font-medium text-[#A63A24]"
         >
-          {boardError}
+          <span>{boardError}</span>
+          <button
+            type="button"
+            onClick={() => void loadKitchenData()}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[#A63A24] px-3.5 text-xs font-bold text-white hover:bg-[#8A2E1B] cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
         </div>
       )}
 
@@ -1713,14 +1802,46 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
 
           {loadingData && orders.length === 0 ? (
             <p className="text-sm text-[#663E4B]">Loading orders...</p>
+          ) : ordersError && orders.length === 0 ? (
+            <div className="rounded-2xl border border-[#A63A24]/30 bg-white p-8 text-center">
+              <p className="text-lg font-extrabold text-[#A63A24]">Could not load orders</p>
+              <p className="mt-1 text-xs text-[#663E4B]">{ordersError}</p>
+              <button
+                type="button"
+                onClick={() => void loadOrdersOnly()}
+                className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-full bg-[#B43662] px-5 text-xs font-bold text-white hover:bg-[#992B52] cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Try Again</span>
+              </button>
+            </div>
           ) : Object.keys(groupedOrders).length === 0 ? (
             <div className="rounded-2xl border border-[#3B1522]/10 bg-white p-10 text-center">
               <p className="font-serif-editorial text-xl text-[#3B1522]">
-                No orders here yet
+                {orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo
+                  ? 'No orders match this filter'
+                  : 'No orders here yet'}
               </p>
               <p className="mt-1 text-xs text-[#663E4B]">
-                New customer pickup orders will pop up at the top and ring automatically.
+                {orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo
+                  ? 'Clear your search or status filter to see all placed orders.'
+                  : 'New customer pickup orders will pop up at the top and ring automatically.'}
               </p>
+              {(orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderSearch('');
+                    setOrderStatusFilter('ALL');
+                    setOrderDateFrom('');
+                    setOrderDateTo('');
+                    setOrderPage(1);
+                  }}
+                  className="mt-4 inline-flex h-10 items-center rounded-full bg-[#4A1C2A] px-5 text-xs font-bold text-white hover:bg-[#3B1522] cursor-pointer"
+                >
+                  Show All Orders
+                </button>
+              )}
             </div>
           ) : (
             Object.entries(groupedOrders).map(([slotLabel, slotOrders]) => (

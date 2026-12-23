@@ -36,7 +36,7 @@ import {
 } from './sqlDialect.js';
 
 const CATALOG_SEED_VERSION = 'gurukrupa-chirala-v3';
-const SCHEMA_MIGRATION_VERSION = 'row-ver-rls-v2';
+const SCHEMA_MIGRATION_VERSION = 'order-ack-v3';
 
 export class ConcurrencyConflictError extends Error {
   readonly statusCode = 409;
@@ -914,10 +914,12 @@ export async function ensureDbReady(): Promise<void> {
           byKey.get('catalog_seed_version') === CATALOG_SEED_VERSION &&
           byKey.get('schema_migration_version') === SCHEMA_MIGRATION_VERSION
         ) {
+          // Verify recently added columns exist even if version row was restored/stale
+          await pool.query(`SELECT payment_method, admin_acknowledged_at FROM orders LIMIT 0`);
           return;
         }
       } catch {
-        // Fresh database without tables yet -> proceed to atomic schema bootstrap below
+        // Fresh database or missing column -> proceed to atomic schema bootstrap below
       }
 
       const client = await pool.connect();
@@ -1912,15 +1914,25 @@ export async function listAdminOrders(includeUnpaid = false): Promise<OrderRecor
   return hydrateOrders(exec, rows);
 }
 
-export async function listAdminOrdersPaginated(params: {
-  includeUnpaid?: boolean;
-  search?: string;
-  status?: string;
-  dateFrom?: string;
-  dateTo?: string;
-  page?: number;
-  pageSize?: number;
-}): Promise<PaginatedOrdersResponse> {
+function isMissingColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const code = 'code' in err ? String((err as { code?: unknown }).code ?? '') : '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === '42703' || /no such column|does not exist/i.test(msg);
+}
+
+export async function listAdminOrdersPaginated(
+  params: {
+    includeUnpaid?: boolean;
+    search?: string;
+    status?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    page?: number;
+    pageSize?: number;
+  },
+  isRetry = false
+): Promise<PaginatedOrdersResponse> {
   const exec = await getRootExecutor();
   const pageSize = Math.max(1, Math.min(100, Math.floor(params.pageSize ?? 20)));
   const page = Math.max(1, Math.floor(params.page ?? 1));
@@ -1967,44 +1979,53 @@ export async function listAdminOrdersPaginated(params: {
     queryParams.push(`${dateTo}T23:59:59.999Z`);
   }
 
-  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-  const countRow = await exec.queryOne<{ total: string | number }>(
-    `SELECT COUNT(*) AS total FROM orders ${whereSql}`,
-    queryParams
-  );
-  const total = Number(countRow?.total ?? 0);
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  try {
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    const countRow = await exec.queryOne<{ total: string | number }>(
+      `SELECT COUNT(*) AS total FROM orders ${whereSql}`,
+      queryParams
+    );
+    const total = Number(countRow?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  const rows = await exec.query<Record<string, unknown>>(
-    `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-    [...queryParams, pageSize, offset]
-  );
+    const rows = await exec.query<Record<string, unknown>>(
+      `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      [...queryParams, pageSize, offset]
+    );
 
-  const summaryRow = await exec.queryOne<{
-    active_count: string | number;
-    paid_revenue: string | number | null;
-  }>(
-    `SELECT
-       SUM(CASE WHEN fulfillment_status IN ('CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY') AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP') THEN 1 ELSE 0 END) AS active_count,
-       SUM(CASE WHEN payment_status = 'PAID' THEN total_paise ELSE 0 END) AS paid_revenue
-     FROM orders`
-  );
+    const summaryRow = await exec.queryOne<{
+      active_count: string | number;
+      paid_revenue: string | number | null;
+    }>(
+      `SELECT
+         COALESCE(SUM(CASE WHEN fulfillment_status IN ('CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY') AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP') THEN 1 ELSE 0 END), 0) AS active_count,
+         COALESCE(SUM(CASE WHEN payment_status = 'PAID' THEN total_paise ELSE 0 END), 0) AS paid_revenue
+       FROM orders`
+    );
 
-  const unacknowledgedOrders = await listUnacknowledgedAdminOrders(exec);
+    const unacknowledgedOrders = await listUnacknowledgedAdminOrders(exec);
 
-  return {
-    orders: await hydrateOrders(exec, rows),
-    total,
-    page,
-    pageSize,
-    totalPages,
-    summary: {
-      activePaidCount: Number(summaryRow?.active_count ?? 0),
-      paidRevenuePaise: Number(summaryRow?.paid_revenue ?? 0),
-    },
-    unacknowledgedOrders,
-    unacknowledgedCount: unacknowledgedOrders.length,
-  };
+    return {
+      orders: await hydrateOrders(exec, rows),
+      total,
+      page,
+      pageSize,
+      totalPages,
+      summary: {
+        activePaidCount: Number(summaryRow?.active_count ?? 0),
+        paidRevenuePaise: Number(summaryRow?.paid_revenue ?? 0),
+      },
+      unacknowledgedOrders,
+      unacknowledgedCount: unacknowledgedOrders.length,
+    };
+  } catch (err) {
+    if (!isRetry && isMissingColumnError(err)) {
+      initPromise = null;
+      await ensureDbReady();
+      return listAdminOrdersPaginated(params, true);
+    }
+    throw err;
+  }
 }
 
 export async function listUnacknowledgedAdminOrders(
