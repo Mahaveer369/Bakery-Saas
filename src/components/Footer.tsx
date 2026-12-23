@@ -1,5 +1,5 @@
 import { MapPin, MessageCircle, Phone } from 'lucide-react';
-import { buildWhatsAppUrl, CATEGORY_META, CATEGORY_ORDER, SHOP_INFO } from '../lib/pricing';
+import { buildWhatsAppUrl, CATEGORY_META, CATEGORY_ORDER, LAST_PICKUP_SLOT_END_LABEL, SHOP_INFO } from '../lib/pricing';
 import { getCategoryPath } from '../lib/seoSchema';
 import type { AppView } from './Header';
 
@@ -132,7 +132,9 @@ export function Footer({ onNavigate, onOpenBulkInquiry }: FooterProps) {
           <p>
             © {new Date().getFullYear()} {SHOP_INFO.name}, {SHOP_INFO.city}. All rights reserved.
           </p>
-          <p>Pay online or at pickup counter · Muntha Vari Centre</p>
+          <p>
+            Pickup at shop counter (till {LAST_PICKUP_SLOT_END_LABEL}) · For delivery call or WhatsApp {SHOP_INFO.phone}
+          </p>
         </div>
       </div>
     </footer>

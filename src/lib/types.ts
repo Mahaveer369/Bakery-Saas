@@ -112,6 +112,7 @@ export interface OrderRecord {
   razorpayPaymentId: string | null;
   paymentStatus: PaymentStatus;
   fulfillmentStatus: FulfillmentStatus;
+  adminAcknowledgedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   items: OrderItemSnapshot[];
@@ -212,6 +213,8 @@ export interface PaginatedOrdersResponse {
     activePaidCount: number;
     paidRevenuePaise: number;
   };
+  unacknowledgedOrders?: OrderRecord[];
+  unacknowledgedCount?: number;
 }
 
 export interface RecentOrderSummary {

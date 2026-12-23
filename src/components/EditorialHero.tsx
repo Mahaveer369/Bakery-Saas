@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUpRight, Clock, MapPin, Truck } from 'lucide-react';
-import { formatINR, SHOP_INFO } from '../lib/pricing';
+import { ArrowDown, ArrowUpRight, Clock, MapPin, Store } from 'lucide-react';
+import { formatINR, LAST_PICKUP_SLOT_END_LABEL, SHOP_INFO } from '../lib/pricing';
 import { resolveProductImage } from '../lib/productImages';
 import type { Product, StoreConfig } from '../lib/types';
 
@@ -155,15 +155,12 @@ export function EditorialHero({
               </button>
             </div>
 
-            {/* Quiet inline delivery & codes strip (desktop/tablet) */}
+            {/* Quiet inline pickup & delivery contact strip (desktop/tablet) */}
             <div className="mt-7 hidden flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[13px] font-medium text-[#4B2330] sm:flex lg:justify-start">
               <span className="inline-flex items-center gap-1.5">
-                <Truck className="h-4 w-4 text-[#B43662]" aria-hidden="true" />
+                <Store className="h-4 w-4 text-[#B43662]" aria-hidden="true" />
                 <span>
-                  Free Chirala Delivery above{' '}
-                  <span className="tabular-nums">
-                    {formatINR(storeConfig.freeDeliveryThresholdPaise)}
-                  </span>
+                  Pickup till {LAST_PICKUP_SLOT_END_LABEL} daily · For delivery, WhatsApp / Call
                 </span>
               </span>
               {promoLine && (

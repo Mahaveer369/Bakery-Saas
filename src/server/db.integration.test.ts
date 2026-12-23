@@ -12,6 +12,8 @@ import {
 } from './adminAuth.js';
 import { calculateOrderPricing } from '../lib/pricing.js';
 import {
+  acknowledgeAllOrdersForAdmin,
+  acknowledgeOrderForAdmin,
   bulkAdjustCategoryPricing,
   bumpCatalogVersion,
   checkDatabaseHealth,
@@ -32,6 +34,7 @@ import {
   listBulkInquiries,
   listPriceAuditLogs,
   listProducts,
+  listUnacknowledgedAdminOrders,
   logAdminAudit,
   markOrderPaidAtCounter,
   pingDatabase,
@@ -40,6 +43,7 @@ import {
   resetRateLimit,
   toggleProductAvailability,
   updateBulkInquiryStatus,
+  updateOrderFulfillmentStatus,
   updateProductImage,
   updateStoreConfig,
   updateVariantPricing,
@@ -441,3 +445,89 @@ test('DB-backed rate limits, product photo update, bulk inquiries, and security 
   const secLogs = await listAdminAuditLogs(10);
   assert.ok(secLogs.some((l) => l.action === 'STORE_CONFIG_UPDATED'));
 });
+
+test('admin_acknowledged_at persists, survives query filters, and clears via ack or status/payment updates', async () => {
+  await acknowledgeAllOrdersForAdmin();
+  assert.equal((await listUnacknowledgedAdminOrders()).length, 0);
+
+  const products = await listProducts({ search: 'Paneer Puff' });
+  const variant = products[0].variants[0];
+  await updateVariantPricing({ variantId: variant.id, stockRemaining: 20 });
+
+  const makePickup = async (name: string) => {
+    const orderNumber = await generateNextOrderNumber();
+    return createDraftOrder({
+      orderNumber,
+      trackingToken: `tok-${orderNumber}`,
+      customerName: name,
+      customerEmail: '',
+      customerPhone: '9290088397',
+      fulfillmentType: 'PICKUP',
+      paymentMethod: 'PAY_AT_PICKUP',
+      deliveryAddress: null,
+      deliverySlot: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString(),
+      promoCode: null,
+      discountPaise: 0,
+      subtotalPaise: variant.pricePaise,
+      taxPaise: 0,
+      deliveryFeePaise: 0,
+      totalPaise: variant.pricePaise,
+      razorpayOrderId: null,
+      items: [
+        {
+          productId: products[0].id,
+          variantId: variant.id,
+          productNameSnapshot: products[0].name,
+          variantLabelSnapshot: variant.label,
+          unitPricePaise: variant.pricePaise,
+          taxRateBps: 0,
+          quantity: 1,
+          isEggless: true,
+          customMessage: null,
+        },
+      ],
+    });
+  };
+
+  const o1 = await makePickup('Alert Guest One');
+  const o2 = await makePickup('Alert Guest Two');
+  const o3 = await makePickup('Alert Guest Three');
+  const o4 = await makePickup('Alert Guest Four');
+
+  // Survives unrelated search filter
+  const filtered = await listAdminOrdersPaginated({
+    includeUnpaid: false,
+    search: 'NONEXISTENT_QUERY_XYZ',
+    page: 1,
+    pageSize: 5,
+  });
+  assert.equal(filtered.total, 0);
+  assert.equal(filtered.unacknowledgedCount, 4);
+  assert.equal(filtered.unacknowledgedOrders?.length, 4);
+
+  // Manual acknowledge clears only targeted order
+  const ack1 = await acknowledgeOrderForAdmin(o1.id);
+  assert.ok(ack1?.adminAcknowledgedAt);
+  let remaining = await listUnacknowledgedAdminOrders();
+  assert.equal(remaining.length, 3);
+  assert.ok(!remaining.some((o) => o.id === o1.id));
+
+  // markOrderPaidAtCounter auto-acknowledges
+  const paid2 = await markOrderPaidAtCounter(o2.id);
+  assert.ok(paid2?.adminAcknowledgedAt);
+  remaining = await listUnacknowledgedAdminOrders();
+  assert.equal(remaining.length, 2);
+
+  // updateOrderFulfillmentStatus auto-acknowledges
+  const baked3 = await updateOrderFulfillmentStatus(o3.id, 'BAKING');
+  assert.ok(baked3?.adminAcknowledgedAt);
+  remaining = await listUnacknowledgedAdminOrders();
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining[0].id, o4.id);
+
+  // Batch acknowledge-all clears remaining
+  const clearedCount = await acknowledgeAllOrdersForAdmin();
+  assert.equal(clearedCount, 1);
+  assert.equal((await listUnacknowledgedAdminOrders()).length, 0);
+});
+

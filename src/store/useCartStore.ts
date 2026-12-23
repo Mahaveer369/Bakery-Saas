@@ -43,7 +43,7 @@ export const useCartStore = create<CartState>()(
     (set, get) => ({
       items: [],
       isDrawerOpen: false,
-      fulfillmentType: 'DELIVERY',
+      fulfillmentType: 'PICKUP',
       promoCode: '',
       pinCode: '',
       pinCheck: null,
@@ -224,10 +224,18 @@ export const useCartStore = create<CartState>()(
       name: 'gurukrupa-bakery-cart-v1',
       partialize: (state) => ({
         items: state.items,
-        fulfillmentType: state.fulfillmentType,
+        fulfillmentType: 'PICKUP' as FulfillmentType,
         promoCode: state.promoCode,
         pinCode: state.pinCode,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted = (persistedState ?? {}) as Partial<CartState>;
+        return {
+          ...currentState,
+          ...persisted,
+          fulfillmentType: 'PICKUP',
+        };
+      },
     }
   )
 );

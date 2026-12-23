@@ -429,20 +429,41 @@ export function buildWhatsAppUrl(message: string): string {
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
 
+export function buildCustomerWhatsAppUrl(customerPhone: string, message: string): string {
+  const digits = customerPhone.replace(/\D/g, '').replace(/^0+/, '');
+  const normalizedPhone =
+    digits.length === 10
+      ? `91${digits}`
+      : digits.length >= 11
+        ? digits
+        : `91${SHOP_INFO.phoneRaw}`;
+  return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
+}
+
 const SLOT_WINDOWS = [
-  { startHour: 10, label: '10:00 AM – 12:00 PM' },
-  { startHour: 13, label: '1:00 PM – 3:00 PM' },
-  { startHour: 16, label: '4:00 PM – 6:00 PM' },
-  { startHour: 19, label: '7:00 PM – 9:00 PM' },
+  { startHour: 9, startMinute: 0, endHour: 11, endMinute: 0, label: '9:00 AM – 11:00 AM' },
+  { startHour: 11, startMinute: 0, endHour: 13, endMinute: 0, label: '11:00 AM – 1:00 PM' },
+  { startHour: 13, startMinute: 0, endHour: 15, endMinute: 0, label: '1:00 PM – 3:00 PM' },
+  { startHour: 15, startMinute: 0, endHour: 17, endMinute: 0, label: '3:00 PM – 5:00 PM' },
+  { startHour: 17, startMinute: 0, endHour: 19, endMinute: 0, label: '5:00 PM – 7:00 PM' },
+  { startHour: 19, startMinute: 0, endHour: 20, endMinute: 30, label: '7:00 PM – 8:30 PM' },
+  { startHour: 20, startMinute: 30, endHour: 21, endMinute: 45, label: '8:30 PM – 9:45 PM' },
 ];
+
+export const LAST_PICKUP_SLOT_END_LABEL = '9:45 PM';
 
 export function getAvailableDeliverySlots(
   maxLeadTimeHours: number,
   now: Date = new Date(),
-  daysAhead = 5
+  daysAhead = 5,
+  options?: { minNoticeMinutes?: number; allowActiveWindow?: boolean }
 ): DeliverySlotOption[] {
   const safeLeadHours = Math.max(2, Math.floor(maxLeadTimeHours || 2));
-  const earliestAllowedMs = now.getTime() + safeLeadHours * 60 * 60 * 1000;
+  const useQuickPickup =
+    typeof options?.minNoticeMinutes === 'number' && maxLeadTimeHours < 24;
+  const earliestAllowedMs = useQuickPickup
+    ? now.getTime() + Math.max(0, options!.minNoticeMinutes!) * 60 * 1000
+    : now.getTime() + safeLeadHours * 60 * 60 * 1000;
   const slots: DeliverySlotOption[] = [];
 
   const todayMidnight = new Date(now);
@@ -466,11 +487,17 @@ export function getAvailableDeliverySlots(
     }
 
     for (const win of SLOT_WINDOWS) {
-      const slotDate = new Date(slotDay);
-      slotDate.setHours(win.startHour, 0, 0, 0);
-      if (slotDate.getTime() >= earliestAllowedMs) {
+      const slotStartDate = new Date(slotDay);
+      slotStartDate.setHours(win.startHour, win.startMinute, 0, 0);
+      const slotEndDate = new Date(slotDay);
+      slotEndDate.setHours(win.endHour, win.endMinute, 0, 0);
+      const compareMs =
+        useQuickPickup && options?.allowActiveWindow
+          ? slotEndDate.getTime()
+          : slotStartDate.getTime();
+      if (compareMs >= earliestAllowedMs) {
         slots.push({
-          iso: slotDate.toISOString(),
+          iso: slotStartDate.toISOString(),
           dayLabel,
           windowLabel: win.label,
           fullLabel: `${dayLabel} · ${win.label}`,
@@ -485,12 +512,39 @@ export function getAvailableDeliverySlots(
 export function isDeliverySlotValid(
   slotIso: string,
   maxLeadTimeHours: number,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { minNoticeMinutes?: number; allowActiveWindow?: boolean }
 ): boolean {
   const parsed = new Date(slotIso);
   if (Number.isNaN(parsed.getTime())) return false;
-  const safeLeadHours = Math.max(2, Math.floor(maxLeadTimeHours || 2));
-  const earliestMs = now.getTime() + safeLeadHours * 60 * 60 * 1000 - 10 * 60 * 1000;
+  const useQuickPickup =
+    typeof options?.minNoticeMinutes === 'number' && maxLeadTimeHours < 24;
   const latestMs = now.getTime() + 14 * 24 * 60 * 60 * 1000;
-  return parsed.getTime() >= earliestMs && parsed.getTime() <= latestMs;
+  if (parsed.getTime() > latestMs) return false;
+
+  if (useQuickPickup && options?.allowActiveWindow) {
+    // Allow currently open pickup windows (up to 9:45 PM) as long as end of window meets min notice
+    const matchingWin = SLOT_WINDOWS.find(
+      (w) => w.startHour === parsed.getHours() && w.startMinute === parsed.getMinutes()
+    );
+    const windowEndMs = matchingWin
+      ? new Date(
+          parsed.getFullYear(),
+          parsed.getMonth(),
+          parsed.getDate(),
+          matchingWin.endHour,
+          matchingWin.endMinute,
+          0,
+          0
+        ).getTime()
+      : parsed.getTime();
+    const earliestEndMs = now.getTime() + Math.max(0, options.minNoticeMinutes!) * 60 * 1000 - 10 * 60 * 1000;
+    return windowEndMs >= earliestEndMs;
+  }
+
+  const safeLeadHours = Math.max(2, Math.floor(maxLeadTimeHours || 2));
+  const earliestMs = useQuickPickup
+    ? now.getTime() + Math.max(0, options!.minNoticeMinutes!) * 60 * 1000 - 10 * 60 * 1000
+    : now.getTime() + safeLeadHours * 60 * 60 * 1000 - 10 * 60 * 1000;
+  return parsed.getTime() >= earliestMs;
 }

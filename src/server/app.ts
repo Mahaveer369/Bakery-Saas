@@ -34,6 +34,8 @@ import {
   revokeAdminSession,
 } from './adminAuth.js';
 import {
+  acknowledgeAllOrdersForAdmin,
+  acknowledgeOrderForAdmin,
   bulkAdjustCategoryPricing,
   checkDatabaseHealth,
   ConcurrencyConflictError,
@@ -136,6 +138,23 @@ function broadcastMenuUpdate(version: number, summary: string): void {
     for (const client of sseClients) {
       try {
         client.write(`event: menu_updated\ndata: ${payload}\n\n`);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
+}
+
+// Emits a PII-free wake-up signal so signed-in admin dashboards fetch immediately via auth API.
+function broadcastOrderAlert(_orderNumber: string | null): void {
+  if (!IS_SERVERLESS && sseClients.size > 0) {
+    const payload = JSON.stringify({
+      type: 'order_alert',
+      updatedAt: new Date().toISOString(),
+    });
+    for (const client of sseClients) {
+      try {
+        client.write(`event: order_alert\ndata: ${payload}\n\n`);
       } catch {
         sseClients.delete(client);
       }
@@ -421,6 +440,7 @@ export function createApiApp(): express.Express {
 
         if (eventType === 'order.paid' && !result.deduplicated && result.catalogVersion !== null) {
           broadcastMenuUpdate(result.catalogVersion, 'Stock updated after confirmed order');
+          broadcastOrderAlert(result.updatedOrderNumber);
         }
 
         res.status(200).json({
@@ -640,11 +660,20 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Please enter your full name.' });
         return;
       }
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || customerEmail.length > 120) {
+      if (paymentMethod === 'PAY_AT_PICKUP') {
+        if (
+          customerEmail.length > 0 &&
+          (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || customerEmail.length > 120)
+        ) {
+          res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
+          return;
+        }
+      } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || customerEmail.length > 120) {
         res.status(400).json({ error: 'Please enter a valid email address.' });
         return;
       }
-      if (!/^[+\d\s()-]{10,18}$/.test(customerPhone)) {
+      const phoneDigits = customerPhone.replace(/\D/g, '');
+      if (!/^[+\d\s()-]{10,18}$/.test(customerPhone) || phoneDigits.length < 10) {
         res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
         return;
       }
@@ -767,9 +796,16 @@ export function createApiApp(): express.Express {
         });
       }
 
-      if (!isDeliverySlotValid(deliverySlot, maxLeadTimeHours)) {
+      const slotOptions =
+        paymentMethod === 'PAY_AT_PICKUP' && maxLeadTimeHours < 24
+          ? { minNoticeMinutes: 30, allowActiveWindow: true }
+          : undefined;
+      if (!isDeliverySlotValid(deliverySlot, maxLeadTimeHours, new Date(), slotOptions)) {
         res.status(400).json({
-          error: `Selected slot does not meet the minimum ${maxLeadTimeHours}-hour bakehouse notice required for your order.`,
+          error:
+            maxLeadTimeHours >= 24
+              ? `Selected slot does not meet the minimum ${maxLeadTimeHours}-hour bakehouse notice required for your order.`
+              : 'Selected pickup slot has already closed. Please pick an upcoming time slot (open till 9:45 PM daily).',
         });
         return;
       }
@@ -813,11 +849,13 @@ export function createApiApp(): express.Express {
         });
         const nextVersion = await getCatalogVersion();
         broadcastMenuUpdate(nextVersion, `Counter pickup order ${orderNumber} placed`);
+        broadcastOrderAlert(orderNumber);
         res.status(201).json({
           orderId: order.id,
           orderNumber: order.orderNumber,
           trackingToken,
           paymentMethod: 'PAY_AT_PICKUP',
+          mode: 'pay_at_pickup',
           amountPaise: order.totalPaise,
           currency: 'INR',
           pricing,
@@ -1021,6 +1059,7 @@ export function createApiApp(): express.Express {
 
       if (outcome === 'paid' && webhookResult.catalogVersion !== null) {
         broadcastMenuUpdate(webhookResult.catalogVersion, 'Stock updated after confirmed order');
+        broadcastOrderAlert(webhookResult.updatedOrderNumber);
       }
 
       const checkoutSignature = computeHmacSha256(
@@ -1180,6 +1219,18 @@ export function createApiApp(): express.Express {
       const action = typeof req.body?.action === 'string' ? req.body.action : 'status';
       const ipHash = hashClientIp(req.ip ?? 'unknown');
 
+      if (action === 'acknowledge') {
+        const updated = await acknowledgeOrderForAdmin(order.id);
+        await logAdminAudit({
+          action: 'ORDER_ACKNOWLEDGED',
+          target: order.orderNumber,
+          actorIpHash: ipHash,
+          details: 'Admin acknowledged new order alert.',
+        });
+        res.json({ order: updated });
+        return;
+      }
+
       if (action === 'mark_paid') {
         const updated = await markOrderPaidAtCounter(order.id);
         await logAdminAudit({
@@ -1240,6 +1291,21 @@ export function createApiApp(): express.Express {
       res.json({ order: updated });
     } catch (error) {
       sendRouteError(res, error, 'Unable to update order status.');
+    }
+  });
+
+  app.post('/api/admin/orders/acknowledge-all', requireAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const updatedCount = await acknowledgeAllOrdersForAdmin();
+      await logAdminAudit({
+        action: 'ORDERS_ACKNOWLEDGED_ALL',
+        target: `${updatedCount} order(s)`,
+        actorIpHash: hashClientIp(req.ip ?? 'unknown'),
+        details: 'Admin acknowledged all waiting new order alerts.',
+      });
+      res.json({ ok: true, updatedCount });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to acknowledge orders.');
     }
   });
 

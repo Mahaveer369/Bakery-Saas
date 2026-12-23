@@ -12,6 +12,7 @@ import {
   Lock,
   LogOut,
   MessageCircle,
+  Phone,
   Plus,
   Printer,
   RefreshCw,
@@ -20,6 +21,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import {
   applyProductPatch,
@@ -30,7 +32,16 @@ import {
 } from '../lib/catalogSync';
 import { compressImageFileToDataUrl } from '../lib/imageUpload';
 import {
-  buildWhatsAppUrl,
+  formatAlertTitle,
+  getNextOrderAction,
+  getOrderStatusLabel,
+  isOrderUnseenByAdmin,
+  playShopOrderBell,
+  sendBrowserOrderNotification,
+  triggerOrderVibration,
+} from '../lib/orderAlert';
+import {
+  buildCustomerWhatsAppUrl,
   CATEGORY_META,
   CATEGORY_ORDER,
   DEFAULT_STORE_CONFIG,
@@ -57,54 +68,11 @@ import {
   AdminStoreSettingsTab,
 } from './AdminExtraTabs';
 import { KotReceiptModal } from './KotReceiptModal';
-
-function playNewOrderChime(ctx: AudioContext | null) {
-  if (!ctx) return;
-  try {
-    if (ctx.state === 'suspended') {
-      void ctx.resume();
-    }
-    const now = ctx.currentTime;
-    const playTone = (freq: number, start: number, duration: number) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, start);
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + duration + 0.02);
-    };
-    playTone(587.33, now, 0.22); // D5
-    playTone(880, now + 0.16, 0.34); // A5
-  } catch {
-    // Ignore autoplay errors
-  }
-}
+import { NewOrderAlertBanner } from './NewOrderAlertBanner';
 
 interface KitchenAdminViewProps {
   onMenuChanged: (patch?: CatalogMutationPatch) => void;
 }
-
-const NEXT_STATUS_ACTION: Partial<
-  Record<FulfillmentStatus, { next: FulfillmentStatus; label: string }>
-> = {
-  CONFIRMED: { next: 'BAKING', label: 'Start Baking' },
-  BAKING: { next: 'OUT_FOR_DELIVERY', label: 'Dispatch Order' },
-  OUT_FOR_DELIVERY: { next: 'DELIVERED', label: 'Mark Delivered' },
-};
-
-const STATUS_LABELS: Record<FulfillmentStatus, string> = {
-  AWAITING_PAYMENT: 'Pending Payment',
-  CONFIRMED: 'Confirmed',
-  BAKING: 'Baking',
-  OUT_FOR_DELIVERY: 'Out for Delivery',
-  DELIVERED: 'Delivered',
-  CANCELLED: 'Cancelled',
-};
 
 interface RateDraft {
   priceRupees: string;
@@ -142,6 +110,15 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   const [orderPageSize] = useState(15);
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
+  const [unacknowledgedOrders, setUnacknowledgedOrders] = useState<OrderRecord[]>([]);
+  const [orderSummary, setOrderSummary] = useState<{
+    activePaidCount: number;
+    paidRevenuePaise: number;
+  }>({ activePaidCount: 0, paidRevenuePaise: 0 });
+  const [showMoreOrderFilters, setShowMoreOrderFilters] = useState(false);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
+  const [acknowledgingAll, setAcknowledgingAll] = useState(false);
+
   const [products, setProducts] = useState<Product[]>([]);
   const [auditLogs, setAuditLogs] = useState<PriceAuditLogEntry[]>([]);
   const [securityLogs, setSecurityLogs] = useState<AdminAuditLogEntry[]>([]);
@@ -151,10 +128,21 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   const [kotOrder, setKotOrder] = useState<OrderRecord | null>(null);
   const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
 
-  const [chimeEnabled, setChimeEnabled] = useState(false);
+  // Bell ON by default so father never forgets to turn alerts on after signing in
+  const [chimeEnabled, setChimeEnabled] = useState(true);
+  const [muteUntilMs, setMuteUntilMs] = useState<number>(0);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const [browserNotifyEnabled, setBrowserNotifyEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') return false;
+    return Notification.permission === 'granted';
+  });
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const seenOrderIdsRef = useRef<Set<string>>(new Set());
-  const hasLoadedOrdersOnceRef = useRef(false);
+  const notifiedOrderIdsRef = useRef<Set<string>>(new Set());
+  const originalTitleRef = useRef<string>(
+    typeof document !== 'undefined' ? document.title : 'Gurukrupa Bakery Admin'
+  );
+  const isTemporarilyMuted = muteUntilMs > Date.now();
+  const isBellMuted = !chimeEnabled || isTemporarilyMuted;
 
   const [loadingData, setLoadingData] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
@@ -224,6 +212,73 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     return params.toString();
   }, [includeUnpaid, orderPage, orderPageSize, orderSearch, orderStatusFilter, orderDateFrom, orderDateTo]);
 
+  const ensureAudioReady = useCallback((): AudioContext | null => {
+    if (typeof window === 'undefined') return null;
+    const AudioCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) return null;
+    if (!audioCtxRef.current) {
+      audioCtxRef.current = new AudioCtor();
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      void audioCtxRef.current
+        .resume()
+        .then(() => setSoundBlocked(false))
+        .catch(() => setSoundBlocked(true));
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const ringBellOnce = useCallback((): boolean => {
+    const ctx = ensureAudioReady();
+    const played = playShopOrderBell(ctx);
+    setSoundBlocked(!played);
+    return played;
+  }, [ensureAudioReady]);
+
+  const loadOrdersOnly = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!adminToken) return;
+      try {
+        const headers = { Authorization: `Bearer ${adminToken}` };
+        const ordersResp = await fetch(`/api/admin/orders?${buildOrdersQuery()}`, { headers });
+        if (ordersResp.status === 401) {
+          setAdminToken(null);
+          setAuthError('Your session expired. Please sign in again.');
+          return;
+        }
+        if (!ordersResp.ok) return;
+        const ordersData = (await ordersResp.json()) as Partial<PaginatedOrdersResponse>;
+        const nextOrders = ordersData.orders ?? [];
+        const nextUnseen = ordersData.unacknowledgedOrders ?? nextOrders.filter(isOrderUnseenByAdmin);
+
+        // Send browser popup + vibration only once per newly detected unseen order
+        for (const order of nextUnseen) {
+          if (!notifiedOrderIdsRef.current.has(order.id)) {
+            notifiedOrderIdsRef.current.add(order.id);
+            triggerOrderVibration();
+            if (browserNotifyEnabled) {
+              sendBrowserOrderNotification(order);
+            }
+          }
+        }
+
+        setOrders(nextOrders);
+        setUnacknowledgedOrders(nextUnseen);
+        setOrderTotal(typeof ordersData.total === 'number' ? ordersData.total : nextOrders.length);
+        if (ordersData.summary) {
+          setOrderSummary(ordersData.summary);
+        }
+      } catch {
+        if (!options?.silent) {
+          setBoardError('Could not refresh orders. Please retry.');
+        }
+      }
+    },
+    [adminToken, buildOrdersQuery, browserNotifyEnabled]
+  );
+
   const loadKitchenData = useCallback(async (options?: { silent?: boolean }) => {
     if (!adminToken) return;
     if (!options?.silent) setLoadingData(true);
@@ -242,7 +297,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
 
       if (ordersResp.status === 401 || auditResp.status === 401) {
         setAdminToken(null);
-        setAuthError('Your kitchen session expired. Please sign in again.');
+        setAuthError('Your session expired. Please sign in again.');
         return;
       }
 
@@ -256,20 +311,23 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       const secData = (await secLogsResp.json()) as { logs?: AdminAuditLogEntry[] };
 
       const nextOrders = ordersData.orders ?? [];
-      if (hasLoadedOrdersOnceRef.current && chimeEnabled) {
-        const hasNew = nextOrders.some((o) => !seenOrderIdsRef.current.has(o.id));
-        if (hasNew) {
-          playNewOrderChime(audioCtxRef.current);
-          setBoardNotice('New order received in queue!');
+      const nextUnseen = ordersData.unacknowledgedOrders ?? nextOrders.filter(isOrderUnseenByAdmin);
+      for (const order of nextUnseen) {
+        if (!notifiedOrderIdsRef.current.has(order.id)) {
+          notifiedOrderIdsRef.current.add(order.id);
+          triggerOrderVibration();
+          if (browserNotifyEnabled) {
+            sendBrowserOrderNotification(order);
+          }
         }
       }
-      for (const o of nextOrders) {
-        seenOrderIdsRef.current.add(o.id);
-      }
-      hasLoadedOrdersOnceRef.current = true;
 
       setOrders(nextOrders);
+      setUnacknowledgedOrders(nextUnseen);
       setOrderTotal(typeof ordersData.total === 'number' ? ordersData.total : nextOrders.length);
+      if (ordersData.summary) {
+        setOrderSummary(ordersData.summary);
+      }
       setProducts(productsData.products ?? []);
       setAuditLogs(auditData.logs ?? []);
       if (cfgData.storeConfig) setStoreConfig(cfgData.storeConfig);
@@ -277,12 +335,12 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       if (secData.logs) setSecurityLogs(secData.logs);
     } catch {
       if (!options?.silent) {
-        setBoardError('Could not refresh kitchen board. Please retry.');
+        setBoardError('Could not refresh shop board. Please retry.');
       }
     } finally {
       if (!options?.silent) setLoadingData(false);
     }
-  }, [adminToken, buildOrdersQuery, chimeEnabled]);
+  }, [adminToken, buildOrdersQuery, browserNotifyEnabled]);
 
   useEffect(() => {
     if (adminToken) {
@@ -290,30 +348,130 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     }
   }, [adminToken, loadKitchenData]);
 
-  // Gentle 30s order poll ONLY while admin tab is signed in, chime enabled, and page visible
+  // Unlock browser AudioContext automatically on father's first tap/click inside admin
   useEffect(() => {
-    if (!adminToken || !chimeEnabled) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadKitchenData({ silent: true });
+    if (!adminToken) return;
+    const unlock = () => {
+      const ctx = ensureAudioReady();
+      if (ctx && ctx.state === 'running') {
+        setSoundBlocked(false);
       }
-    }, 30000);
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [adminToken, ensureAudioReady]);
+
+  // Always-on lightweight 10s order poll while signed in (even if father is on Prices/QR tabs)
+  useEffect(() => {
+    if (!adminToken) return;
+    const timer = window.setInterval(() => {
+      void loadOrdersOnly({ silent: true });
+    }, 10_000);
     return () => window.clearInterval(timer);
-  }, [adminToken, chimeEnabled, loadKitchenData]);
+  }, [adminToken, loadOrdersOnly]);
+
+  // Instant <1s wake-up via SSE whenever a customer places an order
+  useEffect(() => {
+    if (!adminToken || typeof EventSource === 'undefined') return;
+    let source: EventSource | null = null;
+    try {
+      source = new EventSource('/api/events/menu');
+      const onOrderWakeup = () => {
+        void loadOrdersOnly({ silent: true });
+      };
+      source.addEventListener('order_alert', onOrderWakeup);
+    } catch {
+      // Polling fallback above continues reliably
+    }
+    return () => {
+      source?.close();
+    };
+  }, [adminToken, loadOrdersOnly]);
+
+  // Auto-unmute after 5-minute snooze expires so unacknowledged orders ring again
+  useEffect(() => {
+    if (muteUntilMs <= 0) return;
+    const remaining = muteUntilMs - Date.now();
+    if (remaining <= 0) {
+      setMuteUntilMs(0);
+      return;
+    }
+    const timer = window.setTimeout(() => setMuteUntilMs(0), remaining + 50);
+    return () => window.clearTimeout(timer);
+  }, [muteUntilMs]);
+
+  // Repeat loud warm shop bell + vibration every 5 seconds UNTIL every new order is acknowledged
+  useEffect(() => {
+    if (!adminToken || unacknowledgedOrders.length === 0 || isBellMuted) return;
+    ringBellOnce();
+    const timer = window.setInterval(() => {
+      ringBellOnce();
+      triggerOrderVibration();
+    }, 5_000);
+    return () => window.clearInterval(timer);
+  }, [adminToken, unacknowledgedOrders.length, isBellMuted, ringBellOnce]);
+
+  // Flash browser tab title while any order is waiting unseen
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const baseTitle = originalTitleRef.current || 'Gurukrupa Bakery Admin';
+    if (!adminToken || unacknowledgedOrders.length === 0) {
+      document.title = baseTitle;
+      return;
+    }
+    let flip = false;
+    document.title = formatAlertTitle(unacknowledgedOrders.length, true, baseTitle);
+    const timer = window.setInterval(() => {
+      flip = !flip;
+      document.title = formatAlertTitle(unacknowledgedOrders.length, flip, baseTitle);
+    }, 1_100);
+    return () => {
+      window.clearInterval(timer);
+      document.title = baseTitle;
+    };
+  }, [adminToken, unacknowledgedOrders.length]);
 
   const handleToggleChime = () => {
-    setChimeEnabled((prev) => {
-      const next = !prev;
-      if (next && typeof window !== 'undefined') {
-        const AudioCtor =
-          window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtor && !audioCtxRef.current) {
-          audioCtxRef.current = new AudioCtor();
-        }
-        playNewOrderChime(audioCtxRef.current);
-      }
-      return next;
-    });
+    if (!chimeEnabled || isTemporarilyMuted) {
+      setChimeEnabled(true);
+      setMuteUntilMs(0);
+      ringBellOnce();
+    } else {
+      setChimeEnabled(false);
+    }
+  };
+
+  const handleSnoozeBell5m = () => {
+    if (isBellMuted) {
+      setChimeEnabled(true);
+      setMuteUntilMs(0);
+      ringBellOnce();
+    } else {
+      setMuteUntilMs(Date.now() + 5 * 60 * 1000);
+    }
+  };
+
+  const handleEnableBrowserNotify = async () => {
+    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
+      setBoardNotice('Browser popups are not supported on this device — use the loud Bell alert instead.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      const granted = perm === 'granted';
+      setBrowserNotifyEnabled(granted);
+      setBoardNotice(
+        granted
+          ? 'Phone popup alerts enabled for new orders.'
+          : 'Popup permission blocked — the screen alert bar and bell will still notify you.'
+      );
+    } catch {
+      setBoardNotice('Popup alerts unavailable here — screen alert bar and bell stay active.');
+    }
   };
 
   const flatVariants = useMemo<FlatVariantRow[]>(() => {
@@ -402,7 +560,67 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     }
     setAdminToken(null);
     setOrders([]);
+    setUnacknowledgedOrders([]);
     setAuditLogs([]);
+    notifiedOrderIdsRef.current.clear();
+  };
+
+  const handleAcknowledgeOrder = async (orderId: string) => {
+    if (!adminToken) return;
+    setAcknowledgingId(orderId);
+    setBoardError(null);
+    // Stop ringing immediately on tap
+    const nowIso = new Date().toISOString();
+    setUnacknowledgedOrders((prev) => prev.filter((o) => o.id !== orderId));
+    setOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, adminAcknowledgedAt: o.adminAcknowledgedAt ?? nowIso } : o))
+    );
+    try {
+      const resp = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ action: 'acknowledge' }),
+      });
+      if (!resp.ok) {
+        const err = (await resp.json()) as { error?: string };
+        setBoardError(err.error ?? 'Could not mark order as seen.');
+        await loadOrdersOnly({ silent: true });
+      }
+    } catch {
+      setBoardError('Network error while marking order seen.');
+      await loadOrdersOnly({ silent: true });
+    } finally {
+      setAcknowledgingId(null);
+    }
+  };
+
+  const handleAcknowledgeAllOrders = async () => {
+    if (!adminToken || unacknowledgedOrders.length === 0) return;
+    setAcknowledgingAll(true);
+    setBoardError(null);
+    const nowIso = new Date().toISOString();
+    setUnacknowledgedOrders([]);
+    setOrders((prev) =>
+      prev.map((o) => (isOrderUnseenByAdmin(o) ? { ...o, adminAcknowledgedAt: nowIso } : o))
+    );
+    try {
+      const resp = await fetch('/api/admin/orders/acknowledge-all', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      if (!resp.ok) {
+        setBoardError('Could not mark all orders as seen.');
+        await loadOrdersOnly({ silent: true });
+      }
+    } catch {
+      setBoardError('Network error while acknowledging orders.');
+      await loadOrdersOnly({ silent: true });
+    } finally {
+      setAcknowledgingAll(false);
+    }
   };
 
   const handleAdvanceStatus = async (orderId: string, nextStatus: FulfillmentStatus) => {
@@ -1076,19 +1294,15 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     return acc;
   }, {});
 
-  const paidRevenuePaise = orders
-    .filter((o) => o.paymentStatus === 'PAID')
-    .reduce((sum, o) => sum + o.totalPaise, 0);
-
   return (
-    <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+    <section className="mx-auto max-w-6xl px-3.5 py-6 sm:px-6 sm:py-10 lg:px-8">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#3B1F27]/10 pb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#3B1522]/10 pb-5">
         <div>
-          <p className="text-xs font-medium text-[#6E4A55]">
+          <p className="text-xs font-medium text-[#663E4B]">
             {SHOP_INFO.name} · {SHOP_INFO.shortLocation}
           </p>
-          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-[#3B1F27]">
+          <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#3B1522] sm:text-3xl">
             Shop Counter
           </h1>
         </div>
@@ -1097,7 +1311,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => void handleSaveStoreConfig({ ...storeConfig, isOpen: !storeConfig.isOpen })}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer ${
+            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer ${
               storeConfig.isOpen
                 ? 'bg-[#1F7A3E] text-white hover:bg-[#176130]'
                 : 'bg-[#9B2C2C] text-white hover:bg-[#7F2222]'
@@ -1108,31 +1322,53 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={handleToggleChime}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold cursor-pointer ring-1 ${
-              chimeEnabled
-                ? 'bg-[#FDE9EE] text-[#B5355D] ring-[#D44A74]'
-                : 'bg-white text-[#6E4A55] ring-[#3B1F27]/15'
+            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold cursor-pointer ring-1 ${
+              !isBellMuted
+                ? 'bg-[#FFF1F5] text-[#B43662] ring-[#B43662]/50'
+                : 'bg-white text-[#663E4B] ring-[#3B1522]/15'
             }`}
           >
-            {chimeEnabled ? (
+            {!isBellMuted ? (
               <Bell className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
               <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{chimeEnabled ? 'Sound On' : 'Sound Off'}</span>
+            <span>{!isBellMuted ? 'Bell On' : isTemporarilyMuted ? 'Muted 5m' : 'Bell Off'}</span>
           </button>
           <button
             type="button"
+            onClick={() => {
+              ringBellOnce();
+              setBoardNotice('Test bell played — new orders ring every 5s until you tap Got It.');
+            }}
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer"
+          >
+            <Volume2 className="h-3.5 w-3.5 text-[#B43662]" aria-hidden="true" />
+            <span>Test Bell</span>
+          </button>
+          {!browserNotifyEnabled && (
+            <button
+              type="button"
+              onClick={() => void handleEnableBrowserNotify()}
+              className="hidden h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer sm:inline-flex"
+            >
+              <span>Phone Popup</span>
+            </button>
+          )}
+          <button
+            type="button"
             onClick={() => void loadKitchenData()}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#3B1F27] ring-1 ring-[#3B1F27]/15 hover:bg-[#FDE9EE] cursor-pointer"
+            aria-label="Refresh orders and menu"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Refresh</span>
+            <span className="hidden sm:inline">Refresh</span>
           </button>
           <button
             type="button"
             onClick={() => void handleExportCsv()}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#3B1F27] ring-1 ring-[#3B1F27]/15 hover:bg-[#FDE9EE] cursor-pointer"
+            aria-label="Download orders CSV"
+            className="hidden h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer sm:inline-flex"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             <span>CSV</span>
@@ -1140,70 +1376,116 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#6E4A55] ring-1 ring-[#3B1F27]/15 hover:text-[#9B2C2C] cursor-pointer"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#663E4B] ring-1 ring-[#3B1522]/15 hover:text-[#9B2C2C] cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Sign out</span>
+            <span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
       </div>
 
-      {/* Compact Metrics Strip */}
-      <div className="mt-6 grid grid-cols-2 gap-4 border-b border-[#3B1F27]/10 pb-6 sm:grid-cols-4">
-        <div>
-          <p className="text-xs text-[#6E4A55]">Active Orders</p>
-          <p className="mt-1 text-2xl font-extrabold text-[#3B1F27] tabular-nums">
-            {orders.filter((o) => o.paymentStatus === 'PAID' && o.fulfillmentStatus !== 'DELIVERED').length}
+      {/* Persistent Unmissable New Order Alert Banner (visible on EVERY tab until father taps Got It) */}
+      <NewOrderAlertBanner
+        orders={unacknowledgedOrders}
+        soundMuted={isBellMuted}
+        soundBlocked={soundBlocked}
+        onUnlockSound={() => ringBellOnce()}
+        onToggleMute={handleSnoozeBell5m}
+        onAcknowledgeOne={(id) => void handleAcknowledgeOrder(id)}
+        onAcknowledgeAll={() => void handleAcknowledgeAllOrders()}
+        onPrintKot={(order) => setKotOrder(order)}
+        onViewOrderInQueue={(orderNum) => {
+          setActiveTab('queue');
+          setOrderSearch(orderNum);
+          setOrderStatusFilter('ALL');
+          setOrderPage(1);
+        }}
+        acknowledgingId={acknowledgingId}
+        acknowledgingAll={acknowledgingAll}
+      />
+
+      {/* Simple 4-Number Summary Strip */}
+      <div className="mt-5 grid grid-cols-2 gap-3 border-b border-[#3B1522]/10 pb-5 sm:grid-cols-4 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('queue');
+            setOrderStatusFilter('CONFIRMED');
+            setOrderSearch('');
+            setOrderPage(1);
+          }}
+          className={`rounded-2xl p-3.5 text-left transition-colors cursor-pointer ring-1 ${
+            unacknowledgedOrders.length > 0
+              ? 'bg-[#FFF1F5] ring-[#B43662]/45'
+              : 'bg-white ring-[#3B1522]/10 hover:bg-[#FFF9FB]'
+          }`}
+        >
+          <p className="text-xs font-semibold text-[#663E4B]">New (Unseen)</p>
+          <p
+            className={`mt-1 text-2xl font-extrabold tabular-nums ${
+              unacknowledgedOrders.length > 0 ? 'text-[#B43662]' : 'text-[#3B1522]'
+            }`}
+          >
+            {unacknowledgedOrders.length}
+          </p>
+        </button>
+        <div className="rounded-2xl bg-white p-3.5 ring-1 ring-[#3B1522]/10">
+          <p className="text-xs font-semibold text-[#663E4B]">Active Orders</p>
+          <p className="mt-1 text-2xl font-extrabold text-[#3B1522] tabular-nums">
+            {orderSummary.activePaidCount}
           </p>
         </div>
-        <div>
-          <p className="text-xs text-[#6E4A55]">Paid Total</p>
-          <p className="mt-1 text-2xl font-extrabold text-[#3B1F27] tabular-nums">
-            {formatINR(paidRevenuePaise)}
+        <div className="rounded-2xl bg-white p-3.5 ring-1 ring-[#3B1522]/10">
+          <p className="text-xs font-semibold text-[#663E4B]">Paid Revenue</p>
+          <p className="mt-1 text-2xl font-extrabold text-[#3B1522] tabular-nums">
+            {formatINR(orderSummary.paidRevenuePaise)}
           </p>
         </div>
-        <div>
-          <p className="text-xs text-[#6E4A55]">Visible / Hidden</p>
+        <div className="rounded-2xl bg-white p-3.5 ring-1 ring-[#3B1522]/10">
+          <p className="text-xs font-semibold text-[#663E4B]">Items Shown</p>
           <p className="mt-1 text-2xl font-extrabold text-[#1F7A3E] tabular-nums">
-            {products.filter((p) => p.isAvailable).length} / {products.filter((p) => !p.isAvailable).length}
-          </p>
-        </div>
-        <div>
-          <p className="text-xs text-[#6E4A55]">Price Changes</p>
-          <p className="mt-1 text-2xl font-extrabold text-[#B5355D] tabular-nums">
-            {auditLogs.length}
+            {products.filter((p) => p.isAvailable).length}
+            <span className="text-sm font-semibold text-[#663E4B]">
+              {' '}/ {products.length}
+            </span>
           </p>
         </div>
       </div>
 
-      {/* Workspace Tabs */}
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-sm ring-1 ring-[#3B1F27]/10">
+      {/* Simple Big-Tap Navigation Tabs */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex max-w-full gap-1 overflow-x-auto rounded-full bg-white p-1.5 shadow-sm ring-1 ring-[#3B1522]/10 no-scrollbar">
           <button
             type="button"
             onClick={() => setActiveTab('queue')}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'queue'
-                ? 'bg-[#D44A74] text-white'
-                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
+                ? 'bg-[#4A1C2A] text-white'
+                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
             }`}
           >
             <span>Orders</span>
             <span
-              className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none tabular-nums ${
-                activeTab === 'queue' ? 'bg-white/25 text-white' : 'bg-[#FDE9EE] text-[#B5355D]'
+              className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none tabular-nums ${
+                unacknowledgedOrders.length > 0
+                  ? 'bg-[#B43662] text-white'
+                  : activeTab === 'queue'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-[#FFF1F5] text-[#B43662]'
               }`}
             >
-              {orders.filter((o) => o.fulfillmentStatus !== 'DELIVERED' && o.fulfillmentStatus !== 'CANCELLED').length}
+              {unacknowledgedOrders.length > 0
+                ? unacknowledgedOrders.length
+                : orderSummary.activePaidCount}
             </span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('pricing')}
-            className={`inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex h-10 items-center gap-1 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'pricing'
-                ? 'bg-[#D44A74] text-white'
-                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
+                ? 'bg-[#4A1C2A] text-white'
+                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
             }`}
           >
             <IndianRupee className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1212,21 +1494,21 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => setActiveTab('menu')}
-            className={`rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`h-10 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'menu'
-                ? 'bg-[#D44A74] text-white'
-                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
+                ? 'bg-[#4A1C2A] text-white'
+                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
             }`}
           >
-            Menu (Show / Hide)
+            Show / Hide
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'settings'
-                ? 'bg-[#D44A74] text-white'
-                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
+                ? 'bg-[#4A1C2A] text-white'
+                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
             }`}
           >
             <Settings className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1235,10 +1517,10 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => setActiveTab('inquiries')}
-            className={`rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`h-10 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'inquiries'
-                ? 'bg-[#D44A74] text-white'
-                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
+                ? 'bg-[#4A1C2A] text-white'
+                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
             }`}
           >
             Bulk Cakes ({inquiries.filter((i) => i.status === 'NEW').length})
@@ -1246,27 +1528,26 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => setActiveTab('security')}
-            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'security'
-                ? 'bg-[#D44A74] text-white'
-                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
+                ? 'bg-[#4A1C2A] text-white'
+                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Security</span>
+            <span>Activity</span>
           </button>
         </div>
 
         {activeTab === 'queue' && (
-          <label className="inline-flex items-center gap-2 text-xs text-[#6E4A55] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeUnpaid}
-              onChange={(e) => setIncludeUnpaid(e.target.checked)}
-              className="accent-[#D44A74]"
-            />
-            <span>Include unpaid / abandoned carts</span>
-          </label>
+          <button
+            type="button"
+            onClick={() => setShowMoreOrderFilters((v) => !v)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#663E4B] ring-1 ring-[#3B1522]/15 hover:text-[#3B1522] cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{showMoreOrderFilters ? 'Hide Filters' : 'More Filters'}</span>
+          </button>
         )}
 
         {activeTab === 'pricing' && (
@@ -1317,141 +1598,210 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
         </div>
       )}
 
-      {/* TAB 1: ORDERS QUEUE GROUPED BY DELIVERY SLOT */}
+      {/* TAB 1: SIMPLE ORDERS QUEUE */}
       {activeTab === 'queue' && (
-        <div className="mt-6 space-y-6">
-          {/* Search, Status & Date Range Filters */}
-          <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#3B1F27]/12 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
-            <div className="relative lg:col-span-2">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                aria-label="Search orders by order number, customer name, or phone"
-                value={orderSearch}
-                onChange={(e) => {
-                  setOrderSearch(e.target.value);
-                  setOrderPage(1);
-                }}
-                placeholder="Search BAK-..., name, or phone"
-                className="h-9 w-full rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] pl-9 pr-3 text-xs"
-              />
+        <div className="mt-5 space-y-5">
+          {/* Quick Search + Simple Status Filter Pills */}
+          <div className="space-y-3 rounded-2xl border border-[#3B1522]/10 bg-white p-3.5 sm:p-4">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#663E4B]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  aria-label="Search orders by order number, customer name, or phone"
+                  value={orderSearch}
+                  onChange={(e) => {
+                    setOrderSearch(e.target.value);
+                    setOrderPage(1);
+                  }}
+                  placeholder="Search order #, name, or mobile"
+                  className="h-11 w-full rounded-full border border-[#3B1522]/15 bg-[#FFF9FB] pl-10 pr-4 text-sm text-[#3B1522] focus:border-[#B43662] focus:outline-none sm:h-10 sm:text-xs"
+                />
+              </div>
+
+              {(orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderSearch('');
+                    setOrderStatusFilter('ALL');
+                    setOrderDateFrom('');
+                    setOrderDateTo('');
+                    setOrderPage(1);
+                  }}
+                  className="h-9 shrink-0 rounded-full bg-[#FFF1F5] px-4 text-xs font-bold text-[#B43662] hover:bg-[#F7B7C9]/60 cursor-pointer"
+                >
+                  Clear filters
+                </button>
+              )}
             </div>
-            <select
-              aria-label="Filter orders by fulfillment status"
-              value={orderStatusFilter}
-              onChange={(e) => {
-                setOrderStatusFilter(e.target.value as 'ALL' | FulfillmentStatus);
-                setOrderPage(1);
-              }}
-              className="h-9 rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] px-2.5 text-xs"
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="CONFIRMED">Confirmed</option>
-              <option value="BAKING">Baking</option>
-              <option value="OUT_FOR_DELIVERY">Out for Delivery</option>
-              <option value="DELIVERED">Delivered</option>
-              <option value="CANCELLED">Cancelled</option>
-            </select>
-            <input
-              type="date"
-              aria-label="Filter orders from date"
-              value={orderDateFrom}
-              onChange={(e) => {
-                setOrderDateFrom(e.target.value);
-                setOrderPage(1);
-              }}
-              className="h-9 rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] px-2.5 text-xs"
-            />
-            <input
-              type="date"
-              aria-label="Filter orders to date"
-              value={orderDateTo}
-              onChange={(e) => {
-                setOrderDateTo(e.target.value);
-                setOrderPage(1);
-              }}
-              className="h-9 rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] px-2.5 text-xs"
-            />
+
+            <div className="flex gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+              {(
+                [
+                  { key: 'ALL', label: 'All Orders' },
+                  { key: 'CONFIRMED', label: 'New' },
+                  { key: 'BAKING', label: 'Preparing' },
+                  { key: 'OUT_FOR_DELIVERY', label: 'Ready for Pickup' },
+                  { key: 'DELIVERED', label: 'Picked Up' },
+                ] as const
+              ).map((chip) => {
+                const active = orderStatusFilter === chip.key;
+                return (
+                  <button
+                    key={chip.key}
+                    type="button"
+                    onClick={() => {
+                      setOrderStatusFilter(chip.key);
+                      setOrderPage(1);
+                    }}
+                    className={`h-9 shrink-0 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-[#B43662] text-white'
+                        : 'bg-[#FFF5F8] text-[#663E4B] hover:text-[#3B1522]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {showMoreOrderFilters && (
+              <div className="grid grid-cols-1 gap-3 border-t border-[#3B1522]/10 pt-3 sm:grid-cols-3">
+                <label className="text-[11px] font-semibold text-[#663E4B]">
+                  From date
+                  <input
+                    type="date"
+                    aria-label="Filter orders from date"
+                    value={orderDateFrom}
+                    onChange={(e) => {
+                      setOrderDateFrom(e.target.value);
+                      setOrderPage(1);
+                    }}
+                    className="mt-1 h-10 w-full rounded-xl border border-[#3B1522]/15 bg-[#FFF9FB] px-3 text-xs text-[#3B1522]"
+                  />
+                </label>
+                <label className="text-[11px] font-semibold text-[#663E4B]">
+                  To date
+                  <input
+                    type="date"
+                    aria-label="Filter orders to date"
+                    value={orderDateTo}
+                    onChange={(e) => {
+                      setOrderDateTo(e.target.value);
+                      setOrderPage(1);
+                    }}
+                    className="mt-1 h-10 w-full rounded-xl border border-[#3B1522]/15 bg-[#FFF9FB] px-3 text-xs text-[#3B1522]"
+                  />
+                </label>
+                <label className="flex items-center gap-2 self-end pb-2 text-xs text-[#663E4B] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeUnpaid}
+                    onChange={(e) => setIncludeUnpaid(e.target.checked)}
+                    className="h-4 w-4 accent-[#B43662]"
+                  />
+                  <span>Show unpaid online carts</span>
+                </label>
+              </div>
+            )}
           </div>
 
           {loadingData && orders.length === 0 ? (
-            <p className="text-sm text-[#6E4A55]">Loading kitchen orders...</p>
+            <p className="text-sm text-[#663E4B]">Loading orders...</p>
           ) : Object.keys(groupedOrders).length === 0 ? (
-            <div className="rounded-xl border border-[#3B1F27]/10 bg-white p-10 text-center">
-              <p className="font-serif-editorial text-xl text-[#3B1F27]">
-                No matching orders in queue
+            <div className="rounded-2xl border border-[#3B1522]/10 bg-white p-10 text-center">
+              <p className="font-serif-editorial text-xl text-[#3B1522]">
+                No orders here yet
               </p>
-              <p className="mt-1 text-xs text-[#6E4A55]">
-                Try clearing search/date filters. Confirmed online and Pay at Pickup orders appear here automatically.
+              <p className="mt-1 text-xs text-[#663E4B]">
+                New customer pickup orders will pop up at the top and ring automatically.
               </p>
             </div>
           ) : (
             Object.entries(groupedOrders).map(([slotLabel, slotOrders]) => (
               <div key={slotLabel}>
-                <h2 className="border-b border-[#3B1F27]/12 pb-2 font-serif-editorial text-lg font-semibold text-[#3B1F27]">
-                  Slot: {slotLabel}{' '}
-                  <span className="font-sans text-xs font-normal text-[#6E4A55] tabular-nums">
-                    ({slotOrders.length} {slotOrders.length === 1 ? 'order' : 'orders'})
+                <h2 className="border-b border-[#3B1522]/12 pb-2 text-sm font-extrabold text-[#3B1522]">
+                  {slotLabel}{' '}
+                  <span className="font-normal text-[#663E4B] tabular-nums">
+                    ({slotOrders.length})
                   </span>
                 </h2>
 
-                <div className="mt-4 divide-y divide-[#3B1F27]/10 rounded-xl border border-[#3B1F27]/10 bg-white">
+                <div className="mt-3 space-y-3">
                   {slotOrders.map((order) => {
-                    const nextAction = NEXT_STATUS_ACTION[order.fulfillmentStatus];
+                    const nextAction = getNextOrderAction(
+                      order.fulfillmentStatus,
+                      order.fulfillmentType
+                    );
+                    const statusLabel = getOrderStatusLabel(
+                      order.fulfillmentStatus,
+                      order.fulfillmentType
+                    );
                     const isPayAtPickupUnpaid =
                       order.paymentMethod === 'PAY_AT_PICKUP' && order.paymentStatus !== 'PAID';
+                    const isUnseen = isOrderUnseenByAdmin(order);
                     const canAdvance =
                       (order.paymentStatus === 'PAID' || order.paymentMethod === 'PAY_AT_PICKUP') &&
                       Boolean(nextAction);
                     return (
                       <div
                         key={order.id}
-                        className="flex flex-col justify-between gap-4 p-5 lg:flex-row lg:items-center"
+                        className={`flex flex-col justify-between gap-4 rounded-2xl border bg-white p-4 transition-colors sm:p-5 lg:flex-row lg:items-center ${
+                          isUnseen
+                            ? 'border-2 border-[#B43662] bg-[#FFF9FB] shadow-[0_8px_22px_rgba(180,54,98,0.12)]'
+                            : 'border-[#3B1522]/10'
+                        }`}
                       >
                         <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#6E4A55]">
-                            <span className="font-mono font-semibold text-[#3B1F27]">
+                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#663E4B]">
+                            {isUnseen && (
+                              <span className="rounded-full bg-[#B43662] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-white">
+                                NEW
+                              </span>
+                            )}
+                            <span className="font-mono font-bold text-[#3B1522]">
                               {order.orderNumber}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span
                               className={
                                 order.paymentStatus === 'PAID'
-                                  ? 'font-semibold text-[#4F614C]'
+                                  ? 'font-bold text-[#1F7A3E]'
                                   : isPayAtPickupUnpaid
-                                    ? 'font-semibold text-[#8A5A1A]'
-                                    : 'font-semibold text-[#A63A24]'
+                                    ? 'font-bold text-[#8A5A1A]'
+                                    : 'font-bold text-[#A63A24]'
                               }
                             >
-                              {isPayAtPickupUnpaid ? 'PAY AT PICKUP' : order.paymentStatus}
+                              {isPayAtPickupUnpaid ? 'Pay at Shop' : order.paymentStatus}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span className="font-semibold text-[#D44A74]">
-                              {STATUS_LABELS[order.fulfillmentStatus]}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>{order.fulfillmentType}</span>
+                            <span className="font-bold text-[#B43662]">{statusLabel}</span>
                           </div>
 
-                          <p className="text-sm font-semibold text-[#3B1F27]">
+                          <p className="text-base font-bold text-[#3B1522]">
                             {order.customerName}{' '}
-                            <span className="font-normal text-[#6E4A55] tabular-nums">
-                              ({order.customerPhone})
+                            <span className="text-sm font-medium text-[#663E4B] tabular-nums">
+                              · {order.customerPhone}
                             </span>
                           </p>
 
-                          <ul className="space-y-0.5 text-xs text-[#3B1F27]">
+                          <ul className="space-y-0.5 text-sm text-[#3B1522]">
                             {order.items.map((item) => (
                               <li key={item.id}>
-                                <span className="font-semibold tabular-nums">{item.quantity}×</span>{' '}
-                                {item.productNameSnapshot} ({item.variantLabelSnapshot}
-                                {item.isEggless ? ', Eggless' : ', Classic'})
+                                <span className="font-extrabold tabular-nums">{item.quantity}×</span>{' '}
+                                {item.productNameSnapshot}{' '}
+                                <span className="text-xs text-[#663E4B]">
+                                  ({item.variantLabelSnapshot}
+                                  {item.isEggless ? ', Eggless' : ''})
+                                </span>
                                 {item.customMessage && (
-                                  <span className="ml-1.5 italic text-[#D44A74]">
-                                    — Plaque: “{item.customMessage}”
+                                  <span className="ml-1.5 text-xs font-semibold italic text-[#B43662]">
+                                    — “{item.customMessage}”
                                   </span>
                                 )}
                               </li>
@@ -1459,43 +1809,67 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                           </ul>
 
                           {order.deliveryAddress && (
-                            <p className="text-xs text-[#6E4A55]">
+                            <p className="text-xs text-[#663E4B]">
                               Deliver to: {order.deliveryAddress.line1}, {order.deliveryAddress.pinCode}
                             </p>
                           )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <span className="mr-1 font-semibold text-sm text-[#3B1F27] tabular-nums">
-                            {formatINR(order.totalPaise, { showDecimals: true })}
+                          <span className="mr-1 text-base font-extrabold text-[#3B1522] tabular-nums">
+                            {formatINR(order.totalPaise)}
                           </span>
 
-                          <button
-                            type="button"
-                            onClick={() => setKotOrder(order)}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#3B1F27]/20 bg-white px-2.5 text-xs font-semibold text-[#3B1F27] hover:border-[#3B1F27] cursor-pointer whitespace-nowrap"
-                          >
-                            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>KOT</span>
-                          </button>
+                          {isUnseen && (
+                            <button
+                              type="button"
+                              disabled={acknowledgingId === order.id}
+                              onClick={() => void handleAcknowledgeOrder(order.id)}
+                              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1F7A3E] px-4 text-xs font-extrabold text-white hover:bg-[#176130] disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                            >
+                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Got It</span>
+                            </button>
+                          )}
 
                           <a
-                            href={buildWhatsAppUrl(
-                              `Hi ${order.customerName}! Update on ${SHOP_INFO.name} order ${order.orderNumber}: status is now ${STATUS_LABELS[order.fulfillmentStatus]}.`
+                            href={`tel:${order.customerPhone}`}
+                            aria-label={`Call ${order.customerName}`}
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#3B1522]/18 bg-white text-[#3B1522] hover:border-[#4A1C2A]"
+                          >
+                            <Phone className="h-4 w-4" aria-hidden="true" />
+                          </a>
+
+                          <a
+                            href={buildCustomerWhatsAppUrl(
+                              order.customerPhone,
+                              `Hi ${order.customerName}! Update on ${SHOP_INFO.name} order ${order.orderNumber}: ${statusLabel}.`
                             )}
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={`Message ${order.customerName} on WhatsApp`}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#256D46]/35 text-[#256D46] hover:bg-[#256D46]/5"
+                            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#1F7A3E]/35 bg-white text-[#1F7A3E] hover:bg-[#1F7A3E]/5"
                           >
-                            <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                            <MessageCircle className="h-4 w-4" aria-hidden="true" />
                           </a>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setKotOrder(order);
+                              if (isUnseen) void handleAcknowledgeOrder(order.id);
+                            }}
+                            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#3B1522]/18 bg-white px-3.5 text-xs font-bold text-[#3B1522] hover:border-[#4A1C2A] cursor-pointer whitespace-nowrap"
+                          >
+                            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Print Slip</span>
+                          </button>
 
                           {isPayAtPickupUnpaid && order.fulfillmentStatus !== 'CANCELLED' && (
                             <button
                               type="button"
                               onClick={() => void handleMarkOrderPaid(order.id)}
-                              className="h-8 rounded-lg bg-[#4F614C] px-3 text-xs font-semibold text-white hover:bg-[#3D4C3A] cursor-pointer whitespace-nowrap"
+                              className="h-10 rounded-full bg-[#4F614C] px-4 text-xs font-bold text-white hover:bg-[#3D4C3A] cursor-pointer whitespace-nowrap"
                             >
                               Mark Paid
                             </button>
@@ -1505,7 +1879,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                             <button
                               type="button"
                               onClick={() => void handleAdvanceStatus(order.id, nextAction.next)}
-                              className="h-8 rounded-lg bg-[#D44A74] px-3.5 text-xs font-semibold text-[#FFF9FB] transition-colors hover:bg-[#B5355D] cursor-pointer whitespace-nowrap"
+                              className="h-10 rounded-full bg-[#4A1C2A] px-4 text-xs font-bold text-[#FFF9FB] transition-colors hover:bg-[#3B1522] cursor-pointer whitespace-nowrap"
                             >
                               {nextAction.label}
                             </button>
@@ -1517,7 +1891,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                               <button
                                 type="button"
                                 onClick={() => void handleRefundOrder(order.id)}
-                                className="h-8 rounded-lg border border-[#3B1F27]/20 px-3 text-xs font-semibold text-[#6E4A55] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer whitespace-nowrap"
+                                className="h-10 rounded-full border border-[#3B1522]/15 px-3.5 text-xs font-semibold text-[#663E4B] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer whitespace-nowrap"
                               >
                                 Refund
                               </button>
@@ -1576,8 +1950,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   <h2 className="font-serif-editorial text-xl font-semibold text-[#3B1F27]">
                     Bulk Category Rate Revision
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#6E4A55]">
-                    Atomically adjust base prices across a category in a single row-locked ACID transaction, log every SKU change, and sync live to the storefront.
+                  <p className="mt-0.5 text-xs text-[#663E4B]">
+                    Change prices for an entire category in one tap and update the website right away.
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-[#D44A74] tabular-nums">
@@ -1832,8 +2206,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 Recent Rate Revision Audit Log
               </h2>
             </div>
-            <p className="mt-1 text-xs text-[#6E4A55]">
-              Every price update is recorded atomically inside the database transaction alongside the live catalog version bump.
+            <p className="mt-1 text-xs text-[#663E4B]">
+              Every price change is saved here with the old price, new price, and time.
             </p>
 
             {auditLogs.length === 0 ? (

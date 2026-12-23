@@ -22,8 +22,8 @@ import {
   DEFAULT_STORE_CONFIG,
   describePromoScope,
   formatINR,
+  LAST_PICKUP_SLOT_END_LABEL,
   SHOP_INFO,
-  validatePinCode,
 } from '../lib/pricing';
 import { resolveProductImage } from '../lib/productImages';
 import type {
@@ -118,8 +118,6 @@ export function StorefrontView({
   const [sortMode, setSortMode] = useState<SortMode>('menu');
   const [displayMode, setDisplayMode] = useState<DisplayMode>('pictures');
   const [showAllInAllTab, setShowAllInAllTab] = useState(false);
-  const [pinInput, setPinInput] = useState('');
-  const [pinResult, setPinResult] = useState<ReturnType<typeof validatePinCode> | null>(null);
 
   const cartItems = useCartStore((s) => s.items);
   const updateCartQty = useCartStore((s) => s.updateQuantity);
@@ -219,11 +217,6 @@ export function StorefrontView({
         ? 'తాజా కేక్స్, పఫ్స్, బ్రెడ్స్ మరియు బిస్కెట్లు.'
         : 'Freshly baked cakes, hot puffs, breads and biscuits daily.'
       : CATEGORY_META[effectiveCategory].description;
-
-  const handlePinCheck = (e: React.FormEvent) => {
-    e.preventDefault();
-    setPinResult(validatePinCode(pinInput));
-  };
 
   return (
     <div className="bg-[#FFF9FB] min-h-screen">
@@ -800,40 +793,34 @@ export function StorefrontView({
             </div>
           </div>
 
-          {/* Chirala Delivery PIN Checker + Direct Website QR */}
+          {/* Pickup & Delivery Info + Direct Website QR */}
           <div className="space-y-4 md:col-span-5">
             <div className="rounded-3xl bg-[#FFF5F8] p-5 ring-1 ring-[#F7B7C9] sm:p-6">
-              <h3 className="text-base font-bold text-[#3B1522]">Check Chirala delivery PIN</h3>
-              <p className="mt-1 text-xs leading-relaxed text-[#6E4A55]">
-                Free delivery above {formatINR(storeConfig.freeDeliveryThresholdPaise)}. Pickup at Muntha Vari Centre is always free.
+              <h3 className="text-base font-bold text-[#3B1522]">Shop Pickup &amp; Delivery</h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-[#663E4B]">
+                <strong className="font-bold text-[#3B1522]">Shop Pickup:</strong> 9:00 AM – {LAST_PICKUP_SLOT_END_LABEL} daily · ₹0 fee at Muntha Vari Centre. Pay cash or UPI at the counter.
               </p>
-              <form onSubmit={handlePinCheck} className="mt-3.5 flex gap-2">
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={pinInput}
-                  onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="e.g. 523155"
-                  aria-label="Chirala delivery PIN code"
-                  className="h-11 flex-1 rounded-full bg-white px-4 text-sm font-medium text-[#3B1522] ring-1 ring-[#3B1522]/12 focus:outline-none focus:ring-2 focus:ring-[#B43662]"
-                />
-                <button
-                  type="submit"
-                  className="h-11 rounded-full bg-[#4A1C2A] px-5 text-sm font-bold text-white hover:bg-[#3B1522] cursor-pointer"
+              <p className="mt-2 text-xs leading-relaxed text-[#663E4B]">
+                <strong className="font-bold text-[#3B1522]">Home delivery:</strong> Contact us on WhatsApp or call <span className="tabular-nums font-semibold text-[#3B1522]">{SHOP_INFO.phone}</span> to arrange delivery in Chirala.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <a
+                  href={buildWhatsAppUrl(`Hi ${SHOP_INFO.name}! I'd like to ask about home delivery in Chirala.`)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1F7A3E] px-4 text-xs font-bold text-white hover:bg-[#176130]"
                 >
-                  Check
-                </button>
-              </form>
-              {pinResult && (
-                <p
-                  className={`mt-3 text-xs font-semibold ${
-                    pinResult.serviceable ? 'text-[#1F7A3E]' : 'text-[#9B2C2C]'
-                  }`}
+                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                  WhatsApp for delivery
+                </a>
+                <a
+                  href={`tel:+91${SHOP_INFO.phoneRaw}`}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#4A1C2A] px-4 text-xs font-bold text-white hover:bg-[#3B1522]"
                 >
-                  {pinResult.message}
-                </p>
-              )}
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                  Call {SHOP_INFO.phone}
+                </a>
+              </div>
             </div>
 
             {/* Scannable Website QR Card */}

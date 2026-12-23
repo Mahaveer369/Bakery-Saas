@@ -359,6 +359,8 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'ONLINE'`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS admin_acknowledged_at TIMESTAMPTZ`,
+  `UPDATE orders SET admin_acknowledged_at = updated_at WHERE admin_acknowledged_at IS NULL AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')`,
   `CREATE TABLE IF NOT EXISTS rate_limits (
     bucket_key TEXT PRIMARY KEY,
     count INTEGER NOT NULL DEFAULT 0,
@@ -883,6 +885,12 @@ function ensureSqliteColumns(sqlite: SqliteSyncLike): void {
   ).map((c) => c.name);
   if (!orderCols.includes('payment_method')) {
     sqlite.exec(`ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'ONLINE'`);
+  }
+  if (!orderCols.includes('admin_acknowledged_at')) {
+    sqlite.exec(`ALTER TABLE orders ADD COLUMN admin_acknowledged_at TEXT`);
+    sqlite.exec(
+      `UPDATE orders SET admin_acknowledged_at = updated_at WHERE admin_acknowledged_at IS NULL AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')`
+    );
   }
 }
 
@@ -1842,6 +1850,7 @@ async function hydrateOrders(
     razorpayPaymentId: row.razorpay_payment_id ? String(row.razorpay_payment_id) : null,
     paymentStatus: row.payment_status as PaymentStatus,
     fulfillmentStatus: row.fulfillment_status as FulfillmentStatus,
+    adminAcknowledgedAt: row.admin_acknowledged_at ? toIsoString(row.admin_acknowledged_at) : null,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
     items: itemsByOrder.get(String(row.id)) ?? [],
@@ -1981,6 +1990,8 @@ export async function listAdminOrdersPaginated(params: {
      FROM orders`
   );
 
+  const unacknowledgedOrders = await listUnacknowledgedAdminOrders(exec);
+
   return {
     orders: await hydrateOrders(exec, rows),
     total,
@@ -1991,7 +2002,51 @@ export async function listAdminOrdersPaginated(params: {
       activePaidCount: Number(summaryRow?.active_count ?? 0),
       paidRevenuePaise: Number(summaryRow?.paid_revenue ?? 0),
     },
+    unacknowledgedOrders,
+    unacknowledgedCount: unacknowledgedOrders.length,
   };
+}
+
+export async function listUnacknowledgedAdminOrders(
+  execOverride?: SqlExecutor
+): Promise<OrderRecord[]> {
+  const exec = execOverride ?? (await getRootExecutor());
+  const rows = await exec.query<Record<string, unknown>>(
+    `SELECT * FROM orders
+     WHERE fulfillment_status = 'CONFIRMED'
+       AND admin_acknowledged_at IS NULL
+       AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP')
+     ORDER BY created_at DESC`
+  );
+  return hydrateOrders(exec, rows);
+}
+
+export async function acknowledgeOrderForAdmin(orderId: string): Promise<OrderRecord | null> {
+  const exec = await getRootExecutor();
+  const nowIso = new Date().toISOString();
+  await exec.execute(
+    `UPDATE orders
+     SET admin_acknowledged_at = COALESCE(admin_acknowledged_at, ?),
+         updated_at = ?
+     WHERE id = ?`,
+    [nowIso, nowIso, orderId]
+  );
+  return getOrderById(orderId);
+}
+
+export async function acknowledgeAllOrdersForAdmin(): Promise<number> {
+  const exec = await getRootExecutor();
+  const nowIso = new Date().toISOString();
+  const res = await exec.execute(
+    `UPDATE orders
+     SET admin_acknowledged_at = ?,
+         updated_at = ?
+     WHERE fulfillment_status = 'CONFIRMED'
+       AND admin_acknowledged_at IS NULL
+       AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP')`,
+    [nowIso, nowIso]
+  );
+  return Number(res.rowCount ?? 0);
 }
 
 export async function markOrderPaidAtCounter(orderId: string): Promise<OrderRecord | null> {
@@ -2012,9 +2067,10 @@ export async function markOrderPaidAtCounter(orderId: string): Promise<OrderReco
       `UPDATE orders
        SET payment_status = 'PAID',
            razorpay_payment_id = COALESCE(razorpay_payment_id, ?),
+           admin_acknowledged_at = COALESCE(admin_acknowledged_at, ?),
            updated_at = ?
        WHERE id = ?`,
-      [`counter_${crypto.randomBytes(6).toString('hex')}`, nowIso, orderId]
+      [`counter_${crypto.randomBytes(6).toString('hex')}`, nowIso, nowIso, orderId]
     );
     const row = await tx.queryOne<Record<string, unknown>>(`SELECT * FROM orders WHERE id = ?`, [
       orderId,
@@ -2031,11 +2087,14 @@ export async function updateOrderFulfillmentStatus(
 ): Promise<OrderRecord | null> {
   const exec = await getRootExecutor();
   const nowIso = new Date().toISOString();
-  await exec.execute(`UPDATE orders SET fulfillment_status = ?, updated_at = ? WHERE id = ?`, [
-    nextStatus,
-    nowIso,
-    orderId,
-  ]);
+  await exec.execute(
+    `UPDATE orders
+     SET fulfillment_status = ?,
+         admin_acknowledged_at = COALESCE(admin_acknowledged_at, ?),
+         updated_at = ?
+     WHERE id = ?`,
+    [nextStatus, nowIso, nowIso, orderId]
+  );
   return getOrderById(orderId);
 }
 

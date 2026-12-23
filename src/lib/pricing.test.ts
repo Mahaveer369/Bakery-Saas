@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCustomerWhatsAppUrl,
   calculateOrderPricing,
   computeAdjustedPricePaise,
   computeVariantFinalPricePaise,
@@ -243,3 +244,53 @@ test('scoped promo discounts only eligible cake categories and weights while exc
   assert.match(puffsOnly.promoError ?? '', /Cool Cakes, Cakes/);
 });
 
+test('daily pickup slots run through 8:30 PM – 9:45 PM every day', () => {
+  const morning = new Date(2026, 11, 12, 8, 0, 0, 0);
+  const slots = getAvailableDeliverySlots(2, morning, 3, {
+    minNoticeMinutes: 30,
+    allowActiveWindow: true,
+  });
+
+  for (const day of ['Today', 'Tomorrow']) {
+    const daySlots = slots.filter((s) => s.dayLabel === day);
+    assert.ok(daySlots.length > 0, `Expected slots for ${day}`);
+    assert.equal(daySlots[daySlots.length - 1].windowLabel, '8:30 PM – 9:45 PM');
+  }
+});
+
+test('quick walk-in pickup allows active 8:30 PM – 9:45 PM window at 8:45 PM and blocks it at 9:25 PM', () => {
+  const quickOpts = { minNoticeMinutes: 30, allowActiveWindow: true };
+
+  // 8:45 PM: 60 minutes left before 9:45 PM -> allowed
+  const eveningOpen = new Date(2026, 11, 12, 20, 45, 0, 0);
+  const openSlots = getAvailableDeliverySlots(2, eveningOpen, 2, quickOpts);
+  const tonightLast = openSlots.find(
+    (s) => s.dayLabel === 'Today' && s.windowLabel === '8:30 PM – 9:45 PM'
+  );
+  assert.ok(tonightLast, 'Expected 8:30 PM – 9:45 PM to remain open at 8:45 PM');
+  assert.equal(isDeliverySlotValid(tonightLast.iso, 2, eveningOpen, quickOpts), true);
+
+  // 9:25 PM: only 20 minutes left before 9:45 PM (below 30m notice - 10m grace boundary check at 9:26) -> closed
+  const lateClosed = new Date(2026, 11, 12, 21, 26, 0, 0);
+  assert.equal(isDeliverySlotValid(tonightLast.iso, 2, lateClosed, quickOpts), false);
+  const lateSlots = getAvailableDeliverySlots(2, lateClosed, 2, quickOpts);
+  assert.equal(
+    lateSlots.some((s) => s.dayLabel === 'Today'),
+    false,
+    'No same-day pickup slot should remain open past notice cutoff'
+  );
+});
+
+test('buildCustomerWhatsAppUrl targets normalized customer number instead of shop number', () => {
+  const tenDigit = buildCustomerWhatsAppUrl('9848055123', 'Hello!');
+  assert.equal(tenDigit, 'https://wa.me/919848055123?text=Hello!');
+
+  const plusFormatted = buildCustomerWhatsAppUrl('+91 98480 77412', 'Order ready');
+  assert.equal(plusFormatted, 'https://wa.me/919848077412?text=Order%20ready');
+
+  const leadingZero = buildCustomerWhatsAppUrl('09876543210', 'Hi');
+  assert.equal(leadingZero, 'https://wa.me/919876543210?text=Hi');
+
+  const emptyFallback = buildCustomerWhatsAppUrl('', 'Hi');
+  assert.equal(emptyFallback, 'https://wa.me/919290088397?text=Hi');
+});
