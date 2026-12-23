@@ -178,12 +178,14 @@ export const useCartStore = create<CartState>()(
             stockChanged ||
             qtyChanged ||
             item.productName !== live.product.name ||
+            item.imageUrl !== live.product.imageUrl ||
             item.isAvailable !== live.product.isAvailable
           ) {
             mutated = true;
             nextItems.push({
               ...item,
               productName: live.product.name,
+              imageUrl: live.product.imageUrl,
               unitPricePaise: live.pricePaise,
               taxRateBps: live.taxRateBps,
               stockRemaining: live.stockRemaining,

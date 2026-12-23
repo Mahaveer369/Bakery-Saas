@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Menu, Phone, Search, ShoppingBag, X } from 'lucide-react';
 import type { Lang } from '../lib/display';
+import { MAX } from '../lib/inputRules';
 import { formatINR, SHOP_INFO } from '../lib/pricing';
+import { shopInfo } from '../lib/telugu';
 
 export type AppView = 'storefront' | 'checkout' | 'track';
 
@@ -57,8 +59,8 @@ export function Header({
     </button>
   );
   const language = (
-    <button type="button" lang={lang === 'te' ? 'en' : 'te'} onClick={() => onLangChange(lang === 'te' ? 'en' : 'te')}>
-      {lang === 'te' ? 'English' : 'తెలుగు'}
+    <button type="button" lang="te" onClick={() => onLangChange(lang === 'te' ? 'en' : 'te')}>
+      {lang === 'te' ? 'ఇంగ్లీష్' : 'తెలుగు'}
     </button>
   );
 
@@ -73,7 +75,7 @@ export function Header({
           go('storefront');
         }}
       >
-        {SHOP_INFO.name}
+        {shopInfo(lang).name}
       </a>
       <form
         role="search"
@@ -88,6 +90,7 @@ export function Header({
           ref={field}
           type="search"
           enterKeyHint="search"
+          maxLength={MAX.search}
           aria-label={t('Search the menu', 'మెనూలో వెతకండి')}
           placeholder={t('Search cakes, puffs, biscuits', 'కేక్స్, పఫ్స్, బిస్కెట్లు')}
           value={query}
@@ -109,7 +112,7 @@ export function Header({
           <X size={20} aria-hidden="true" />
         </button>
       </form>
-      <nav aria-label="Primary" className="bar-links">
+      <nav aria-label={t('Primary', 'ముఖ్యమైన లింకులు')} className="bar-links">
         {visit}
         {track}
         {language}
@@ -120,7 +123,7 @@ export function Header({
       <button type="button" className="bar-icon bar-more" popoverTarget="shop-links" aria-label={t('More', 'మరిన్ని')}>
         <Menu size={22} aria-hidden="true" />
       </button>
-      <nav ref={menu} id="shop-links" popover="auto" aria-label="More links">
+      <nav ref={menu} id="shop-links" popover="auto" aria-label={t('More links', 'మరిన్ని లింకులు')}>
         {track}
         {visit}
         {language}
@@ -135,7 +138,11 @@ export function Header({
         data-bag
         data-full={cartItemCount > 0 || undefined}
         onClick={onOpenCart}
-        aria-label={cartItemCount ? `Open bag, ${cartItemCount} items, ${formatINR(bagTotalPaise)}` : 'Open bag, empty'}
+        aria-label={
+          cartItemCount
+            ? t(`Open bag, ${cartItemCount} items, ${formatINR(bagTotalPaise)}`, `బ్యాగ్ తెరవండి, ${cartItemCount} ఐటమ్స్, ${formatINR(bagTotalPaise)}`)
+            : t('Open bag, empty', 'బ్యాగ్ తెరవండి, ఖాళీగా ఉంది')
+        }
       >
         <ShoppingBag size={20} aria-hidden="true" />
         <span className="bar-bag-word">{cartItemCount ? formatINR(bagTotalPaise) : t('Bag', 'బ్యాగ్')}</span>

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
+import { cleanText } from '../lib/inputRules.js';
 import { computeAdjustedPricePaise, DEFAULT_STORE_CONFIG, GST_RATE_BPS } from '../lib/pricing.js';
 import type {
   AdminAuditLogEntry,
@@ -1053,6 +1054,7 @@ export async function pingDatabase(options?: { forceWrite?: boolean }): Promise<
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
       ['last_keepalive_at', nowIso, nowIso]
     );
+    await exec.execute(`DELETE FROM rate_limits WHERE reset_at < ?`, [startedAt]);
     lastKeepaliveAt = nowIso;
   }
 
@@ -1160,6 +1162,11 @@ async function getProductByIdTx(tx: SqlExecutor, productId: string): Promise<Pro
   return mapProductRow(row, variantRows.map(mapVariantRow));
 }
 
+/** Finds text anywhere in a column. A typed "%" or "_" is only itself; pair with LIKE ? ESCAPE '!', which both databases read alike. */
+function containing(text: string): string {
+  return `%${text.trim().toLowerCase().replace(/[!%_]/g, '!$&')}%`;
+}
+
 export async function listProducts(filters?: {
   category?: string;
   dietary?: string;
@@ -1186,9 +1193,9 @@ export async function listProducts(filters?: {
   }
   if (filters?.search && filters.search.trim()) {
     whereClauses.push(
-      '(LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(tasting_notes) LIKE ?)'
+      `(LOWER(name) LIKE ? ESCAPE '!' OR LOWER(description) LIKE ? ESCAPE '!' OR LOWER(tasting_notes) LIKE ? ESCAPE '!')`
     );
-    const q = `%${filters.search.trim().toLowerCase()}%`;
+    const q = containing(filters.search);
     params.push(q, q, q);
   }
 
@@ -1854,6 +1861,28 @@ export async function getOrderById(orderId: string): Promise<OrderRecord | null>
   return hydrated[0] ?? null;
 }
 
+/** Only what decides who may see an order. The order itself is read after that decision. */
+export async function getOrderAccess(orderNumber: string): Promise<{
+  id: string;
+  trackingToken: string;
+  customerEmail: string;
+  customerPhone: string;
+} | null> {
+  const exec = await getRootExecutor();
+  const row = await exec.queryOne<Record<string, unknown>>(
+    `SELECT id, tracking_token, customer_email, customer_phone FROM orders WHERE UPPER(order_number) = UPPER(?)`,
+    [orderNumber]
+  );
+  return (
+    row && {
+      id: String(row.id),
+      trackingToken: String(row.tracking_token),
+      customerEmail: String(row.customer_email),
+      customerPhone: String(row.customer_phone),
+    }
+  );
+}
+
 export async function getOrderByOrderNumber(orderNumber: string): Promise<{
   order: OrderRecord;
   trackingToken: string;
@@ -1932,12 +1961,11 @@ export async function listAdminOrdersPaginated(params: {
     queryParams.push(normalizedStatus);
   }
 
-  const q = (params.search ?? '').trim().toLowerCase();
-  if (q) {
+  if (params.search?.trim()) {
     whereClauses.push(
-      `(LOWER(order_number) LIKE ? OR LOWER(customer_name) LIKE ? OR LOWER(customer_phone) LIKE ? OR LOWER(customer_email) LIKE ?)`
+      `(LOWER(order_number) LIKE ? ESCAPE '!' OR LOWER(customer_name) LIKE ? ESCAPE '!' OR LOWER(customer_phone) LIKE ? ESCAPE '!' OR LOWER(customer_email) LIKE ? ESCAPE '!')`
     );
-    const pattern = `%${q}%`;
+    const pattern = containing(params.search);
     queryParams.push(pattern, pattern, pattern, pattern);
   }
 
@@ -2510,11 +2538,10 @@ function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
             maxDiscountPaise,
             minSubtotalPaise,
             label:
-              typeof p.label === 'string' && p.label.trim()
-                ? p.label.trim().slice(0, 120)
-                : type === 'PERCENT'
-                  ? `${value}% off on orders ₹${Math.round(minSubtotalPaise / 100)}+`
-                  : `Flat ₹${Math.round(value / 100)} off on orders ₹${Math.round(minSubtotalPaise / 100)}+`,
+              cleanText(p.label, { max: 120 }) ||
+              (type === 'PERCENT'
+                ? `${value}% off on orders ₹${Math.round(minSubtotalPaise / 100)}+`
+                : `Flat ₹${Math.round(value / 100)} off on orders ₹${Math.round(minSubtotalPaise / 100)}+`),
             active: p.active !== false,
           };
         })
@@ -2589,54 +2616,39 @@ export async function consumeRateLimit(params: {
   peekOnly?: boolean;
 }): Promise<{
   allowed: boolean;
+  /** Tries in this window, with this one. */
+  count: number;
   remaining: number;
   resetAt: number;
   retryAfterSec: number;
 }> {
-  return withTransaction(async (tx) => {
-    const now = Date.now();
-    const row = await tx.queryOne<{ count: string | number; reset_at: string | number }>(
-      `SELECT count, reset_at FROM rate_limits WHERE bucket_key = ? ${forUpdateClause()}`,
-      [params.bucketKey]
-    );
-
-    const active = row && Number(row.reset_at) > now;
-    const currentCount = active ? Number(row.count) : 0;
-    const resetAt = active ? Number(row.reset_at) : now + params.windowMs;
-
-    if (params.peekOnly) {
-      const allowed = currentCount < params.maxRequests;
-      return {
-        allowed,
-        remaining: Math.max(0, params.maxRequests - currentCount),
-        resetAt,
-        retryAfterSec: allowed ? 0 : Math.max(1, Math.ceil((resetAt - now) / 1000)),
-      };
-    }
-
-    if (currentCount >= params.maxRequests) {
-      return {
-        allowed: false,
-        remaining: 0,
-        resetAt,
-        retryAfterSec: Math.max(1, Math.ceil((resetAt - now) / 1000)),
-      };
-    }
-
-    const nextCount = currentCount + 1;
-    await tx.execute(
-      `INSERT INTO rate_limits (bucket_key, count, reset_at)
-       VALUES (?, ?, ?)
-       ON CONFLICT (bucket_key) DO UPDATE SET count = EXCLUDED.count, reset_at = EXCLUDED.reset_at`,
-      [params.bucketKey, nextCount, resetAt]
-    );
-    return {
-      allowed: true,
-      remaining: Math.max(0, params.maxRequests - nextCount),
-      resetAt,
-      retryAfterSec: 0,
-    };
-  });
+  const exec = await getRootExecutor();
+  const now = Date.now();
+  // One statement, so tries that arrive together are all counted, whichever server instance they reach.
+  const row = params.peekOnly
+    ? await exec.queryOne<{ count: string | number; reset_at: string | number }>(
+        `SELECT count, reset_at FROM rate_limits WHERE bucket_key = ? AND reset_at > ?`,
+        [params.bucketKey, now]
+      )
+    : await exec.queryOne<{ count: string | number; reset_at: string | number }>(
+        `INSERT INTO rate_limits (bucket_key, count, reset_at)
+         VALUES (?, 1, ?)
+         ON CONFLICT (bucket_key) DO UPDATE SET
+           count = CASE WHEN rate_limits.reset_at > ? THEN rate_limits.count + 1 ELSE 1 END,
+           reset_at = CASE WHEN rate_limits.reset_at > ? THEN rate_limits.reset_at ELSE EXCLUDED.reset_at END
+         RETURNING count, reset_at`,
+        [params.bucketKey, now + params.windowMs, now, now]
+      );
+  const count = Number(row?.count ?? 0);
+  const resetAt = Number(row?.reset_at ?? now + params.windowMs);
+  const allowed = params.peekOnly ? count < params.maxRequests : count <= params.maxRequests;
+  return {
+    allowed,
+    count,
+    remaining: Math.max(0, params.maxRequests - count),
+    resetAt,
+    retryAfterSec: allowed ? 0 : Math.max(1, Math.ceil((resetAt - now) / 1000)),
+  };
 }
 
 export async function resetRateLimit(bucketKey: string): Promise<void> {

@@ -1,36 +1,10 @@
 import { INITIAL_STATIC_CATALOG } from './staticCatalog';
 import type { Product } from './types';
 
-/** Photos taken in Andhra Pradesh, by the photographer's own title. Both licences ask for the credit shown in the footer. */
-export const AP_PHOTOS = {
-  pineapple: {
-    id: 'ap_pineapple',
-    shows: { en: 'Pineapple cake', te: 'పైనాపిల్ కేక్' },
-    place: { en: 'Guntur', te: 'గుంటూరు' },
-    title: 'Pine apple cake, guntur, andhra pradesh',
-    author: 'V Bhavya',
-    licence: 'CC BY-SA 4.0',
-    licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0',
-    source: 'https://commons.wikimedia.org/wiki/File:Pine_apple_cake,_guntur,_andhra_pradesh-DSC_0021.jpg',
-    changes: 'resized',
-  },
-  newYear: {
-    id: 'ap_new_year',
-    shows: { en: 'New Year cake', te: 'న్యూ ఇయర్ కేక్' },
-    place: { en: 'Visakhapatnam', te: 'విశాఖపట్నం' },
-    title: 'New year cake at Kommadi, Visakhapatnam',
-    author: 'Adityamadhav83',
-    licence: 'CC BY-SA 3.0',
-    licenceUrl: 'https://creativecommons.org/licenses/by-sa/3.0',
-    source: 'https://commons.wikimedia.org/wiki/File:New_year_cake_at_Kommadi.JPG',
-    changes: 'cropped',
-  },
-};
-
 /**
- * Storefront photographs in /public/bake, two sizes each (320 and 640 px).
- * Order of preference: the owner's own upload, then the photo of that exact bake,
- * then the photo for the stock key picked in the kitchen console.
+ * Photographs in /public/bake, three sizes each (320, 640 and 960 px). Every screen gets an item's photo from bakePhoto,
+ * so they all show the same one: the owner's own upload, or else a photo for its stock key.
+ * One key stands for several bakes ("Mango & Orange"), so the name chooses among the photos the menu shows under that key, never outside them.
  */
 const FLAVOURS = [
   'red velvet', 'black forest', 'blackcurrant', 'blueberry', 'butterscotch', 'chocolate', 'green apple',
@@ -38,14 +12,13 @@ const FLAVOURS = [
 ];
 
 const PHOTOS = new Set([
-  ...['red_velvet', 'black_forest', 'chocolate', 'chocolate_eggless', 'blueberry', 'green_apple', 'green_apple_eggless', 'vanilla', 'mango', 'orange', 'kiwi', 'pineapple', 'butterscotch', 'butterscotch_eggless', 'strawberry', 'strawberry_eggless', 'blackcurrant'].map((f) => `cc_${f}`),
-  ...['vanilla', 'pineapple', 'butterscotch', 'strawberry', 'strawberry_eggless', 'chocolate', 'chocolate_eggless', 'kiwi', 'blackcurrant', 'mango', 'orange', 'green_apple', 'blueberry'].map((f) => `ck_${f}`),
-  ...['red_velvet', 'black_forest', 'strawberry', 'chocolate', 'blueberry', 'butterscotch'].map((f) => `ps_${f}`),
-  ...['vanilla', 'chocolate', 'pineapple', 'strawberry'].map((f) => `pp_${f}`),
+  ...['red_velvet', 'black_forest', 'chocolate', 'chocolate_eggless', 'blueberry', 'green_apple', 'green_apple_eggless', 'vanilla', 'mango', 'orange', 'kiwi', 'pineapple', 'pineapple_eggless', 'butterscotch', 'butterscotch_eggless', 'strawberry', 'strawberry_eggless', 'blackcurrant'].map((f) => `cc_${f}`),
+  ...['vanilla', 'pineapple', 'pineapple_eggless', 'butterscotch', 'butterscotch_eggless', 'strawberry', 'strawberry_eggless', 'chocolate', 'chocolate_eggless', 'kiwi', 'blackcurrant', 'mango', 'orange', 'green_apple', 'blueberry'].map((f) => `ck_${f}`),
+  ...['red_velvet', 'black_forest', 'strawberry', 'chocolate', 'blueberry', 'blackcurrant', 'butterscotch', 'pineapple'].map((f) => `ps_${f}`),
+  ...['vanilla', 'chocolate', 'pineapple', 'strawberry', 'butterscotch'].map((f) => `pp_${f}`),
 ]);
 
 const BY_WORD: Array<[RegExp, string]> = [
-  [/^pineapple cool cake/i, AP_PHOTOS.pineapple.id],
   [/doughnut/i, 'pa_doughnut'], [/jam roll/i, 'pa_jam_roll'], [/vanilla roll/i, 'pa_vanilla_roll'], [/cupcake/i, 'pa_cupcakes'],
   [/paneer puff/i, 'puff_paneer'], [/chicken puff/i, 'puff_chicken'], [/egg puff/i, 'puff_egg'], [/curry puff/i, 'puff_curry'],
   [/sweet puff/i, 'puff_sweet'], [/boost puff/i, 'puff_boost'],
@@ -58,7 +31,8 @@ const BY_WORD: Array<[RegExp, string]> = [
   [/plain cake/i, 'tc_plain'], [/plum cake/i, 'tc_plum'], [/fruit cake/i, 'tc_fruit'], [/milk made/i, 'tc_milk'],
 ];
 
-export const PHOTO_BY_KEY: Record<string, string> = {
+/** The usual photo for each stock key. */
+const PHOTO_BY_KEY: Record<string, string> = {
   red_velvet_cake: 'cc_red_velvet', black_forest_cake: 'cc_black_forest', chocolate_cake: 'cc_chocolate', pineapple_cake: 'cc_pineapple',
   vanilla_cream_cake: 'cc_vanilla', butterscotch_cake: 'cc_butterscotch', strawberry_cake: 'cc_strawberry', mango_orange_cake: 'cc_mango',
   green_kiwi_cake: 'cc_green_apple', berry_purple_cake: 'cc_blueberry', plum_fruit_loaf: 'tc_fruit', pastry_slice_choco: 'ps_chocolate',
@@ -70,20 +44,19 @@ export const PHOTO_BY_KEY: Record<string, string> = {
   bread_country_sourdough: 'br_milk', gift_patisserie_coffret: 'bi_osmania',
 };
 
-const SEED_KEY = new Map(INITIAL_STATIC_CATALOG.map((p) => [p.name, p.imageUrl]));
+/** Each stock key with every photo the menu shows under it. */
+const MENU_PHOTOS = new Set(INITIAL_STATIC_CATALOG.map((p) => `${p.imageUrl} ${photosByName(p.name)[0]}`));
 
-function photoByName(name: string): string | null {
-  const word = BY_WORD.find(([pattern]) => pattern.test(name));
-  if (word) return word[1];
+/** Every photo the words in a name could mean, best match first. */
+function photosByName(name: string): string[] {
   const n = name.toLowerCase();
-  const flavour = FLAVOURS.find((f) => n.includes(f))?.replace(' ', '_');
-  if (!flavour) return null;
+  const flavours = FLAVOURS.filter((f) => n.includes(f)).map((f) => f.replace(' ', '_'));
   const families = /pastry/.test(n) ? ['ps', 'pp', 'ck', 'cc'] : /\[1 piece\]/.test(n) ? ['pp', 'ps', 'ck'] : /cool cake/.test(n) ? ['cc', 'ck'] : ['ck', 'cc'];
-  for (const family of families) {
-    if (/eggless/.test(n) && PHOTOS.has(`${family}_${flavour}_eggless`)) return `${family}_${flavour}_eggless`;
-    if (PHOTOS.has(`${family}_${flavour}`)) return `${family}_${flavour}`;
-  }
-  return null;
+  const endings = /eggless/.test(n) ? ['_eggless', ''] : [''];
+  return [
+    ...BY_WORD.filter(([pattern]) => pattern.test(name)).map(([, photo]) => photo),
+    ...flavours.flatMap((flavour) => families.flatMap((family) => endings.map((ending) => `${family}_${flavour}${ending}`))).filter((photo) => PHOTOS.has(photo)),
+  ];
 }
 
 export interface BakePhoto {
@@ -94,11 +67,11 @@ export interface BakePhoto {
 export function bakePhoto(product: Pick<Product, 'name' | 'imageUrl'>): BakePhoto | null {
   const { name, imageUrl } = product;
   if (/^(data:|https?:|\/)/i.test(imageUrl)) return { src: imageUrl };
-  const untouched = !SEED_KEY.has(name) || SEED_KEY.get(name) === imageUrl;
-  const id = (untouched ? photoByName(name) : null) ?? PHOTO_BY_KEY[imageUrl] ?? photoByName(name);
+  const named = photosByName(name);
+  const id = named.find((photo) => MENU_PHOTOS.has(`${imageUrl} ${photo}`)) ?? PHOTO_BY_KEY[imageUrl] ?? named[0];
   return id ? photoOf(id) : null;
 }
 
 export function photoOf(id: string): BakePhoto {
-  return { src: `/bake/${id}-640.webp`, srcSet: `/bake/${id}-320.webp 320w, /bake/${id}-640.webp 640w` };
+  return { src: `/bake/${id}-640.webp`, srcSet: [320, 640, 960].map((w) => `/bake/${id}-${w}.webp ${w}w`).join(', ') };
 }

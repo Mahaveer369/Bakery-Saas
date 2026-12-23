@@ -5,7 +5,8 @@ import { Stepper } from './Stepper';
 import { bakePhoto } from '../lib/counterImages';
 import { dietOf, displayName, firstInStock, isVariantInStock, type Lang, sizeLabel, takesInscription } from '../lib/display';
 import { growInto } from '../lib/motion';
-import { formatINR, MAX_INSCRIPTION_LENGTH, MAX_LINE_QUANTITY, SHOP_INFO } from '../lib/pricing';
+import { formatINR, MAX_INSCRIPTION_LENGTH, MAX_LINE_QUANTITY } from '../lib/pricing';
+import { describe, shopInfo } from '../lib/telugu';
 import type { Product, ProductVariant } from '../lib/types';
 
 interface ProductSheetProps {
@@ -30,7 +31,10 @@ export function ProductSheet({ product, origin, lang, onClose, onAdd }: ProductS
   );
 }
 
-const WORDS = ['Happy Birthday', 'Happy Anniversary', 'Congratulations'];
+const WORDS = {
+  en: ['Happy Birthday', 'Happy Anniversary', 'Congratulations'],
+  te: ['పుట్టినరోజు శుభాకాంక్షలు', 'పెళ్లిరోజు శుభాకాంక్షలు', 'అభినందనలు'],
+};
 
 function ProductForm({
   product,
@@ -54,7 +58,7 @@ function ProductForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const name = displayName(product.name);
+  const name = displayName(product.name, lang);
   const diet = dietOf(product);
   const photo = bakePhoto(product);
   const variant = product.variants.find((v) => v.id === variantId) ?? product.variants[0];
@@ -70,7 +74,7 @@ function ProductForm({
       </button>
       <div className="sheet-scroll">
         <div className="product-pic">
-          {photo && <img ref={picture} {...photo} sizes="(min-width: 64rem) 440px, 100vw" alt="" width="640" height="640" referrerPolicy="no-referrer" />}
+          {photo && <img ref={picture} {...photo} sizes="(min-width: 48rem) 640px, 100vw" alt="" width="640" height="640" referrerPolicy="no-referrer" />}
         </div>
         <div className="product-text">
           <h2 id="product-title">{name}</h2>
@@ -78,7 +82,7 @@ function ProductForm({
             <span className="mark" data-veg={diet.veg} aria-hidden="true" />
             {t(diet.label, diet.te)}
           </p>
-          <p>{product.description}</p>
+          <p>{describe(product, lang)}</p>
 
           <fieldset>
             <legend>{product.variants.length > 1 ? t('How big?', 'ఎంత సైజు?') : t('Size', 'సైజు')}</legend>
@@ -96,7 +100,7 @@ function ProductForm({
                       setQuantity((n) => Math.min(n, v.stockRemaining ?? MAX_LINE_QUANTITY));
                     }}
                   >
-                    <span>{sizeLabel(v.label)}</span>
+                    <span>{sizeLabel(v.label, lang)}</span>
                     <strong className="nums">{formatINR(v.pricePaise)}</strong>
                     {!available ? (
                       <small>{t('Sold out today', 'ఈరోజు అయిపోయింది')}</small>
@@ -127,13 +131,13 @@ function ProductForm({
                 id="cake-words"
                 value={message}
                 maxLength={MAX_INSCRIPTION_LENGTH}
-                placeholder="Happy Birthday Meera"
+                placeholder={t('Happy Birthday Meera', 'పుట్టినరోజు శుభాకాంక్షలు మీరా')}
                 autoComplete="off"
                 enterKeyHint="done"
                 onChange={(event) => setMessage(event.target.value)}
               />
               <div className="words">
-                {WORDS.map((words) => (
+                {WORDS[lang].map((words) => (
                   <button key={words} type="button" onClick={() => setMessage(`${words} `)}>
                     {words}
                   </button>
@@ -146,7 +150,7 @@ function ProductForm({
             {product.leadTimeHours >= 24
               ? t(`Needs ${product.leadTimeHours} hours’ notice.`, `${product.leadTimeHours} గంటల ముందు చెప్పాలి.`)
               : t(`Takes ${product.leadTimeHours} ${product.leadTimeHours === 1 ? 'hour' : 'hours'} to make.`, `తయారు చేయడానికి ${product.leadTimeHours} ${product.leadTimeHours === 1 ? 'గంట' : 'గంటలు'} పడుతుంది.`)}{' '}
-            {SHOP_INFO.imageDisclaimer}
+            {shopInfo(lang).imageDisclaimer}
           </p>
         </div>
       </div>
@@ -154,6 +158,7 @@ function ProductForm({
         <Stepper
           name={name}
           quantity={quantity}
+          lang={lang}
           canAdd={quantity < cap}
           onLess={() => setQuantity((n) => Math.max(1, n - 1))}
           onMore={() => setQuantity((n) => Math.min(cap, n + 1))}

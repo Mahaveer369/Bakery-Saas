@@ -1,4 +1,5 @@
 import { clockHour, firstInStock, type Lang } from './display';
+import type { Ink } from './heroArt';
 import { isDeliverySlotValid } from './pricing';
 import type { Product } from './types';
 
@@ -10,8 +11,7 @@ export interface Festival {
   name: Words;
   /** Goes on the cake, so greeting + space + name has to fit in 40 characters. */
   greeting: Words;
-  /** Width of the greeting in ems: on one line, and the longer half on two lines. Measured in the Icing font. */
-  width: Record<Lang, [line: number, half: number]>;
+  scene: Scene;
   /** Delivery days in India, best day first. */
   days: string[];
   /** Delivery hour offered first. */
@@ -21,13 +21,40 @@ export interface Festival {
   extras: string[];
 }
 
+/** The photo behind a greeting, and how the greeting is lettered on it. */
+export interface Scene {
+  /** Each line of the greeting, and its size against the biggest one. */
+  lines: Record<Lang, [text: string, size: number][]>;
+  /** The widest line, in ems of the biggest one, measured in the scene's lettering. */
+  wide: Record<Lang, number>;
+  ink: Ink;
+  /** In public/fonts and public/hero. The build fetches both first. */
+  font: string;
+  photo: string;
+  widths: [small: number, large: number];
+  sizes: string;
+  alt: Words;
+  /** Where sparklers burn in the photo, as parts of its width and height. */
+  embers: [x: number, y: number][];
+}
+
 /** In date order. Christmas and New Year never move; Sankranti 2027 is from drikpanchang.com. Add the next festival here. */
 export const FESTIVALS: Festival[] = [
   {
     id: 'christmas',
     name: { en: 'Christmas', te: 'క్రిస్మస్' },
     greeting: { en: 'Merry Christmas', te: 'క్రిస్మస్ శుభాకాంక్షలు' },
-    width: { en: [9.01, 5.57], te: [8.28, 5.67] },
+    scene: {
+      lines: { en: [['Merry', 1], ['Christmas', 1]], te: [['క్రిస్మస్', 1], ['శుభాకాంక్షలు', 0.64]] },
+      wide: { en: 3.3, te: 3.6 },
+      ink: 'sugar',
+      font: 'great-vibes',
+      photo: 'berry-cake',
+      widths: [760, 1400],
+      sizes: '(min-width: 64rem) min(95vh, 58vw), 96vw',
+      alt: { en: 'A red velvet cake seen from above: white cream, one half heaped with berries, the other half left plain for a name', te: 'పైనుంచి చూసిన రెడ్ వెల్వెట్ కేక్: తెల్లని క్రీమ్, ఒక వైపు బెర్రీలు, మరో వైపు పేరు కోసం ఖాళీ' },
+      embers: [],
+    },
     days: ['2026-12-25', '2026-12-24'],
     hour: 10,
     cakes: ['red-velvet-cool-cake', 'black-forest-cool-cake'],
@@ -37,17 +64,37 @@ export const FESTIVALS: Festival[] = [
     id: 'new-year',
     name: { en: 'New Year', te: 'న్యూ ఇయర్' },
     greeting: { en: 'Happy New Year 2027', te: 'నూతన సంవత్సర శుభాకాంక్షలు' },
-    width: { en: [11.35, 6.08], te: [12.59, 6.78] },
+    scene: {
+      lines: { en: [['Happy New Year', 0.42], ['2027', 1]], te: [['నూతన సంవత్సర శుభాకాంక్షలు', 0.24], ['2027', 1]] },
+      wide: { en: 3.04, te: 3.04 },
+      ink: 'light',
+      font: 'sacramento',
+      photo: 'sparklers',
+      widths: [1000, 2200],
+      sizes: '(min-width: 64rem) min(142vh, 88vw), 110vw',
+      alt: { en: 'A strawberry cream cake at night, with sparklers and tall candles burning on it', te: 'రాత్రి వేళ స్ట్రాబెర్రీ క్రీమ్ కేక్ మీద వెలుగుతున్న మతాబులు, పొడవాటి కొవ్వొత్తులు' },
+      embers: [[0.337, 0.505], [0.443, 0.545], [0.63, 0.54], [0.697, 0.435], [0.312, 0.63], [0.445, 0.72]],
+    },
     days: ['2026-12-31', '2027-01-01'],
     hour: 19,
-    cakes: ['black-forest-cool-cake', 'pineapple-cool-cake', 'butterscotch-cool-cake', 'chocolate-cool-cake'],
+    cakes: ['strawberry-cool-cake', 'black-forest-cool-cake', 'pineapple-cool-cake', 'butterscotch-cool-cake', 'chocolate-cool-cake'],
     extras: [],
   },
   {
     id: 'sankranti',
     name: { en: 'Sankranti', te: 'సంక్రాంతి' },
     greeting: { en: 'Happy Sankranti', te: 'సంక్రాంతి శుభాకాంక్షలు' },
-    width: { en: [9.17, 5.51], te: [9.74, 5.67] },
+    scene: {
+      lines: { en: [['Happy', 0.8], ['Sankranti', 1]], te: [['సంక్రాంతి', 1], ['శుభాకాంక్షలు', 0.68]] },
+      wide: { en: 3.45, te: 3.85 },
+      ink: 'sugar',
+      font: 'great-vibes',
+      photo: 'muggu',
+      widths: [1000, 1840],
+      sizes: '(min-width: 64rem) min(135vh, 84vw), 110vw',
+      alt: { en: 'A muggu of six lotuses in coloured powder, drawn on the ground in Kakinada', te: 'కాకినాడలో నేల మీద రంగులతో వేసిన ఆరు తామరల ముగ్గు' },
+      embers: [],
+    },
     days: ['2027-01-15', '2027-01-14', '2027-01-16'],
     hour: 10,
     cakes: ['pineapple-cool-cake', 'strawberry-cool-cake', 'butterscotch-cool-cake'],
@@ -134,7 +181,7 @@ export function orderByWords(festival: Festival, leadHours: number, now: Date, l
   const best = bestSlot(festival, leadHours, now);
   if (!best) return '';
   const last = orderBy(openSlots([dayOf(best)], leadHours, now).at(-1)!, leadHours);
-  const time = clockHour(hourOf(last));
+  const time = clockHour(hourOf(last), lang);
   const gap = Math.round((Date.parse(dayOf(last)) - Date.parse(dayOf(now))) / (24 * HOUR));
   const date = `${shortDay(last, lang)} ${MONTH[lang](last)}`;
   if (lang === 'te') return `${['ఈ రోజు', 'రేపు'][gap] ?? date} ${time} లోపు ఆర్డర్ చేయండి.`;

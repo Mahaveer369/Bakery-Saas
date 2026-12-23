@@ -1,4 +1,6 @@
+import type { Lang } from './display';
 import { CATEGORY_META, CATEGORY_ORDER, SERVICEABLE_PIN_ZONES, SHOP_INFO, formatINR } from './pricing';
+import { AREAS, shopInfo } from './telugu';
 import type { Product, ProductCategory } from './types';
 
 export const PRIMARY_ORIGIN = 'https://gurukrupabakery.in';
@@ -72,6 +74,13 @@ export function buildPageMeta(category: ProductCategory | null, adminRoute: bool
   };
 }
 
+/** What the browser tab reads after switching to Telugu. Search engines keep the English title above. */
+export function teluguTitle(category: ProductCategory | null): string {
+  return category
+    ? `${CATEGORY_META[category].teLabel}, చీరాల — గురుకృప బేకరీ`
+    : 'గురుకృప బేకరీ, చీరాల — కేక్స్, పఫ్స్, బిస్కెట్లు';
+}
+
 function buildAreaServedEntities(): Array<Record<string, unknown>> {
   return Object.entries(SERVICEABLE_PIN_ZONES).map(([pin, zone]) => ({
     '@type': 'Place',
@@ -86,8 +95,32 @@ function buildAreaServedEntities(): Array<Record<string, unknown>> {
   }));
 }
 
-/** The questions people ask before ordering. Shown on the home page and repeated in its structured data. */
-export function homepageFaq(): Array<{ question: string; answer: string }> {
+/** The questions people ask before ordering. Shown on the home page and, in English, repeated in its structured data. */
+export function homepageFaq(lang: Lang = 'en'): Array<{ question: string; answer: string }> {
+  if (lang === 'te') {
+    const shop = shopInfo(lang);
+    const pins = Object.keys(SERVICEABLE_PIN_ZONES).map((pin) => `${pin} (${AREAS[pin]})`).join(', ');
+    return [
+      { question: 'గురుకృప బేకరీ ఎక్కడ ఉంది?', answer: `${shop.fullAddress}. కాల్ లేదా వాట్సాప్ చేయండి: ${shop.phone}.` },
+      {
+        question: 'ఎగ్‌లెస్ కూల్ కేక్స్, బర్త్‌డే కేక్స్ దొరుకుతాయా?',
+        answer: 'దొరుకుతాయి. ఎగ్ అసలు లేని కూల్ కేక్స్, బర్త్‌డే కేక్స్ 500 గ్రా, 1 కిలో సైజుల్లో చేస్తాం. కేక్ మీద పేరు కూడా రాసిస్తాం.',
+      },
+      {
+        question: 'ఏ పిన్ కోడ్‌లకి హోమ్ డెలివరీ ఉంది?',
+        answer: `${pins}. ₹499 పైన ఆర్డర్లకు డెలివరీ ఉచితం. షాప్‌కి వచ్చి తీసుకుంటే ఎప్పుడూ ఉచితమే.`,
+      },
+      {
+        question: 'పికప్ అప్పుడు డబ్బులు ఇవ్వొచ్చా? వాట్సాప్‌లో ఆర్డర్ చేయొచ్చా?',
+        answer: `రెండూ చేయొచ్చు. ఆన్‌లైన్‌లో పే చేయండి, లేదా కౌంటర్‌లో తీసుకునేటప్పుడు ఇవ్వండి. ఆర్డర్ వివరాలు, పెద్ద కేక్ ఆర్డర్లు వాట్సాప్‌లో కూడా పంపొచ్చు: ${shop.phone}.`,
+      },
+      {
+        question: 'షాప్ ఏ టైమ్‌లో తెరిచి ఉంటుంది? జీఎస్టీ అదనంగా వేస్తారా?',
+        answer: `రోజూ ${shop.hours} తెరిచే ఉంటుంది. మెనూలో ఉన్న ధరే ఫైనల్, జీఎస్టీ అదనంగా వేయం.`,
+      },
+    ];
+  }
+
   const pinSummary = Object.entries(SERVICEABLE_PIN_ZONES)
     .map(([pin, zone]) => `${pin} (${zone.area})`)
     .join(', ');

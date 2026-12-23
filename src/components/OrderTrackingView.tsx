@@ -1,45 +1,66 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, MessageCircle } from 'lucide-react';
-import { displayName, sizeLabel } from '../lib/display';
+import { clockHour, displayName, type Lang, sizeLabel } from '../lib/display';
+import { MAX } from '../lib/inputRules';
 import { buildWhatsAppUrl, formatINR, SHOP_INFO } from '../lib/pricing';
+import { formWords, say, shopInfo } from '../lib/telugu';
 import type { FulfillmentStatus, OrderRecord } from '../lib/types';
 
 interface OrderTrackingViewProps {
   initialOrderNumber?: string;
   initialTrackingToken?: string;
   onBackToMenu: () => void;
+  lang: Lang;
+  /** Set by the tests, to draw what the server would answer. */
+  initialOrder?: OrderRecord;
+  initialError?: string;
 }
 
 const STEPS: FulfillmentStatus[] = ['AWAITING_PAYMENT', 'CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 
-function stepText(status: FulfillmentStatus, order: OrderRecord): { title: string; line: string } {
+function stepText(status: FulfillmentStatus, order: OrderRecord, lang: Lang): { title: string; line: string } {
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
   const pickup = order.fulfillmentType === 'PICKUP';
   const payLater = order.paymentMethod === 'PAY_AT_PICKUP';
   switch (status) {
     case 'AWAITING_PAYMENT':
-      return { title: 'Waiting for payment', line: 'We start as soon as the payment arrives.' };
+      return { title: t('Waiting for payment', 'పేమెంట్ కోసం చూస్తున్నాం'), line: t('We start as soon as the payment arrives.', 'పేమెంట్ రాగానే పని మొదలుపెడతాం.') };
     case 'CONFIRMED':
-      return { title: 'Order confirmed', line: payLater ? 'Your order is with the kitchen. Pay when you collect.' : 'Paid, and with the kitchen.' };
+      return {
+        title: t('Order confirmed', 'ఆర్డర్ కన్ఫర్మ్ అయింది'),
+        line: payLater
+          ? t('Your order is with the kitchen. Pay when you collect.', 'ఆర్డర్ కిచెన్‌కి వెళ్లింది. తీసుకునేటప్పుడు డబ్బులు ఇవ్వండి.')
+          : t('Paid, and with the kitchen.', 'పేమెంట్ అందింది, ఆర్డర్ కిచెన్‌కి వెళ్లింది.'),
+      };
     case 'BAKING':
-      return { title: 'In the oven', line: 'Your order is being baked and finished.' };
+      return { title: t('In the oven', 'ఓవెన్‌లో ఉంది'), line: t('Your order is being baked and finished.', 'మీ ఆర్డర్ ఇప్పుడు తయారవుతోంది.') };
     case 'OUT_FOR_DELIVERY':
       return pickup
-        ? { title: 'Ready at the counter', line: 'Come and collect it any time in your slot.' }
-        : { title: 'On its way to you', line: 'Keep a plate ready.' };
+        ? { title: t('Ready at the counter', 'కౌంటర్‌లో రెడీగా ఉంది'), line: t('Come and collect it any time in your slot.', 'మీ టైమ్‌లో ఎప్పుడైనా వచ్చి తీసుకోండి.') }
+        : { title: t('On its way to you', 'దారిలో ఉంది'), line: t('Keep a plate ready.', 'ప్లేట్ రెడీగా పెట్టుకోండి.') };
     case 'DELIVERED':
-      return { title: pickup ? 'Collected' : 'Delivered', line: 'Enjoy every bite.' };
+      return { title: pickup ? t('Collected', 'తీసుకున్నారు') : t('Delivered', 'డెలివరీ అయింది'), line: t('Enjoy every bite.', 'హాయిగా తినండి.') };
     default:
-      return { title: 'Order cancelled', line: 'Call us if this looks wrong.' };
+      return { title: t('Order cancelled', 'ఆర్డర్ క్యాన్సిల్ అయింది'), line: t('Call us if this looks wrong.', 'ఇది తప్పు అనిపిస్తే మాకు కాల్ చేయండి.') };
   }
 }
 
-export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToken = '', onBackToMenu }: OrderTrackingViewProps) {
+export function OrderTrackingView({
+  initialOrderNumber = '',
+  initialTrackingToken = '',
+  onBackToMenu,
+  lang,
+  initialOrder,
+  initialError,
+}: OrderTrackingViewProps) {
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const shop = shopInfo(lang);
   const [orderNumber, setOrderNumber] = useState(initialOrderNumber);
   const [contact, setContact] = useState('');
   const [needsContact, setNeedsContact] = useState(false);
-  const [order, setOrder] = useState<OrderRecord | null>(null);
+  const [order, setOrder] = useState<OrderRecord | null>(initialOrder ?? null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
   const [activeToken, setActiveToken] = useState(initialTrackingToken);
 
   const fetchOrder = useCallback(async (orderNum: string, token?: string, contactValue?: string) => {
@@ -90,15 +111,17 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
         event.preventDefault();
         void fetchOrder(orderNumber, activeToken, contact);
       }}
+      {...formWords(lang)}
     >
       <div className="field">
-        <label htmlFor="track-number">Order number</label>
+        <label htmlFor="track-number">{t('Order number', 'ఆర్డర్ నంబర్')}</label>
         <input
           id="track-number"
           className="nums"
           autoCapitalize="characters"
           autoComplete="off"
           required
+          maxLength={MAX.orderNumber}
           placeholder="BAK-"
           value={orderNumber}
           onChange={(event) => {
@@ -109,12 +132,12 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
       </div>
       {needsContact && (
         <div className="field">
-          <label htmlFor="track-contact">Phone or email on the order</label>
-          <input id="track-contact" required value={contact} onChange={(event) => setContact(event.target.value)} />
+          <label htmlFor="track-contact">{t('Phone or email on the order', 'ఆర్డర్‌లో ఇచ్చిన ఫోన్ లేదా ఈమెయిల్')}</label>
+          <input id="track-contact" required maxLength={MAX.email} value={contact} onChange={(event) => setContact(event.target.value)} />
         </div>
       )}
       <button type="submit" className="buy" disabled={loading}>
-        {loading ? 'Looking' : 'Find my order'}
+        {loading ? t('Looking', 'వెతుకుతున్నాం') : t('Find my order', 'నా ఆర్డర్ చూపించండి')}
       </button>
     </form>
   );
@@ -122,11 +145,11 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
   if (!order) {
     return (
       <div className="page wrap track">
-        <h1 className="page-title">Where’s my cake?</h1>
-        <p className="lead">Type your order number to see how it is coming along.</p>
+        <h1 className="page-title">{t('Where’s my cake?', 'నా కేక్ ఎక్కడ?')}</h1>
+        <p className="lead">{t('Type your order number to see how it is coming along.', 'ఆర్డర్ నంబర్ ఇస్తే ఎంతవరకు వచ్చిందో చెప్తాం.')}</p>
         {error && (
           <p role="alert" className="alert">
-            {error}
+            {say(error, lang)}
           </p>
         )}
         {lookup}
@@ -136,16 +159,20 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
 
   const cancelled = order.fulfillmentStatus === 'CANCELLED';
   const now = STEPS.indexOf(order.fulfillmentStatus);
-  const current = stepText(order.fulfillmentStatus, order);
+  const current = stepText(order.fulfillmentStatus, order, lang);
   const paid = order.paymentStatus === 'PAID';
+  const pickup = order.fulfillmentType === 'PICKUP';
+  const when = new Date(order.deliverySlot);
 
   return (
     <div className="page wrap track">
       <h1 className="page-title">{current.title}</h1>
       <p className="lead">{current.line}</p>
       <p className="nums">
-        Order {order.orderNumber}, {order.fulfillmentType === 'PICKUP' ? 'pickup' : 'delivery'} on{' '}
-        {new Date(order.deliverySlot).toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}
+        {t(
+          `Order ${order.orderNumber}, ${pickup ? 'pickup' : 'delivery'} on ${when.toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}`,
+          `ఆర్డర్ ${order.orderNumber}, ${pickup ? 'పికప్' : 'డెలివరీ'}: ${when.toLocaleDateString('te-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clockHour(when.getHours(), lang)}`
+        )}
       </p>
 
       {!cancelled && (
@@ -155,7 +182,7 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
             return (
               <li key={step} data-state={index < now ? 'done' : index === now ? 'now' : 'next'} aria-current={index === now ? 'step' : undefined}>
                 <span aria-hidden="true">{index < now && <Check size={18} />}</span>
-                {stepText(step, order).title}
+                {stepText(step, order, lang).title}
               </li>
             );
           })}
@@ -164,49 +191,52 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
 
       <div className="track-more">
         <button type="button" className="soft" disabled={loading} onClick={() => void fetchOrder(order.orderNumber, activeToken, contact)}>
-          {loading ? 'Checking' : 'Check again'}
+          {loading ? t('Checking', 'చూస్తున్నాం') : t('Check again', 'మళ్లీ చూడండి')}
         </button>
         <a
           className="soft"
           href={buildWhatsAppUrl(
             [
-              `Hi ${SHOP_INFO.name}! Checking on my order ${order.orderNumber}.`,
-              `Name: ${order.customerName}`,
-              `Items: ${order.items.map((i) => `${i.quantity}× ${i.productNameSnapshot} (${i.variantLabelSnapshot})`).join(', ')}`,
-              `Total: ${formatINR(order.totalPaise)} (${order.paymentMethod === 'PAY_AT_PICKUP' ? 'Pay at Pickup' : order.paymentStatus})`,
+              t(`Hi ${shop.name}! Checking on my order ${order.orderNumber}.`, `హాయ్ ${shop.name}! నా ఆర్డర్ ${order.orderNumber} ఎంతవరకు వచ్చింది?`),
+              `${t('Name', 'పేరు')}: ${order.customerName}`,
+              `${t('Items', 'ఐటమ్స్')}: ${order.items.map((i) => `${i.quantity}× ${i.productNameSnapshot} (${i.variantLabelSnapshot})`).join(', ')}`,
+              t(
+                `Total: ${formatINR(order.totalPaise)} (${order.paymentMethod === 'PAY_AT_PICKUP' ? 'Pay at Pickup' : order.paymentStatus})`,
+                `మొత్తం: ${formatINR(order.totalPaise)} (${paid ? 'పే చేశాను' : order.paymentMethod === 'PAY_AT_PICKUP' ? 'పికప్ అప్పుడు ఇస్తా' : 'ఇంకా పే చేయలేదు'})`
+              ),
             ].join('\n')
           )}
           target="_blank"
           rel="noopener noreferrer"
         >
           <MessageCircle size={18} aria-hidden="true" />
-          Ask on WhatsApp
+          {t('Ask on WhatsApp', 'వాట్సాప్‌లో అడగండి')}
         </a>
         <button type="button" className="link" onClick={onBackToMenu}>
-          Order something else
+          {t('Order something else', 'ఇంకేమైనా ఆర్డర్ చేయండి')}
         </button>
       </div>
       {error && (
         <p role="alert" className="alert">
-          {error}
+          {say(error, lang)}
         </p>
       )}
 
       <div className="receipt">
         <section>
-          <h2>What’s in it</h2>
+          <h2>{t('What’s in it', 'ఇందులో ఏమున్నాయి')}</h2>
           <ul className="lines compact">
             {order.items.map((item) => (
               <li key={item.id}>
                 <div>
                   <h3>
-                    {item.quantity} × {displayName(item.productNameSnapshot)}
+                    {item.quantity} × {displayName(item.productNameSnapshot, lang)}
                   </h3>
                   <p className="quiet">
-                    {sizeLabel(item.variantLabelSnapshot)}
-                    {item.isEggless ? ', eggless' : ''}
+                    {sizeLabel(item.variantLabelSnapshot, lang)}
+                    {item.isEggless ? t(', eggless', ', ఎగ్‌లెస్') : ''}
                   </p>
-                  {item.customMessage && <p className="line-words">Written on top: “{item.customMessage}”</p>}
+                  {item.customMessage && <p className="line-words">{t('Written on top:', 'పైన రాసేది:')} “{item.customMessage}”</p>}
                 </div>
                 <strong className="nums">{formatINR(item.unitPricePaise * item.quantity)}</strong>
               </li>
@@ -214,7 +244,7 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
           </ul>
           <dl className="sums">
             <div>
-              <dt>Bakes</dt>
+              <dt>{t('Bakes', 'ఐటమ్స్')}</dt>
               <dd className="nums">{formatINR(order.subtotalPaise)}</dd>
             </div>
             {order.discountPaise > 0 && (
@@ -224,17 +254,17 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
               </div>
             )}
             <div>
-              <dt>{order.fulfillmentType === 'PICKUP' ? 'Pickup' : 'Delivery'}</dt>
-              <dd className="nums">{order.deliveryFeePaise === 0 ? 'Free' : formatINR(order.deliveryFeePaise)}</dd>
+              <dt>{pickup ? t('Pickup', 'పికప్') : t('Delivery', 'డెలివరీ')}</dt>
+              <dd className="nums">{order.deliveryFeePaise === 0 ? t('Free', 'ఉచితం') : formatINR(order.deliveryFeePaise)}</dd>
             </div>
             <div className="sums-total">
-              <dt>{paid ? 'Paid' : order.paymentMethod === 'PAY_AT_PICKUP' ? 'Pay at the counter' : 'To pay'}</dt>
+              <dt>{paid ? t('Paid', 'పే చేసింది') : order.paymentMethod === 'PAY_AT_PICKUP' ? t('Pay at the counter', 'కౌంటర్‌లో ఇవ్వాల్సింది') : t('To pay', 'కట్టాల్సింది')}</dt>
               <dd className="nums">{formatINR(order.totalPaise)}</dd>
             </div>
           </dl>
         </section>
         <section>
-          <h2>{order.fulfillmentType === 'PICKUP' ? 'Collect it from' : 'Going to'}</h2>
+          <h2>{pickup ? t('Collect it from', 'ఇక్కడ తీసుకోండి') : t('Going to', 'డెలివరీ ఎక్కడికి')}</h2>
           <p>
             {order.customerName}
             <br />
@@ -248,17 +278,22 @@ export function OrderTrackingView({ initialOrderNumber = '', initialTrackingToke
           </p>
           <p>
             {order.deliveryAddress
-              ? [order.deliveryAddress.line1, order.deliveryAddress.landmark, `${order.deliveryAddress.city} ${order.deliveryAddress.pinCode}`].filter(Boolean).join(', ')
-              : `${SHOP_INFO.name}, ${SHOP_INFO.fullAddress}`}
+              ? [
+                  order.deliveryAddress.line1,
+                  order.deliveryAddress.landmark,
+                  // The checkout fills the town in by itself, so it is ours to translate.
+                  `${order.deliveryAddress.city === SHOP_INFO.city ? shop.city : order.deliveryAddress.city} ${order.deliveryAddress.pinCode}`,
+                ].filter(Boolean).join(', ')
+              : `${shop.name}, ${shop.fullAddress}`}
           </p>
           <p className="quiet">
-            Questions? Call <a href={`tel:+91${SHOP_INFO.phoneRaw}`} className="nums">{SHOP_INFO.phone}</a>.
-            {order.razorpayPaymentId && <> Payment reference {order.razorpayPaymentId}.</>} FSSAI licence <span className="nums">{SHOP_INFO.fssai}</span>.
+            {t('Questions? Call', 'ఏమైనా అడగాలా? కాల్ చేయండి:')} <a href={`tel:+91${SHOP_INFO.phoneRaw}`} className="nums">{SHOP_INFO.phone}</a>.
+            {order.razorpayPaymentId && <> {t('Payment reference', 'పేమెంట్ రిఫరెన్స్')} {order.razorpayPaymentId}.</>} {t('FSSAI licence', 'ఎఫ్‌ఎస్‌ఎస్‌ఏఐ లైసెన్స్')} <span className="nums">{SHOP_INFO.fssai}</span>.
           </p>
         </section>
       </div>
       <details className="another">
-        <summary>Look up another order</summary>
+        <summary>{t('Look up another order', 'ఇంకో ఆర్డర్ చూడండి')}</summary>
         {lookup}
       </details>
     </div>

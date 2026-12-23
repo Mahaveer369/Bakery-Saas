@@ -73,6 +73,8 @@ export function growInto(
   const rest = new DOMRect(now.left - slide.m41, now.top - slide.m42, now.width, now.height);
   const { ghost, carrier } = lift(source, rest, getComputedStyle(target).borderRadius);
   target.style.visibility = 'hidden';
+  // The tile's picture stays behind the larger one until that has loaded.
+  target.style.background = `url("${ghost.src}") center / cover`;
   const run = ghost.animate(
     [
       { transform: `translate3d(${from.left - rest.left}px,${from.top - rest.top}px,0) scale(${from.width / rest.width},${from.height / rest.height})` },

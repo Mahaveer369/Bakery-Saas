@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { AddMark } from './AddMark';
 import { bakePhoto } from '../lib/counterImages';
 import { dietOf, displayName, firstInStock, type Lang, sizesLine } from '../lib/display';
 import { formatINR, MAX_LINE_QUANTITY } from '../lib/pricing';
@@ -28,7 +29,7 @@ export function ProductCard({ product, lang, eager, sizes = '(min-width: 64rem) 
   const t = (en: string, te: string) => (lang === 'te' ? te : en);
 
   const photo = bakePhoto(product);
-  const name = displayName(product.name);
+  const name = displayName(product.name, lang);
   const diet = dietOf(product);
   const variant = firstInStock(product);
   const severalSizes = product.variants.length > 1;
@@ -64,6 +65,7 @@ export function ProductCard({ product, lang, eager, sizes = '(min-width: 64rem) 
             className="tile-add"
             name={name}
             quantity={quantity}
+            lang={lang}
             removes={quantity === 1}
             canAdd={quantity < Math.min(MAX_LINE_QUANTITY, variant.stockRemaining ?? MAX_LINE_QUANTITY)}
             onLess={() => updateQuantity(key, -1)}
@@ -72,12 +74,12 @@ export function ProductCard({ product, lang, eager, sizes = '(min-width: 64rem) 
         ) : (
           <button
             type="button"
-            className="tile-add tile-plus"
-            aria-label={severalSizes ? t(`Add ${name}, choose a size`, `యాడ్ ${name}, సైజు ఎంచుకోండి`) : t(`Add ${name} to bag`, `యాడ్ ${name}`)}
+            className="tile-add add"
+            aria-label={severalSizes ? t(`Add ${name}, choose a size`, `${name}, సైజు ఎంచుకోండి`) : t(`Add ${name} to bag`, `${name} బ్యాగ్‌లో వేయండి`)}
             aria-haspopup={severalSizes ? 'dialog' : undefined}
             onClick={() => (severalSizes ? onSelect(product, picture.current) : onQuickAdd(product, variant, picture.current))}
           >
-            {t('Add', 'యాడ్')}
+            <AddMark />
           </button>
         )}
       </div>
@@ -88,7 +90,7 @@ export function ProductCard({ product, lang, eager, sizes = '(min-width: 64rem) 
       </Heading>
       <p className="tile-line">
         <strong className="nums">{priced ? formatINR(priced.pricePaise) : ''}</strong>
-        <span className="tile-size">{sizesLine(product)}</span>
+        <span className="tile-size">{sizesLine(product, lang)}</span>
         <span className="mark" data-veg={diet.veg} role="img" aria-label={t(diet.label, diet.te)} />
       </p>
     </article>

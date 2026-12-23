@@ -4,7 +4,9 @@ import { useSheet } from './openSheet';
 import { Stepper } from './Stepper';
 import { bakePhoto } from '../lib/counterImages';
 import { displayName, type Lang, sizeLabel } from '../lib/display';
-import { buildWhatsAppUrl, calculateOrderPricing, formatINR, MAX_LINE_QUANTITY, SHOP_INFO } from '../lib/pricing';
+import { MAX } from '../lib/inputRules';
+import { buildWhatsAppUrl, calculateOrderPricing, formatINR, MAX_LINE_QUANTITY } from '../lib/pricing';
+import { PAUSED, promoLine, say, shopInfo } from '../lib/telugu';
 import type { StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
 
@@ -43,19 +45,23 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
   const promos = storeConfig.promoCodes.filter((p) => p.active !== false).slice(0, 3);
   const toFree = Math.max(0, storeConfig.freeDeliveryThresholdPaise - pricing.taxablePaise);
 
+  // The bakery matches these lines to its menu, so the item names stay in English.
+  const shop = shopInfo(lang).name;
   const whatsapp = [
-    `Hi ${SHOP_INFO.name}! I would like to place an order:`,
+    t(`Hi ${shop}! I would like to place an order:`, `హాయ్ ${shop}! ఈ ఆర్డర్ పెట్టాలనుకుంటున్నాను:`),
     ...items.map(
       (i) =>
-        `• ${i.quantity} × ${i.productName} (${i.variantLabel}${i.isEggless ? ', Eggless' : ''})${i.customMessage ? `: "${i.customMessage}"` : ''}`
+        `• ${i.quantity} × ${i.productName} (${i.variantLabel}${i.isEggless ? t(', Eggless', ', ఎగ్‌లెస్') : ''})${i.customMessage ? `: "${i.customMessage}"` : ''}`
     ),
-    `Fulfillment: ${fulfillmentType === 'PICKUP' ? 'Counter Pickup' : `Delivery (PIN ${pinCode || 'TBD'})`}`,
-    `Approx Total: ${formatINR(pricing.totalPaise)}`,
+    fulfillmentType === 'PICKUP'
+      ? t('Fulfillment: Counter Pickup', 'షాప్‌కి వచ్చి తీసుకుంటాను')
+      : t(`Fulfillment: Delivery (PIN ${pinCode || 'TBD'})`, `డెలివరీ కావాలి${pinCode ? `, పిన్ కోడ్ ${pinCode}` : ''}`),
+    t(`Approx Total: ${formatINR(pricing.totalPaise)}`, `మొత్తం సుమారు ${formatINR(pricing.totalPaise)}`),
   ].join('\n');
 
   return (
     <dialog {...sheet} className="sheet side" aria-labelledby="bag-title">
-      <button type="button" className="sheet-close" aria-label={t('Close bag', 'బ్యాగ్ మూసివేయి')} onClick={closeDrawer}>
+      <button type="button" className="sheet-close" aria-label={t('Close bag', 'బ్యాగ్ మూసేయండి')} onClick={closeDrawer}>
         <X size={22} aria-hidden="true" />
       </button>
       <h2 id="bag-title" className="sheet-title">
@@ -75,7 +81,7 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
           <div className="sheet-scroll">
             {lastRateSyncNotice && (
               <p role="status" className="alert bag-notice">
-                {lastRateSyncNotice}
+                {say(lastRateSyncNotice, lang)}
                 <button type="button" className="link" onClick={dismissRateSyncNotice}>
                   {t('OK', 'సరే')}
                 </button>
@@ -83,7 +89,7 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
             )}
             <ul className="lines">
               {items.map((item) => {
-                const name = displayName(item.productName);
+                const name = displayName(item.productName, lang);
                 const photo = bakePhoto({ name: item.productName, imageUrl: item.imageUrl });
                 return (
                   <li key={item.key}>
@@ -91,7 +97,7 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
                     <div>
                       <h3>{name}</h3>
                       <p className="quiet">
-                        {sizeLabel(item.variantLabel)}
+                        {sizeLabel(item.variantLabel, lang)}
                         {item.isEggless ? t(', eggless', ', ఎగ్‌లెస్') : ''}
                       </p>
                       {item.customMessage && <p className="line-words">{t('Written on top:', 'పైన రాసేది:')} “{item.customMessage}”</p>}
@@ -100,6 +106,7 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
                     <Stepper
                       name={name}
                       quantity={item.quantity}
+                      lang={lang}
                       removes={item.quantity === 1}
                       canAdd={item.quantity < Math.min(MAX_LINE_QUANTITY, item.stockRemaining ?? MAX_LINE_QUANTITY)}
                       onLess={() => (item.quantity === 1 ? removeItem(item.key) : updateQuantity(item.key, -1))}
@@ -137,7 +144,7 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
                 return (
                   <button key={promo.code} type="button" aria-pressed={on} onClick={() => setPromoCode(on ? '' : promo.code)}>
                     <strong>{promo.code}</strong>
-                    <span>{promo.label}</span>
+                    <span>{promoLine(promo, lang)}</span>
                   </button>
                 );
               })}
@@ -149,7 +156,7 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
                     setPromoCode(typedCode.trim().toUpperCase());
                   }}
                 >
-                  <input className="bare" aria-label={t('Coupon code', 'కూపన్ కోడ్')} value={typedCode} onChange={(event) => setTypedCode(event.target.value)} autoCapitalize="characters" autoComplete="off" />
+                  <input className="bare" aria-label={t('Coupon code', 'కూపన్ కోడ్')} maxLength={MAX.promo} value={typedCode} onChange={(event) => setTypedCode(event.target.value)} autoCapitalize="characters" autoComplete="off" />
                   <button type="submit" className="soft">
                     {t('Apply', 'వాడండి')}
                   </button>
@@ -157,14 +164,14 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
               </details>
               {pricing.promoError && (
                 <p role="status" className="note-bad">
-                  {pricing.promoError}
+                  {say(pricing.promoError, lang)}
                 </p>
               )}
             </div>
 
             <dl className="sums">
               <div>
-                <dt>{t('Bakes', 'బేక్స్')}</dt>
+                <dt>{t('Bakes', 'ఐటమ్స్')}</dt>
                 <dd className="nums">{formatINR(pricing.subtotalPaise)}</dd>
               </div>
               {pricing.discountPaise > 0 && (
@@ -188,7 +195,7 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
           <div className="sheet-foot">
             {!storeConfig.isOpen && (
               <p role="alert" className="note-bad">
-                {storeConfig.closedMessage}
+                {say(storeConfig.closedMessage, lang, PAUSED)}
               </p>
             )}
             <button

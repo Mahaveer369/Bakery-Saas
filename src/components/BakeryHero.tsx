@@ -5,8 +5,7 @@ import { HAPPY_BIRTHDAY_PATH } from '../lib/happyBirthdayPath';
 import { prefersReducedMotion } from '../lib/motion';
 import type { Product, ProductVariant } from '../lib/types';
 
-const GREETING = 'Happy Birthday';
-export const NAME_LIMIT = MAX_INSCRIPTION_LENGTH - GREETING.length - 1;
+const GREETING = { en: 'Happy Birthday', te: 'పుట్టినరోజు శుభాకాంక్షలు' };
 
 /** Each cake is photographed blank from above, so there is room for a name. */
 const CAKES = [
@@ -18,7 +17,7 @@ const CAKES = [
 const LINE_WIDTH = 520;
 const LARGEST = 150;
 /** Telugu letters are rounder and sit higher than Latin ones: a finer nozzle keeps their loops open. */
-const hand = (text: string) => (/[\u0C00-\u0C7F]/.test(text) ? { drop: 0.7, nozzle: 0.022 } : { drop: 0.47, nozzle: 0.09 });
+export const hand = (text: string) => (/[\u0C00-\u0C7F]/.test(text) ? { drop: 0.7, nozzle: 0.022 } : { drop: 0.47, nozzle: 0.09 });
 
 export interface BakeryHeroProps {
   products: Product[];
@@ -30,13 +29,38 @@ export interface BakeryHeroProps {
   onMoreCakes: () => void;
 }
 
-/** Width of a name in icing, at 100 px. */
-export function measure(text: string): number {
+/** Width of a name at 100 px, in icing unless told otherwise. */
+export function measure(text: string, font = 'Icing'): number {
   const ctx = document.createElement('canvas').getContext('2d');
   if (!ctx) return text.length * 52;
-  ctx.font = '100px Icing';
+  ctx.font = `100px ${font}`;
   return ctx.measureText(text).width;
 }
+
+/** Turns flat lettering into piped icing: rounded, lit from the upper left, with a soft shadow on the cake. */
+export const IcingLight = ({ id }: { id: string }) => (
+  <filter id={id} x="-8%" y="-30%" width="116%" height="170%" colorInterpolationFilters="sRGB">
+    <feGaussianBlur in="SourceAlpha" stdDeviation="4.4" result="b" />
+    <feDiffuseLighting in="b" surfaceScale="5" diffuseConstant="1.05" lightingColor="#fff" result="d">
+      <feDistantLight azimuth="235" elevation="56" />
+    </feDiffuseLighting>
+    <feComposite in="SourceGraphic" in2="d" operator="arithmetic" k1=".78" k2=".3" k3="0" k4="0" result="lit" />
+    <feSpecularLighting in="b" surfaceScale="6" specularConstant=".9" specularExponent="24" lightingColor="#fff" result="s">
+      <feDistantLight azimuth="235" elevation="52" />
+    </feSpecularLighting>
+    <feComposite in="s" in2="SourceAlpha" operator="in" result="s2" />
+    <feComposite in="lit" in2="s2" operator="arithmetic" k1="0" k2="1" k3=".8" k4="0" result="l2" />
+    <feComposite in="l2" in2="SourceAlpha" operator="in" result="l3" />
+    <feGaussianBlur in="SourceAlpha" stdDeviation="5" />
+    <feOffset dx="4" dy="8" result="o" />
+    <feFlood floodColor="#780F3A" floodOpacity=".3" />
+    <feComposite in2="o" operator="in" />
+    <feMerge>
+      <feMergeNode />
+      <feMergeNode in="l3" />
+    </feMerge>
+  </filter>
+);
 
 export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }: BakeryHeroProps) {
   const t = (en: string, te: string) => (lang === 'te' ? te : en);
@@ -49,7 +73,10 @@ export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }
   const [cakeId, setCakeId] = useState<string>(CAKES[0].id);
   const [sizeIndex, setSizeIndex] = useState(0);
   const [wantsEggless, setWantsEggless] = useState(false);
-  const [name, setName] = useState('');
+  const greeting = GREETING[lang];
+  const room = MAX_INSCRIPTION_LENGTH - greeting.length - 1;
+  const [typed, setName] = useState('');
+  const name = typed.slice(0, room);
   const [fontSize, setFontSize] = useState(LARGEST);
 
   const cake = cakes.find((c) => c.id === cakeId) ?? cakes[0];
@@ -122,7 +149,7 @@ export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }
     };
   }, [name, pipe]);
 
-  const message = name.trim() ? `${GREETING} ${sanitizeInscription(name)}` : GREETING;
+  const message = name.trim() ? `${greeting} ${sanitizeInscription(name)}` : greeting;
   const cutoff = lastSameDayOrderHour(product?.leadTimeHours ?? 4);
   const [hour, setHour] = useState<number | null>(null);
   useEffect(() => setHour(new Date().getHours()), []);
@@ -149,7 +176,7 @@ export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }
                 <img
                   ref={shown ? picture : undefined}
                   src={`/hero/${c.id}-720.webp`}
-                  alt={shown ? `${c.en} cool cake seen from above, plain on top and ready for a name` : ''}
+                  alt={shown ? t(`${c.en} cool cake seen from above, plain on top and ready for a name`, `పైనుంచి చూసిన ${c.te} కూల్ కేక్, పేరు రాయడానికి మధ్యలో ఖాళీగా ఉంది`) : ''}
                   width="900"
                   height="900"
                   fetchPriority={leads && c.id === CAKES[0].id ? 'high' : 'low'}
@@ -164,31 +191,21 @@ export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }
             <div>
               <svg viewBox="0 0 1000 1000">
                 <defs>
-                  <filter id="icing" x="-8%" y="-30%" width="116%" height="170%" colorInterpolationFilters="sRGB">
-                    <feGaussianBlur in="SourceAlpha" stdDeviation="4.4" result="b" />
-                    <feDiffuseLighting in="b" surfaceScale="5" diffuseConstant="1.05" lightingColor="#fff" result="d">
-                      <feDistantLight azimuth="235" elevation="56" />
-                    </feDiffuseLighting>
-                    <feComposite in="SourceGraphic" in2="d" operator="arithmetic" k1=".78" k2=".3" k3="0" k4="0" result="lit" />
-                    <feSpecularLighting in="b" surfaceScale="6" specularConstant=".9" specularExponent="24" lightingColor="#fff" result="s">
-                      <feDistantLight azimuth="235" elevation="52" />
-                    </feSpecularLighting>
-                    <feComposite in="s" in2="SourceAlpha" operator="in" result="s2" />
-                    <feComposite in="lit" in2="s2" operator="arithmetic" k1="0" k2="1" k3=".8" k4="0" result="l2" />
-                    <feComposite in="l2" in2="SourceAlpha" operator="in" result="l3" />
-                    <feGaussianBlur in="SourceAlpha" stdDeviation="5" />
-                    <feOffset dx="4" dy="8" result="o" />
-                    <feFlood floodColor="#780F3A" floodOpacity=".3" />
-                    <feComposite in2="o" operator="in" />
-                    <feMerge>
-                      <feMergeNode />
-                      <feMergeNode in="l3" />
-                    </feMerge>
-                  </filter>
+                  <IcingLight id="icing" />
                 </defs>
-                <g filter="url(#icing)" transform="translate(505 418) scale(.94) translate(-500 0)">
-                  <path d={HAPPY_BIRTHDAY_PATH} className="icing" strokeWidth="7.5" />
-                </g>
+                {lang === 'te' ? (
+                  <g filter="url(#icing)">
+                    {greeting.split(' ').map((word, i) => (
+                      <text key={word} x="505" y={362 + i * 92} fontSize="84" textAnchor="middle" className="icing" strokeWidth={84 * hand(word).nozzle}>
+                        {word}
+                      </text>
+                    ))}
+                  </g>
+                ) : (
+                  <g filter="url(#icing)" transform="translate(505 418) scale(.94) translate(-500 0)">
+                    <path d={HAPPY_BIRTHDAY_PATH} className="icing" strokeWidth="7.5" />
+                  </g>
+                )}
               </svg>
             </div>
           </div>
@@ -214,7 +231,7 @@ export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }
             data-filled={name !== '' || undefined}
             style={{ '--fs': fontSize } as React.CSSProperties}
             value={name}
-            maxLength={NAME_LIMIT}
+            maxLength={room}
             onChange={(event) => setName(event.target.value.replace(/^\s+/, ''))}
             onKeyDown={(event) => {
               if (event.key === 'Enter') event.currentTarget.blur();
@@ -257,7 +274,7 @@ export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }
                 <div className="choice" role="group" aria-label={t('Size', 'సైజు')}>
                   {product.variants.map((v, i) => (
                     <button key={v.id} type="button" aria-pressed={v.id === variant.id} disabled={!isVariantInStock(product, v)} onClick={() => setSizeIndex(i)}>
-                      {sizeLabel(v.label)}
+                      {sizeLabel(v.label, lang)}
                     </button>
                   ))}
                 </div>
@@ -278,7 +295,7 @@ export function BakeryHero({ products, isOpen, lang, leads, onAdd, onMoreCakes }
                   ? t('Ordering is paused right now.', 'ప్రస్తుతం ఆర్డర్లు ఆపాం.')
                   : hour !== null && hour >= cutoff
                     ? t('Order now, cut it tomorrow.', 'ఇప్పుడు ఆర్డర్ చేయండి, రేపు కట్ చేయండి.')
-                    : t(`Order by ${clockHour(cutoff)}, cut it tonight.`, `${clockHour(cutoff)} లోపు ఆర్డర్ చేస్తే ఈ రాత్రికే.`)}
+                    : t(`Order by ${clockHour(cutoff)}, cut it tonight.`, `${clockHour(cutoff, lang)} లోపు ఆర్డర్ చేస్తే ఈ రాత్రికే.`)}
               </p>
             </>
           ) : (

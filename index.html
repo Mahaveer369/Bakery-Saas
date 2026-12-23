@@ -185,6 +185,7 @@
     <link rel="preload" href="/fonts/google-sans-flex-round.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" as="image" type="image/avif" href="/hero/strawberry-720.avif" imagesrcset="/hero/strawberry-480.avif 480w, /hero/strawberry-720.avif 720w, /hero/strawberry-900.avif 900w" imagesizes="(min-width: 64rem) min(45vw, 100svh - 216px, 700px), clamp(210px, min(92vw, 100svh - 376px), 460px)" fetchpriority="high" />
     <script>
+      // After any change in here, put its new sha256 in vercel.json (src/server/inputSecurity.test.ts prints it).
       // Buttons are on screen before the app that answers them. Note taps made in between; App.tsx carries them out.
       window.earlyTaps = [];
       addEventListener('click', function (event) {
@@ -193,6 +194,8 @@
         window.earlyTaps.push(button);
         button.setAttribute('aria-busy', 'true');
       }, true);
+      // Written by scripts/prerender-seo.ts: when the festival this page opens with is over. Other pages have no such date.
+      if (Date.now() > document.documentElement.dataset.closes) document.documentElement.dataset.late = '';
     </script>
   </head>
   <body>

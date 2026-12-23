@@ -2,6 +2,7 @@ import { MapPin, MessageCircle, Phone } from 'lucide-react';
 import type { Lang } from '../lib/display';
 import { buildWhatsAppUrl, formatINR, SERVICEABLE_PIN_ZONES, SHOP_INFO } from '../lib/pricing';
 import { GOOGLE_MAPS_SEARCH_URL, homepageFaq } from '../lib/seoSchema';
+import { AREAS, shopInfo } from '../lib/telugu';
 import type { StoreConfig } from '../lib/types';
 
 interface BakeryDetailsProps {
@@ -12,6 +13,7 @@ interface BakeryDetailsProps {
 
 export function BakeryDetails({ storeConfig, lang, onOpenBulkInquiry }: BakeryDetailsProps) {
   const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const shop = shopInfo(lang);
   return (
     <>
       <section className="crowd" aria-labelledby="crowd-title">
@@ -29,9 +31,9 @@ export function BakeryDetails({ storeConfig, lang, onOpenBulkInquiry }: BakeryDe
       <section className="visit wrap" id="craft" aria-labelledby="visit-title">
         <div className="visit-shop">
           <h2 id="visit-title">{t('Come and choose one yourself', 'మా షాప్‌కి వచ్చి ఎంచుకోండి')}</h2>
-          <address className="lead">{SHOP_INFO.fullAddress}</address>
+          <address className="lead">{shop.fullAddress}</address>
           <p className="lead">
-            {t('Open every day', 'ప్రతిరోజూ')} <span className="nums">{SHOP_INFO.hours.replace('–', t('to', 'నుంచి'))}</span>
+            {t('Open every day', 'ప్రతిరోజూ')} <span className="nums">{shop.hours.replace('–', 'to')}</span>
           </p>
           <div className="visit-actions">
             <a className="soft" href={GOOGLE_MAPS_SEARCH_URL} target="_blank" rel="noopener noreferrer">
@@ -44,12 +46,12 @@ export function BakeryDetails({ storeConfig, lang, onOpenBulkInquiry }: BakeryDe
             </a>
             <a
               className="soft"
-              href={buildWhatsAppUrl(`Hi ${SHOP_INFO.name}! I have a question about today's menu.`)}
+              href={buildWhatsAppUrl(t(`Hi ${shop.name}! I have a question about today's menu.`, `హాయ్ ${shop.name}! ఈరోజు మెనూ గురించి ఒక మాట అడగాలి.`))}
               target="_blank"
               rel="noopener noreferrer"
             >
               <MessageCircle size={18} aria-hidden="true" />
-              WhatsApp
+              {t('WhatsApp', 'వాట్సాప్')}
             </a>
           </div>
         </div>
@@ -61,13 +63,13 @@ export function BakeryDetails({ storeConfig, lang, onOpenBulkInquiry }: BakeryDe
           <ul>
             {Object.entries(SERVICEABLE_PIN_ZONES).map(([pin, zone]) => (
               <li key={pin}>
-                {zone.area} <span className="nums">{pin}</span>
+                {lang === 'te' ? AREAS[pin] : zone.area} <span className="nums">{pin}</span>
               </li>
             ))}
           </ul>
         </div>
         <div className="visit-faq">
-          {homepageFaq().map(({ question, answer }) => (
+          {homepageFaq(lang).map(({ question, answer }) => (
             <details key={question} name="faq">
               <summary>{question}</summary>
               <p>{answer}</p>

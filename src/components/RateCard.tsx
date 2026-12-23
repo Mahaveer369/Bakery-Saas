@@ -1,3 +1,4 @@
+import { AddMark } from './AddMark';
 import type { BakeHandlers } from './ProductCard';
 import { dietOf, displayName, isVariantInStock, type Lang, sizeLabel } from '../lib/display';
 import { CATEGORY_META, CATEGORY_ORDER, formatINR } from '../lib/pricing';
@@ -38,7 +39,7 @@ export function RateCard({ products, lang, grouped, onSelect, onQuickAdd }: Rate
             {group.list.flatMap((product) =>
               product.variants.map((variant) => {
                 const available = isVariantInStock(product, variant);
-                const name = displayName(product.name);
+                const name = displayName(product.name, lang);
                 const diet = dietOf(product);
                 return (
                   <tr key={variant.id}>
@@ -47,18 +48,18 @@ export function RateCard({ products, lang, grouped, onSelect, onQuickAdd }: Rate
                         {name}
                       </button>
                       <span className="quiet">
-                        <span className="mark" data-veg={diet.veg} aria-hidden="true" /> {sizeLabel(variant.label)}, {t(diet.label, diet.te).toLowerCase()}
+                        <span className="mark" data-veg={diet.veg} aria-hidden="true" /> {sizeLabel(variant.label, lang)}, {t(diet.label, diet.te).toLowerCase()}
                       </span>
                     </td>
                     <td className="nums">{formatINR(variant.pricePaise)}</td>
                     <td>
-                      <button type="button" className="soft" disabled={!available} onClick={() => onQuickAdd(product, variant, null)}>
-                        {available ? t('Add', 'యాడ్') : t('Sold out', 'అయిపోయింది')}
-                        <span className="sr">
-                          {' '}
-                          {name}, {sizeLabel(variant.label)}
-                        </span>
-                      </button>
+                      {available ? (
+                        <button type="button" className="add" aria-label={t(`Add ${name}, ${sizeLabel(variant.label)}`, `${name}, ${sizeLabel(variant.label, lang)} బ్యాగ్‌లో వేయండి`)} onClick={() => onQuickAdd(product, variant, null)}>
+                          <AddMark />
+                        </button>
+                      ) : (
+                        <span className="quiet">{t('Sold out', 'అయిపోయింది')}</span>
+                      )}
                     </td>
                   </tr>
                 );

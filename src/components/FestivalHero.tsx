@@ -1,18 +1,22 @@
-import { type CSSProperties, Fragment, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { type BakeryHeroProps, measure } from './BakeryHero';
-import { Motif } from './Motif';
-import { PhotoCredit } from './PhotoCredit';
+import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type BakeryHeroProps, hand, IcingLight, measure } from './BakeryHero';
 import type { BakeHandlers } from './ProductCard';
-import { AP_PHOTOS, bakePhoto, photoOf } from '../lib/counterImages';
+import { bakePhoto } from '../lib/counterImages';
 import { displayName, firstInStock, isVariantInStock, type Lang, sizeLabel } from '../lib/display';
 import { flavourName } from '../lib/flavours';
+import { writeHero } from '../lib/heroArt';
+import { prefersReducedMotion } from '../lib/motion';
 import { type OpenFestival, orderByWords } from '../lib/occasions';
 import { formatINR, MAX_INSCRIPTION_LENGTH, sanitizeInscription } from '../lib/pricing';
 import type { Product } from '../lib/types';
 
-interface FestivalHeroProps extends Omit<BakeryHeroProps, 'products' | 'leads'> {
+interface FestivalHeroProps extends Omit<BakeryHeroProps, 'products' | 'leads' | 'onMoreCakes'> {
   offer: OpenFestival;
   now: Date;
+  /** This is the scene on show; the others wait behind their doors. */
+  open: boolean;
+  /** Its photos may be fetched. */
+  drawn: boolean;
   onQuickAdd: BakeHandlers['onQuickAdd'];
 }
 
@@ -23,7 +27,7 @@ interface Flavour {
   eggless?: Product;
 }
 
-/** One chip per flavour, whether it is baked with egg, without, or both. */
+/** One choice per flavour, whether it is baked with egg, without, or both. */
 function flavoursOf(cakes: Product[], lang: Lang): Flavour[] {
   const all = new Map<string, Flavour>();
   for (const cake of cakes) {
@@ -35,7 +39,7 @@ function flavoursOf(cakes: Product[], lang: Lang): Flavour[] {
   return [...all.values()];
 }
 
-/** How far a name has to shrink to stay on one line under the greeting. */
+/** How far a name has to shrink to stay inside its field. */
 function useFit(text: string, ref: RefObject<HTMLInputElement | null>): number {
   const [fit, setFit] = useState(1);
   useLayoutEffect(() => {
@@ -43,12 +47,13 @@ function useFit(text: string, ref: RefObject<HTMLInputElement | null>): number {
     if (!field || !text) return;
     let live = true;
     const size = () => {
-      if (!live || !field.previousElementSibling) return;
-      const px = parseFloat(getComputedStyle(field.previousElementSibling).fontSize);
-      setFit(Math.min(1, field.clientWidth / (px * (measure(text) / 100 + 0.46))));
+      if (!live) return;
+      const style = getComputedStyle(field);
+      const px = parseFloat(style.getPropertyValue('font-size')) / (parseFloat(style.getPropertyValue('--fit')) || 1);
+      setFit(Math.min(1, field.clientWidth / (px * (measure(text, style.fontFamily) / 100 + 0.5))));
     };
     size();
-    void document.fonts?.load('40px Icing', text).then(size);
+    void document.fonts?.load(`40px ${getComputedStyle(field).fontFamily}`, text).then(size);
     window.addEventListener('resize', size);
     return () => {
       live = false;
@@ -58,60 +63,54 @@ function useFit(text: string, ref: RefObject<HTMLInputElement | null>): number {
   return text ? fit : 1;
 }
 
-function Print({ lang }: { lang: Lang }) {
-  return (
-    <figure className="ic-print">
-      <img
-        {...photoOf(AP_PHOTOS.newYear.id)}
-        sizes="300px"
-        alt="A heart-shaped New Year cake in pale green cream with a piped border and silver balls, on a foil board"
-        width="640"
-        height="640"
-        loading="lazy"
-        decoding="async"
-      />
-      <figcaption>{lang === 'te' ? 'విశాఖపట్నంలో న్యూ ఇయర్ కేక్, 1 జనవరి 2013, రాత్రి 12:14' : 'A New Year cake in Visakhapatnam, 12:14 am, 1 January 2013'}</figcaption>
-    </figure>
-  );
+interface PhotoProps {
+  name: string;
+  widths: number[];
+  sizes: string;
+  alt: string;
 }
 
-/** The light on the icing and the piped shells. Drawn once, used by every festival slide. */
-export function IcingTools() {
+/** A photo of the scene: AVIF in two sizes, and WebP for older browsers. */
+const ScenePhoto = ({ name, widths, sizes, alt }: PhotoProps) => (
+  <picture>
+    <source type="image/avif" srcSet={widths.map((w) => `/hero/${name}-${w}.avif ${w}w`).join(', ')} sizes={sizes} />
+    <img src={`/hero/${name}.webp`} alt={alt} fetchPriority="high" decoding="async" />
+  </picture>
+);
+
+/** The typed name in red icing, on the half of the Christmas cake that was left plain for it. */
+function PipedName({ text }: { text: string }) {
+  const [, loaded] = useState(false);
+  useEffect(() => {
+    if (text) void document.fonts?.load('40px Icing', text).then(() => loaded(true));
+  }, [text]);
+  const words = text.trim().split(/\s+/);
+  const widest = (rows: string[]) => Math.max(...rows.map((row) => measure(row)));
+  // A long name goes on two lines, broken where the letters stay biggest.
+  const breaks = words.map((_, i) => [words.slice(0, i).join(' '), words.slice(i).join(' ')].filter(Boolean));
+  const rows = text && measure(text) > 420 ? breaks.reduce((best, next) => (widest(next) < widest(best) ? next : best)) : breaks[0];
+  const size = text ? Math.min(210, 50_000 / widest(rows)) : 0;
   return (
-    <svg className="sr" aria-hidden="true">
-      {[
-        { id: 'ice-s', blur: 1.5, drop: 2 },
-        { id: 'ice-l', blur: 2.7, drop: 4 },
-      ].map((f) => (
-        <filter key={f.id} id={f.id} x="-4%" y="-20%" width="108%" height="150%" colorInterpolationFilters="sRGB">
-          <feGaussianBlur in="SourceAlpha" stdDeviation={f.blur} result="b" />
-          <feDiffuseLighting in="b" surfaceScale={f.blur * 1.5} diffuseConstant="1.05" lightingColor="#fff" result="d">
-            <feDistantLight azimuth="235" elevation="56" />
-          </feDiffuseLighting>
-          <feComposite in="SourceGraphic" in2="d" operator="arithmetic" k1=".66" k2=".46" k3="0" k4="0" result="lit" />
-          <feComposite in="lit" in2="SourceAlpha" operator="in" result="icing" />
-          <feGaussianBlur in="SourceAlpha" stdDeviation={f.drop * 0.8} />
-          <feOffset dx={f.drop * 0.5} dy={f.drop} result="o" />
-          <feFlood floodColor="#780F3A" floodOpacity=".42" />
-          <feComposite in2="o" operator="in" />
-          <feMerge>
-            <feMergeNode />
-            <feMergeNode in="icing" />
-          </feMerge>
-        </filter>
-      ))}
-      <pattern id="shells" width="38" height="46" patternUnits="userSpaceOnUse">
-        <path d="M-2 46V24C-2 9 9 2 20 3C32 4 40 13 40 26V46Z" className="shell" />
-        <path d="M8 38C5 28 9 17 18 11M18 38C15 30 18 21 26 15M28 38C26 33 28 27 34 21" className="shell-line" />
-      </pattern>
+    <svg viewBox="0 0 1708 2154" className="ic-piped" aria-hidden="true">
+      <defs>
+        <IcingLight id="piping" />
+      </defs>
+      <g filter="url(#piping)" transform="translate(1372 1250) rotate(-7)">
+        {text && rows.map((row, i) => (
+          <text key={i} y={(i - (rows.length - 1) / 2) * size * 1.2 + size * (hand(row).drop - 0.13)} fontSize={size} textAnchor="middle" className="icing" strokeWidth={size * hand(row).nozzle}>
+            {row}
+          </text>
+        ))}
+      </g>
     </svg>
   );
 }
 
-/** The greeting is the hero: it is piped in icing, the name you type joins it, and that is what goes on the cake. */
-export function FestivalHero({ offer, now, isOpen, lang, onAdd, onQuickAdd, onMoreCakes }: FestivalHeroProps) {
+/** A real cake in its season. The greeting is lettered on the photo by hand, and the name you type joins it. */
+export function FestivalHero({ offer, now, open, drawn, isOpen, lang, onAdd, onQuickAdd }: FestivalHeroProps) {
   const t = (en: string, te: string) => (lang === 'te' ? te : en);
   const { festival, cakes, extra } = offer;
+  const { scene } = festival;
   const [name, setName] = useState('');
   const [flavourId, setFlavourId] = useState<string | null>(null);
   const [wantsEggless, setWantsEggless] = useState(false);
@@ -140,116 +139,120 @@ export function FestivalHero({ offer, now, isOpen, lang, onAdd, onQuickAdd, onMo
     if (early) setName(early);
   }, []);
 
-  const print = festival.id === 'new-year' && <Print lang={lang} />;
-  const [line, half] = festival.width[lang];
+  const stage = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const box = stage.current;
+    if (!open || !box) return;
+    return writeHero({
+      ink: scene.ink,
+      lines: [...box.querySelectorAll<HTMLElement>('.ic-greeting > span')],
+      letters: box.querySelector<HTMLCanvasElement>('.ic-letters')!,
+      air: box.querySelector<HTMLCanvasElement>('.ic-air')!,
+      embers: () => {
+        const around = box.getBoundingClientRect();
+        const { left, top, width, height } = box.querySelector('.ic-pic img')!.getBoundingClientRect();
+        return scene.embers.map(([x, y]) => [left - around.left + x * width, top - around.top + y * height]);
+      },
+      still: prefersReducedMotion(),
+      onReady: () => {
+        box.dataset.written = '';
+      },
+    });
+  }, [open, scene, lang]);
 
+  const lines = scene.lines[lang];
+  const tall = lines.reduce((sum, [, share]) => sum + share, 0);
   return (
-    <section className="ic" data-occasion={festival.id} aria-labelledby={`${festival.id}-title`}>
-      <div className="ic-field" style={{ '--len': line, '--word': half } as CSSProperties}>
-        <div className="ic-art" aria-hidden="true">
-          <Motif id={festival.id} />
-        </div>
-        <h1 id={`${festival.id}-title`} className="ice" key={lang} lang={lang}>
-          {greeting.split(' ').map((word, i) => (
-            <Fragment key={i}>
-              <span style={{ '--i': i } as CSSProperties}>{word}</span>{' '}
-            </Fragment>
+    <section ref={stage} className="ic" data-occasion={festival.id} aria-labelledby={`${festival.id}-title`} style={{ '--wide': scene.wide[lang], '--tall': tall } as CSSProperties}>
+      <div className="ic-ground">{drawn && festival.id === 'christmas' && <ScenePhoto name="pine" widths={[1000, 2000]} sizes="(min-width: 64rem) 110vw, 80vw" alt="" />}</div>
+
+      <div className="ic-words">
+        <h1 id={`${festival.id}-title`} className="ic-greeting" key={lang} lang={lang}>
+          {lines.map(([line, share]) => (
+            <span key={line} style={{ '--share': share } as CSSProperties}>
+              {line}{' '}
+            </span>
           ))}
+          <canvas className="ic-letters" aria-hidden="true" />
         </h1>
-        <input
-          ref={field}
-          className="ice ic-name"
-          data-filled={typed !== '' || undefined}
-          style={{ '--fit': fit } as CSSProperties}
-          value={typed}
-          maxLength={room}
-          onChange={(event) => setName(event.target.value.replace(/^\s+/, ''))}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
-          }}
-          aria-label={t('Name to write on the cake', 'కేక్ మీద రాయాల్సిన పేరు')}
-          placeholder={t('Type a name', 'పేరు టైప్ చేయండి')}
-          autoComplete="off"
-          autoCapitalize="words"
-          autoCorrect="off"
-          spellCheck={false}
-          enterKeyHint="done"
-        />
-        <p className="ic-hint">{t('It goes on the cake.', 'కేక్ మీద ఇదే రాస్తాం.')}</p>
-        {print}
-        <svg className="ic-edge" aria-hidden="true">
-          <rect width="100%" height="46" fill="url(#shells)" />
-        </svg>
+        <div className="ic-field">
+          <input
+            ref={field}
+            className="ic-name"
+            data-filled={typed !== '' || undefined}
+            style={{ '--fit': fit } as CSSProperties}
+            value={typed}
+            maxLength={room}
+            onChange={(event) => setName(event.target.value.replace(/^\s+/, ''))}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') event.currentTarget.blur();
+            }}
+            aria-label={t('Name to write on the cake', 'కేక్ మీద రాయాల్సిన పేరు')}
+            placeholder={t('Type a name', 'పేరు టైప్ చేయండి')}
+            autoComplete="off"
+            autoCapitalize="words"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="done"
+          />
+        </div>
+        <p className="ic-note">
+          {typed.length < room ? t('It all goes on the cake.', 'శుభాకాంక్షలు, పేరు కేక్ మీద రాస్తాం.') : t('That is all the room on the cake.', 'కేక్ మీద ఇంతవరకే పడుతుంది.')} {isOpen ? orderByWords(festival, cake.leadTimeHours, now, lang) : t('Ordering is paused right now.', 'ప్రస్తుతం ఆర్డర్లు ఆపాం.')}
+        </p>
       </div>
 
+      <div className="ic-pic">
+        {drawn && <ScenePhoto name={scene.photo} widths={scene.widths} sizes={scene.sizes} alt={scene.alt[lang]} />}
+        {festival.id === 'christmas' && <PipedName text={typed} />}
+      </div>
+      <canvas className="ic-air" aria-hidden="true" />
+
       <div className="ic-order">
-        <div className="ic-cake">
-          {photo && <img key={photo.src} ref={picture} {...photo} sizes={photo.srcSet && '(min-width: 64rem) 156px, 84px'} alt="" width="320" height="320" decoding="async" referrerPolicy="no-referrer" />}
-          <div>
-            <h2>{displayName(cake.name)}</h2>
-            <p>{cake.tastingNotes.split(' · ').join(', ')}</p>
-          </div>
-        </div>
-        <div className="ic-flavours" role="group" aria-label={t('Flavour', 'ఫ్లేవర్')}>
-          {flavours.slice(0, 4).map((f) => (
-            <button key={f.id} type="button" aria-pressed={f.id === flavour.id} onClick={() => setFlavourId(f.id)}>
-              {f.name}
+        <label className="ic-pick">
+          {photo && <img key={photo.src} ref={picture} {...photo} sizes={photo.srcSet && '60px'} alt="" width="320" height="320" decoding="async" referrerPolicy="no-referrer" />}
+          <span className="sr">{t('Flavour', 'ఫ్లేవర్')}</span>
+          <select value={flavour.id} onChange={(event) => setFlavourId(event.target.value)}>
+            {flavours.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="choice" role="group" aria-label={t('Size', 'సైజు')}>
+          {cake.variants.map((v, i) => (
+            <button key={v.id} type="button" aria-pressed={v.id === variant.id} disabled={!isVariantInStock(cake, v)} onClick={() => setSize(i)}>
+              {sizeLabel(v.label, lang)}
             </button>
           ))}
-          <a
-            href="/cool-cakes"
-            onClick={(event) => {
-              event.preventDefault();
-              onMoreCakes();
-            }}
-          >
-            {t('All flavours', 'అన్ని ఫ్లేవర్స్')}
-          </a>
         </div>
-        <div className="ic-buy">
-          <div className="choice" role="group" aria-label={t('Size', 'సైజు')}>
-            {cake.variants.map((v, i) => (
-              <button key={v.id} type="button" aria-pressed={v.id === variant.id} disabled={!isVariantInStock(cake, v)} onClick={() => setSize(i)}>
-                {sizeLabel(v.label)}
-              </button>
-            ))}
-          </div>
-          <div className="choice" role="group" aria-label={t('Egg or eggless', 'ఎగ్ లేదా ఎగ్‌లెస్')}>
-            <button type="button" aria-pressed={!eggless} disabled={!flavour.classic} onClick={() => setWantsEggless(false)}>
-              {t('With egg', 'ఎగ్‌తో')}
-            </button>
-            <button type="button" aria-pressed={eggless} disabled={!flavour.eggless} onClick={() => setWantsEggless(true)}>
-              {t('Eggless', 'ఎగ్‌లెస్')}
-            </button>
-          </div>
-          {extra && extraVariant && (
-            <label className="ic-extra">
-              <input type="checkbox" checked={withExtra} onChange={(event) => setWithExtra(event.target.checked)} />
-              <span>
-                {t('Add a', 'దీనితో')} {displayName(extra.name)}, {sizeLabel(extraVariant.label)}
-              </span>
-              <b className="nums">{formatINR(extraVariant.pricePaise)}</b>
-            </label>
-          )}
-          <button
-            type="button"
-            className="buy"
-            onClick={() => {
-              if (withExtra && extra && extraVariant) onQuickAdd(extra, extraVariant, null);
-              onAdd(cake, variant, message, eggless, picture.current);
-            }}
-          >
-            {t('Add to bag', 'బ్యాగ్‌లో వేయండి')}{' '}
-            <span className="nums">{formatINR(variant.pricePaise + (withExtra && extraVariant ? extraVariant.pricePaise : 0))}</span>
+        <div className="choice" role="group" aria-label={t('Egg or eggless', 'ఎగ్ లేదా ఎగ్‌లెస్')}>
+          <button type="button" aria-pressed={!eggless} disabled={!flavour.classic} onClick={() => setWantsEggless(false)}>
+            {t('With egg', 'ఎగ్‌తో')}
           </button>
-          <p className="ic-when">{isOpen ? orderByWords(festival, cake.leadTimeHours, now, lang) : t('Ordering is paused right now.', 'ప్రస్తుతం ఆర్డర్లు ఆపాం.')}</p>
+          <button type="button" aria-pressed={eggless} disabled={!flavour.eggless} onClick={() => setWantsEggless(true)}>
+            {t('Eggless', 'ఎగ్‌లెస్')}
+          </button>
         </div>
-        {print && (
-          <div className="ic-proof">
-            {print}
-            <PhotoCredit photo={AP_PHOTOS.newYear} lang={lang} />
-          </div>
+        {extra && extraVariant && (
+          <label className="ic-extra">
+            <input type="checkbox" checked={withExtra} onChange={(event) => setWithExtra(event.target.checked)} />
+            <span>
+              {t(`Add ${displayName(extra.name)}, ${sizeLabel(extraVariant.label)}`, `${displayName(extra.name, lang)} కూడా, ${sizeLabel(extraVariant.label, lang)}`)}
+            </span>
+            <b className="nums">{formatINR(extraVariant.pricePaise)}</b>
+          </label>
         )}
+        <button
+          type="button"
+          className="buy"
+          onClick={() => {
+            if (withExtra && extra && extraVariant) onQuickAdd(extra, extraVariant, null);
+            onAdd(cake, variant, message, eggless, picture.current);
+          }}
+        >
+          {t('Add to bag', 'బ్యాగ్‌లో వేయండి')} <span className="nums">{formatINR(variant.pricePaise + (withExtra && extraVariant ? extraVariant.pricePaise : 0))}</span>
+        </button>
       </div>
     </section>
   );

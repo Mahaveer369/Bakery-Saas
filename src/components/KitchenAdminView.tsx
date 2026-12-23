@@ -28,7 +28,9 @@ import {
   publishCrossTabCatalogSignal,
   removeProductFromList,
 } from '../lib/catalogSync';
+import { bakePhoto } from '../lib/counterImages';
 import { compressImageFileToDataUrl } from '../lib/imageUpload';
+import { MAX, RANGE } from '../lib/inputRules';
 import {
   buildWhatsAppUrl,
   CATEGORY_META,
@@ -37,7 +39,7 @@ import {
   formatINR,
   SHOP_INFO,
 } from '../lib/pricing';
-import { PRODUCT_IMAGE_CHOICES, resolveProductImage } from '../lib/productImages';
+import { PRODUCT_IMAGE_CHOICES } from '../lib/productImages';
 import type {
   AdminAuditLogEntry,
   BulkInquiryRecord,
@@ -115,6 +117,17 @@ interface FlatVariantRow {
   variant: ProductVariant;
 }
 
+/** The photo customers see for this item. */
+export function MenuPhoto({ product }: { product: Product }) {
+  return (
+    <img
+      src={bakePhoto(product)?.src}
+      alt={product.name}
+      className="h-14 w-14 rounded-lg border border-[#2C1E1A]/10 bg-[#F3EDE3] object-cover"
+    />
+  );
+}
+
 export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   // Keep admin Bearer token strictly in React memory (never localStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
@@ -187,7 +200,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newCategory, setNewCategory] = useState<ProductCategory>('cool_cakes');
-  const [newImageKey, setNewImageKey] = useState(PRODUCT_IMAGE_CHOICES[0].key);
+  const [newImageKey, setNewImageKey] = useState('');
   const [newVariantLabel, setNewVariantLabel] = useState('500 Grams');
   const [newPriceRupees, setNewPriceRupees] = useState('400');
   const [newStock, setNewStock] = useState('12');
@@ -952,6 +965,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     }
     setNewName('');
     setNewDescription('');
+    setNewImageKey('');
     setShowAddForm(false);
     setBoardNotice(`${summary} — live on storefront immediately.`);
     onMenuChanged({ version: data.version, product: data.product, summary });
@@ -1010,7 +1024,9 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 id="admin-password"
                 type="password"
                 required
+                autoComplete={authStatus.needsSetup ? 'new-password' : 'current-password'}
                 minLength={authStatus.needsSetup ? 8 : 1}
+                maxLength={authStatus.needsSetup ? MAX.password : undefined}
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
                 placeholder="Enter password"
@@ -1029,8 +1045,10 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <input
                   id="admin-password-confirm"
                   type="password"
+                  autoComplete="new-password"
                   required
                   minLength={8}
+                  maxLength={MAX.password}
                   value={confirmPasswordInput}
                   onChange={(e) => setConfirmPasswordInput(e.target.value)}
                   placeholder="Re-enter password"
@@ -1322,6 +1340,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               />
               <input
                 type="search"
+                maxLength={MAX.search}
                 aria-label="Search orders by order number, customer name, or phone"
                 value={orderSearch}
                 onChange={(e) => {
@@ -1622,6 +1641,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     type="number"
                     step="any"
                     required
+                    {...(bulkMode === 'percent' ? RANGE.bulkPercent : RANGE.bulkRupees)}
                     value={bulkAmount}
                     onChange={(e) => setBulkAmount(e.target.value)}
                     className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A] tabular-nums"
@@ -1650,6 +1670,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   <input
                     id="bulk-reason"
                     type="text"
+                    maxLength={MAX.reason}
                     value={bulkReason}
                     onChange={(e) => setBulkReason(e.target.value)}
                     placeholder="Reason for revision"
@@ -1680,6 +1701,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 />
                 <input
                   type="search"
+                  maxLength={MAX.search}
                   aria-label="Search rate card items"
                   value={rateSearch}
                   onChange={(e) => setRateSearch(e.target.value)}
@@ -1710,6 +1732,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               <input
                 id="rate-audit-reason"
                 type="text"
+                maxLength={MAX.reason}
                 value={rateReason}
                 onChange={(e) => setRateReason(e.target.value)}
                 placeholder="Reason logged on save"
@@ -1765,8 +1788,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                         <input
                           type="number"
                           step="0.5"
-                          min={1}
-                          max={50000}
+                          {...RANGE.priceRupees}
                           aria-label={`Menu price in rupees for ${product.name} ${variant.label}`}
                           value={draft.priceRupees}
                           onChange={(e) =>
@@ -1896,6 +1918,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <input
                   id="new-prod-name"
                   required
+                  minLength={3}
+                  maxLength={MAX.productName}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Belgian Truffle Cool Cake"
@@ -1926,6 +1950,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <textarea
                   id="new-prod-desc"
                   required
+                  minLength={10}
+                  maxLength={MAX.description}
                   rows={2}
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
@@ -1940,6 +1966,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <input
                   id="new-prod-variant"
                   required
+                  maxLength={MAX.sizeLabel}
                   value={newVariantLabel}
                   onChange={(e) => setNewVariantLabel(e.target.value)}
                   className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm"
@@ -1953,7 +1980,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   id="new-prod-price"
                   type="number"
                   required
-                  min={5}
+                  {...RANGE.newPriceRupees}
                   value={newPriceRupees}
                   onChange={(e) => setNewPriceRupees(e.target.value)}
                   className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
@@ -1966,7 +1993,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <input
                   id="new-prod-stock"
                   type="number"
-                  min={0}
+                  {...RANGE.stock}
                   value={newStock}
                   onChange={(e) => setNewStock(e.target.value)}
                   className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
@@ -1979,8 +2006,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <input
                   id="new-prod-lead"
                   type="number"
-                  min={1}
-                  max={72}
+                  {...RANGE.leadHours}
                   value={newLeadHours}
                   onChange={(e) => setNewLeadHours(e.target.value)}
                   className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
@@ -1992,10 +2018,12 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </label>
                 <select
                   id="new-prod-image"
+                  required
                   value={newImageKey}
                   onChange={(e) => setNewImageKey(e.target.value)}
                   className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-sm"
                 >
+                  <option value="">Choose a photo</option>
                   {PRODUCT_IMAGE_CHOICES.map((c) => (
                     <option key={c.key} value={c.key}>
                       {c.label}
@@ -2052,6 +2080,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               />
               <input
                 type="search"
+                maxLength={MAX.search}
                 aria-label="Filter daily stock items"
                 value={menuSearch}
                 onChange={(e) => setMenuSearch(e.target.value)}
@@ -2082,11 +2111,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               >
                 <div className="flex items-start gap-3.5 min-w-0">
                   <div className="shrink-0">
-                    <img
-                      src={resolveProductImage(product.imageUrl)}
-                      alt={product.name}
-                      className="h-14 w-14 rounded-lg border border-[#2C1E1A]/10 bg-[#F3EDE3] object-cover"
-                    />
+                    <MenuPhoto product={product} />
                   </div>
                   <div className="space-y-1 min-w-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs text-[#6A5850]">
@@ -2118,8 +2143,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                           </span>
                           <input
                             type="number"
-                            min={0}
-                            max={999}
+                            {...RANGE.stock}
                             placeholder="∞"
                             disabled={isSavingStock}
                             aria-label={`Stock for ${product.name} ${v.label} (blank for unlimited)`}

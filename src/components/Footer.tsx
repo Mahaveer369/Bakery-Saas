@@ -1,8 +1,8 @@
-import { PhotoCredit } from './PhotoCredit';
-import { AP_PHOTOS } from '../lib/counterImages';
+import { PhotoCredits } from './PhotoCredits';
 import type { Lang } from '../lib/display';
-import { buildWhatsAppUrl, CATEGORY_META, CATEGORY_ORDER, SHOP_INFO } from '../lib/pricing';
+import { buildWhatsAppUrl, CATEGORY_META, CATEGORY_ORDER } from '../lib/pricing';
 import { getCategoryPath } from '../lib/seoSchema';
+import { shopInfo } from '../lib/telugu';
 import type { AppView } from './Header';
 
 interface FooterProps {
@@ -13,10 +13,11 @@ interface FooterProps {
 
 export function Footer({ lang, onNavigate, onOpenBulkInquiry }: FooterProps) {
   const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const shop = shopInfo(lang);
   return (
     <footer className="foot">
       <div className="wrap">
-        <nav aria-label="Footer">
+        <nav aria-label={t('Footer', 'కింది లింకులు')}>
           <ul>
             {CATEGORY_ORDER.map((c) => (
               <li key={c}>
@@ -41,20 +42,18 @@ export function Footer({ lang, onNavigate, onOpenBulkInquiry }: FooterProps) {
               </button>
             </li>
             <li>
-              <a href={buildWhatsAppUrl(`Hi ${SHOP_INFO.name}! I'd like to ask about an order.`)} target="_blank" rel="noopener noreferrer">
-                WhatsApp
+              <a href={buildWhatsAppUrl(t(`Hi ${shop.name}! I'd like to ask about an order.`, `హాయ్ ${shop.name}! ఒక ఆర్డర్ గురించి అడగాలి.`))} target="_blank" rel="noopener noreferrer">
+                {t('WhatsApp', 'వాట్సాప్')}
               </a>
             </li>
           </ul>
         </nav>
         <div className="foot-small">
           <p>
-            <strong>{SHOP_INFO.name}</strong>, {SHOP_INFO.shortLocation}. FSSAI licence <span className="nums">{SHOP_INFO.fssai}</span>.
+            <strong>{shop.name}</strong>, {shop.shortLocation}. {t('FSSAI licence', 'ఎఫ్‌ఎస్‌ఎస్‌ఏఐ లైసెన్స్')} <span className="nums">{shop.fssai}</span>.
           </p>
-          <p>{SHOP_INFO.imageDisclaimer}</p>
-          {Object.values(AP_PHOTOS).map((photo) => (
-            <PhotoCredit key={photo.id} photo={photo} lang={lang} />
-          ))}
+          <p>{shop.imageDisclaimer}</p>
+          <PhotoCredits lang={lang} />
         </div>
       </div>
     </footer>

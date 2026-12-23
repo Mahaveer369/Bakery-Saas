@@ -28,8 +28,10 @@ import {
   parseCategorySlugFromPath,
   PRIMARY_ORIGIN,
   serializeJsonLdSafely,
+  teluguTitle,
 } from './lib/seoSchema';
 import { INITIAL_STATIC_CATALOG } from './lib/staticCatalog';
+import { say } from './lib/telugu';
 import type {
   Product,
   ProductCategory,
@@ -213,7 +215,9 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
     setMeta('meta[name="twitter:title"]', meta.title);
     setMeta('meta[name="twitter:description"]', meta.description);
     setMeta('meta[name="robots"]', adminRoute ? 'noindex, nofollow' : 'index, follow, max-image-preview:large');
-    document.title = meta.title;
+    const telugu = lang === 'te' && !adminRoute;
+    document.title = telugu ? teluguTitle(routeCategory) : meta.title;
+    document.documentElement.lang = telugu ? 'te' : 'en-IN';
 
     if (!adminRoute) {
       const scriptId = 'gurukrupa-live-jsonld';
@@ -226,7 +230,7 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
       }
       scriptEl.textContent = serializeJsonLdSafely(buildLiveJsonLdGraph(products, routeCategory));
     }
-  }, [adminRoute, routeCategory, products]);
+  }, [adminRoute, routeCategory, products, lang]);
 
   /** Every page change goes through here: remember the scroll place, push one entry, go to the top. */
   const go = useCallback(
@@ -578,7 +582,7 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
       />
 
       <p role="status" aria-live="polite" className="toast" data-show={notice !== null || undefined}>
-        {notice}
+        {notice && say(notice, lang, 'మెనూ ఇప్పుడే మారింది.')}
       </p>
 
       <main id="main">
@@ -608,6 +612,7 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
         {activeView === 'checkout' && (
           <CheckoutView
             storeConfig={storeConfig}
+            lang={lang}
             onRecentOrdersUpdated={setRecentOrders}
             onBackToMenu={() => void handleNavigate('storefront', 'menu')}
             onOrderConfirmed={(orderNumber, trackingToken) => {
@@ -621,6 +626,7 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
           <OrderTrackingView
             initialOrderNumber={trackedOrderNumber}
             initialTrackingToken={trackedToken}
+            lang={lang}
             onBackToMenu={() => void handleNavigate('storefront', 'menu')}
           />
         )}
@@ -651,7 +657,7 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
 
       <CartDrawer storeConfig={storeConfig} lang={lang} onProceedToCheckout={() => void handleNavigate('checkout')} />
 
-      {bulkOpen && <BulkInquiryModal open onClose={() => setBulkOpen(false)} />}
+      {bulkOpen && <BulkInquiryModal open lang={lang} onClose={() => setBulkOpen(false)} />}
     </div>
   );
 }

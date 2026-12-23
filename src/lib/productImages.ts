@@ -1,10 +1,4 @@
-import { PHOTO_BY_KEY } from './counterImages';
-
-/** Stock photo for each key the kitchen console can pick. The shop shows the same pictures. */
-export const PRODUCT_IMAGE_MAP: Record<string, string> = Object.fromEntries(
-  Object.entries(PHOTO_BY_KEY).map(([key, photo]) => [key, `/bake/${photo}-640.webp`])
-);
-
+/** The stock keys the kitchen console offers for a new item. bakePhoto turns a key into the photo. */
 export const PRODUCT_IMAGE_CHOICES: Array<{ key: string; label: string }> = [
   { key: 'red_velvet_cake', label: 'Red Velvet Cool Cake' },
   { key: 'black_forest_cake', label: 'Black Forest Cool Cake' },
@@ -17,7 +11,7 @@ export const PRODUCT_IMAGE_CHOICES: Array<{ key: string; label: string }> = [
   { key: 'green_kiwi_cake', label: 'Green Apple & Kiwi Cool Cake' },
   { key: 'berry_purple_cake', label: 'Blueberry & Blackcurrant Cool Cake' },
   { key: 'plum_fruit_loaf', label: 'Plum & Tutti-Frutti Tea Loaf' },
-  { key: 'pastry_slice_choco', label: 'Chilled Cake Pastry Slices' },
+  { key: 'pastry_slice_choco', label: 'Chocolate, Red Velvet & Black Forest Pastry Slices' },
   { key: 'pastry_jam_roll', label: 'Jam Roll & Vanilla Swiss Roll' },
   { key: 'choco_doughnut_cupcake', label: 'Chocolate Doughnut & Cupcakes' },
   { key: 'indian_hot_puffs', label: 'Hot Veg & Paneer Oven Puffs' },
@@ -35,10 +29,3 @@ export const PRODUCT_IMAGE_CHOICES: Array<{ key: string; label: string }> = [
   { key: 'gottalu_snacks', label: 'Finger Papad (Gottalu), Wheels & Samosa Chips' },
   { key: 'crispy_bakery_snacks', label: 'Onion & Bat Crispy Snacks' },
 ];
-
-export function resolveProductImage(imageUrlOrKey: string): string {
-  if (PRODUCT_IMAGE_MAP[imageUrlOrKey]) {
-    return PRODUCT_IMAGE_MAP[imageUrlOrKey];
-  }
-  return imageUrlOrKey;
-}

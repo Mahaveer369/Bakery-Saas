@@ -5,8 +5,9 @@ import { HeroSlider } from './HeroSlider';
 import { type BakeHandlers, ProductCard } from './ProductCard';
 import { RateCard } from './RateCard';
 import { clockHour, displayName, type Lang, lowestPrice, searchProducts } from '../lib/display';
-import { CATEGORY_META, CATEGORY_ORDER, formatINR, lastSameDayOrderHour, SHOP_INFO } from '../lib/pricing';
+import { CATEGORY_META, CATEGORY_ORDER, formatINR, lastSameDayOrderHour } from '../lib/pricing';
 import { getCategoryPath } from '../lib/seoSchema';
+import { PAUSED, say, shopInfo } from '../lib/telugu';
 import type { Product, ProductCategory, RecentOrderSummary, StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
 
@@ -134,7 +135,7 @@ export function StorefrontView({
 
   const paused = !storeConfig.isOpen && (
     <p role="status" className="wrap paused">
-      <span className="alert">{storeConfig.closedMessage}</span>
+      <span className="alert">{say(storeConfig.closedMessage, lang, PAUSED)}</span>
     </p>
   );
   const rail = (
@@ -185,14 +186,14 @@ export function StorefrontView({
       <div className="page wrap" id="menu">
         <h1 className="page-title" role="status">
           {found.length > 0
-            ? t(`${found.length} ${found.length === 1 ? 'bake' : 'bakes'} for “${q}”`, `“${q}” కోసం ${found.length} దొరికాయి`)
+            ? t(`${found.length} ${found.length === 1 ? 'bake' : 'bakes'} for “${q}”`, `“${q}” కోసం ${found.length === 1 ? 'ఒకటి దొరికింది' : `${found.length} దొరికాయి`}`)
             : t(`Nothing called “${q}” today`, `“${q}” ఈరోజు లేదు`)}
         </h1>
         {found.length > 0 ? (
           <div className="tiles">{tiles(found, { eager: 6, heading: 'h2' })}</div>
         ) : (
           <div className="page-tools">
-            {['Chocolate', 'Eggless', 'Puff', 'Osmania'].map((word) => (
+            {[t('Chocolate', 'చాక్లెట్'), t('Eggless', 'ఎగ్‌లెస్'), t('Puff', 'పఫ్'), t('Osmania', 'ఉస్మానియా')].map((word) => (
               <button key={word} type="button" className="soft" onClick={() => onQueryChange(word)}>
                 {word}
               </button>
@@ -272,7 +273,7 @@ export function StorefrontView({
         ) : (
           <div className="tiles">{tiles(sorted, { eager: 4, heading: 'h2' })}</div>
         )}
-        <p className="quiet disclaimer">{SHOP_INFO.imageDisclaimer}</p>
+        <p className="quiet disclaimer">{shopInfo(lang).imageDisclaimer}</p>
       </div>
     );
   }
@@ -317,7 +318,7 @@ export function StorefrontView({
           <ul>
             {recentOrders.slice(0, 4).map((order) => (
               <li key={order.orderNumber}>
-                <p className="again-items">{order.items.map((i) => `${i.quantity} × ${displayName(i.productName)}`).join(', ')}</p>
+                <p className="again-items">{order.items.map((i) => `${i.quantity} × ${displayName(i.productName, lang)}`).join(', ')}</p>
                 <p className="quiet nums">
                   {order.orderNumber}, {formatINR(order.totalPaise)}
                 </p>
@@ -339,7 +340,7 @@ export function StorefrontView({
         {shelf(
           'cool',
           t('Cut the cake tonight', 'ఈ రాత్రికే కేక్ కట్ చేద్దాం'),
-          t(`Order by ${clockHour(lastSameDayOrderHour(lead))} and it is ready this evening.`, `${clockHour(lastSameDayOrderHour(lead))} లోపు ఆర్డర్ చేస్తే సాయంత్రానికి రెడీ.`),
+          t(`Order by ${clockHour(lastSameDayOrderHour(lead))} and it is ready this evening.`, `${clockHour(lastSameDayOrderHour(lead), lang)} లోపు ఆర్డర్ చేస్తే సాయంత్రానికి రెడీ.`),
           seeAll('cool_cakes', `See all ${cool.length} cool cakes`, `అన్ని ${cool.length} కూల్ కేక్స్`),
           <div className="tiles">
             {tiles(pick(cool, ['black-forest-cool-cake', 'red-velvet-cool-cake', 'chocolate-eggless-cool-cake', 'blueberry-cool-cake', 'mango-cool-cake', 'vanilla-cool-cake', 'strawberry-cool-cake', 'butterscotch-eggless-cool-cake'], 8))}
@@ -379,7 +380,7 @@ export function StorefrontView({
                     <strong className="nums">{t(`${amount} off`, `${amount} తగ్గింపు`)}</strong>
                     <span className="nums">
                       {t(`on orders of ${formatINR(promo.minSubtotalPaise)} or more`, `${formatINR(promo.minSubtotalPaise)} పైన ఆర్డర్లకు`)}
-                      {promo.maxDiscountPaise ? t(`, up to ${formatINR(promo.maxDiscountPaise)}`, `, గరిష్ఠంగా ${formatINR(promo.maxDiscountPaise)}`) : ''}
+                      {promo.maxDiscountPaise ? t(`, up to ${formatINR(promo.maxDiscountPaise)}`, `, ${formatINR(promo.maxDiscountPaise)} వరకు`) : ''}
                     </span>
                   </p>
                   <button type="button" className="soft" aria-pressed={on} onClick={() => setPromoCode(on ? '' : promo.code)}>

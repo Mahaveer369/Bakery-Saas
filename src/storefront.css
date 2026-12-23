@@ -293,13 +293,13 @@
     height: 100%;
     padding: calc(var(--bar) + var(--bar-top)) 0 52px;
   }
-  .hero-title { position: relative; z-index: 1; width: max-content; max-width: 32vw; text-align: left; }
-  .shop .hero h1 { max-width: 4.7em; font-size: min(6.4vw, 11.6svh, 6.25rem); line-height: .9; }
+  .hero-title { position: relative; z-index: 1; width: max-content; max-width: 32cqw; text-align: left; }
+  .shop .hero h1 { max-width: 4.7em; font-size: min(6.4cqw, 11.6svh, 6.25rem); line-height: .9; }
   .hero .lead { margin-top: 18px; }
   .cake {
     order: 0;
     align-self: center;
-    width: min(45vw, 100svh - 72px - var(--bar) - var(--bar-top) - 60px, 700px);
+    width: min(45cqw, 100svh - 72px - var(--bar) - var(--bar-top) - 60px, 700px);
     margin-bottom: -28px;
   }
   .hero-order { justify-self: end; width: min(100%, 296px); }
@@ -310,7 +310,7 @@
   .shop .hero-buy { min-height: 64px; font-size: 1.3125rem; }
 }
 .shop:lang(te) .hero h1 { max-width: none; font-size: clamp(1.75rem, 8vw, 4rem); line-height: 1.2; letter-spacing: -.01em; }
-@media (min-width: 64rem) { .shop:lang(te) .hero h1 { font-size: 4.2vw; } }
+@media (min-width: 64rem) { .shop:lang(te) .hero h1 { font-size: 4.2cqw; } }
 
 /* ------------------------------------------------------------ Categories */
 .cats { padding-top: clamp(var(--space-ml), 2.6vw, 40px); }
@@ -368,21 +368,20 @@
 .tile-size { min-width: 0; color: var(--color-muted); font-size: .9375rem; }
 .tile-line .mark { margin-left: auto; }
 .tile-add { position: absolute; right: 8px; bottom: 8px; z-index: 1; }
-.shop .tile-plus {
-  min-width: 74px;
-  height: 44px;
-  border-radius: var(--radius-pill);
-  background: var(--color-cream);
-  font-weight: 750;
-  text-align: center;
-  box-shadow: 0 6px 18px -8px var(--color-shade);
-  transition: transform var(--dur-press) var(--ease-soft), background-color var(--dur-ui) var(--ease-soft);
-}
-.shop .tile-plus:active { transform: scale(.93); }
+/* Add: a strawberry on a paper doily. It turns to meet you, and gives when pressed. */
+.shop .add { --add: 56px; display: block; width: var(--add); height: var(--add); border-radius: 50%; box-shadow: 0 7px 16px -7px rgb(60 6 28 / .55); transition: transform var(--dur-press) var(--ease-soft); }
+.shop .add:active { transform: scale(.88); }
+.shop .add-mark { width: 100%; height: 100%; }
+.add-mark > * { transform-origin: 28px 28px; transition: transform 420ms var(--ease-whip), fill var(--dur-ui) var(--ease-soft); }
+.add-doily { fill: var(--color-cream); }
+.add-berry { fill: var(--color-strawberry); }
+.add-sign { fill: none; stroke: var(--color-cream); stroke-width: 3.8; stroke-linecap: round; }
 .tile-gone { position: absolute; inset: auto 8px 8px; padding: 9px 14px; border-radius: var(--radius-pill); background: var(--color-cream); font-weight: 650; text-align: center; }
 .tile[data-out] img { opacity: .5; }
 @media (hover: hover) and (pointer: fine) {
-  .shop .tile:hover .tile-plus { background: var(--color-petal); }
+  :is(.tile, .ratecard tr):hover .add-doily { transform: rotate(30deg); }
+  .add:hover .add-berry { transform: scale(1.09); fill: var(--color-pressed); }
+  .add:hover .add-sign { transform: rotate(90deg); }
 }
 
 .step {
@@ -398,7 +397,9 @@
 .shop .step button { display: grid; place-items: center; height: 100%; border-radius: var(--radius-pill); transition: transform var(--dur-press) var(--ease-soft); }
 .shop .step button:active:not(:disabled) { transform: scale(.86); }
 .shop .step button:disabled { color: color-mix(in srgb, currentColor 45%, transparent); background: none; }
-.step.tile-add { height: 44px; grid-template-columns: 40px minmax(20px, auto) 40px; background: var(--color-strawberry); color: var(--color-cream); font-size: 1.1875rem; animation: pop 260ms var(--ease-soft); }
+/* The "+" stretches into this, and its own "+" stays under the same finger. */
+.step.tile-add { --add: 56px; height: calc(var(--add) - 6px); margin: 3px; grid-template-columns: calc(var(--add) - 10px) minmax(20px, auto) calc(var(--add) - 6px); background: var(--color-strawberry); color: var(--color-cream); font-size: 1.1875rem; box-shadow: 0 0 0 3px var(--color-cream), 0 9px 18px -6px rgb(60 6 28 / .55); animation: stretch 320ms var(--ease-soft); }
+@keyframes stretch { from { clip-path: inset(-3px -3px -3px calc(100% - var(--add) + 3px) round 99px); } to { clip-path: inset(-3px round 99px); } }
 
 @media (max-width: 39.99rem) { .cool .tiles > :nth-child(n + 7) { display: none; } }
 
@@ -412,9 +413,9 @@
   .tiles.small .tile-size { display: none; }
   .tiles.small .tile-pic { border-radius: 18px; }
   .shop .tiles.small .tile-name { font-size: 1rem; }
-  .shop .tiles.small .tile-plus { min-width: 62px; }
-  .tiles.small .tile-add { right: 6px; bottom: 6px; }
-  .tiles.small .step.tile-add { left: 6px; grid-template-columns: 1fr auto 1fr; }
+  .shop .tile-add { --add: 50px; }
+  .shop .tiles.small .tile-add { --add: 46px; right: 4px; bottom: 4px; }
+  .tiles.small .step.tile-add { left: 4px; grid-template-columns: 1fr auto 1fr; }
 }
 
 /* Treats are round, like the sweet jars at the counter. */
@@ -423,10 +424,10 @@
 .tiles.round .tile { scroll-snap-align: start; text-align: center; padding-block: 6px max(6px, var(--row)); }
 .tiles.round .tile-pic { border-radius: 50%; overflow: visible; background: none; }
 .shop .tiles.round .tile-pic img { border-radius: 50%; }
-.tiles.round .tile-add { right: 50%; bottom: -8px; transform: translateX(50%); }
-.shop .tiles.round .tile-plus:active { transform: translateX(50%) scale(.93); }
-.tiles.round .step.tile-add { animation: none; }
-.tiles.round .tile-pic { margin-bottom: var(--space-ml); }
+.tiles.round .tile-add { right: 50%; bottom: -14px; translate: 50%; }
+.tiles.round .step.tile-add { animation-name: open; }
+@keyframes open { from { clip-path: inset(-3px calc(50% - var(--add) / 2) round 99px); } to { clip-path: inset(-3px round 99px); } }
+.tiles.round .tile-pic { margin-bottom: 26px; }
 .shop .tiles.round .tile-name button { text-align: center; }
 .tiles.round .tile-line { justify-content: center; }
 .tiles.round .tile-line .mark { margin-left: 0; }
@@ -512,7 +513,8 @@
 .ratecard td:first-child .quiet { display: flex; align-items: center; gap: var(--space-xs); font-size: .9375rem; }
 .shop .ratecard td:first-child button { min-height: 28px; font-weight: 650; }
 .ratecard td.nums { padding-inline: var(--space-md); font-weight: 750; text-align: right; }
-.shop .ratecard .soft { min-width: 84px; min-height: 44px; padding-inline: 18px; }
+.shop .ratecard .add { --add: 48px; box-shadow: none; }
+.ratecard .add-doily { fill: var(--color-petal); }
 
 /* ------------------------------------------------------------ Big orders */
 .crowd {
@@ -617,7 +619,7 @@
 .sheet-foot.stack .link { justify-content: center; }
 
 .product .sheet-scroll { padding: 0; }
-.shop .product-pic img { width: 100%; height: auto; max-height: 44dvh; aspect-ratio: 4 / 3; object-fit: cover; background: var(--color-petal); }
+.shop .product-pic img { width: 100%; height: auto; max-height: 48dvh; aspect-ratio: 1; object-fit: cover; background: var(--color-petal); }
 .product-text { display: grid; gap: var(--space-md); padding: var(--space-ml) 22px 26px; }
 .shop .product-text { margin-top: 0; }
 .shop .product-text h2 { font-size: clamp(1.75rem, 1.4rem + 1.6vw, 2.5rem); }
@@ -642,7 +644,7 @@
 @media (min-width: 48rem) {
   .shop .sheet.product, .shop .sheet.small {
     inset: 0;
-    width: min(100% - 48px, 940px);
+    width: min(100% - 48px, 1120px);
     height: fit-content;
     max-height: min(88dvh, 680px);
     margin: auto;
@@ -653,10 +655,10 @@
   .shop .sheet.small { width: min(100% - 48px, 600px); max-height: min(90dvh, 820px); }
   .shop :is(.sheet.product, .sheet.small)[open] { transform: none; opacity: 1; }
   @starting-style { .shop :is(.sheet.product, .sheet.small)[open] { transform: translateY(28px); opacity: 0; } }
-  .shop .sheet.product[open] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: min(88dvh, 640px); }
+  .shop .sheet.product[open] { --tall: min(88dvh, 640px); display: grid; grid-template-columns: min(var(--tall), 50%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: var(--tall); }
   .product .sheet-scroll { display: contents; }
-  .product-pic { grid-column: 1; grid-row: 1 / span 2; min-height: 0; }
-  .shop .product-pic img { height: 100%; max-height: none; aspect-ratio: auto; }
+  .product-pic { display: grid; align-items: center; grid-column: 1; grid-row: 1 / span 2; min-height: 0; background: var(--color-petal); }
+  .shop .product-pic img { max-height: none; }
   .product-text { grid-column: 2; grid-row: 1; align-content: start; overflow-y: auto; padding: var(--space-xl) var(--space-xl) var(--space-lg); }
   .shop .product-text h2 { padding-right: var(--space-2xl); }
   .product .sheet-foot { grid-column: 2; grid-row: 2; padding: 14px var(--space-ml) var(--space-ml); }
@@ -664,6 +666,8 @@
   .shop .sheet.side[open] { transform: none; }
   @starting-style { .shop .sheet.side[open] { transform: translateX(100%); } }
 }
+/* The photo is square, as wide as the sheet is tall, so it is never cropped or blown up. */
+@media (min-width: 64rem) { .shop .sheet.product[open] { grid-template-columns: min(var(--tall), 58%) minmax(0, 1fr); } }
 
 /* ------------------------------------------------------------------- Bag */
 .lines { display: grid; }

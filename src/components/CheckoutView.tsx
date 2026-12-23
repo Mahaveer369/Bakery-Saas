@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
-import { displayName, sizeLabel } from '../lib/display';
+import { clockHour, displayName, type Lang, sizeLabel } from '../lib/display';
+import { MAX } from '../lib/inputRules';
 import { festiveSlot } from '../lib/occasions';
 import {
   calculateOrderPricing,
@@ -13,7 +14,8 @@ import {
 } from '../lib/pricing';
 import { loadRazorpay, type RazorpayResult } from '../lib/razorpayCheckout';
 import { saveRecentOrder } from '../lib/recentOrders';
-import type { PaymentMethod, RecentOrderSummary, StoreConfig } from '../lib/types';
+import { AREAS, formWords, PAUSED, say, shopInfo } from '../lib/telugu';
+import type { DeliverySlotOption, PaymentMethod, RecentOrderSummary, StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
 import { useSheet } from './openSheet';
 
@@ -34,8 +36,12 @@ interface CheckoutViewProps {
   onOrderConfirmed: (orderNumber: string, trackingToken: string) => void;
   storeConfig?: StoreConfig;
   onRecentOrdersUpdated?: (orders: RecentOrderSummary[]) => void;
+  lang: Lang;
+  /** Set by the tests, to draw the form with an error on it. */
+  initialError?: string;
 }
 
+// Errors are kept in English, as the server sends them, and put into the customer's language while drawing.
 const NOT_PAID = 'The payment was not finished. Your bag is still here, so you can try again.';
 
 const postJson = (url: string, body: unknown) =>
@@ -46,7 +52,11 @@ export function CheckoutView({
   onOrderConfirmed,
   storeConfig = DEFAULT_STORE_CONFIG,
   onRecentOrdersUpdated,
+  lang,
+  initialError,
 }: CheckoutViewProps) {
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const shop = shopInfo(lang);
   const { items, fulfillmentType, promoCode, pinCode, setFulfillmentType, setPinCode, clearCart } = useCartStore();
   const pickup = fulfillmentType === 'PICKUP';
 
@@ -68,7 +78,7 @@ export function CheckoutView({
 
   const [payAtPickup, setPayAtPickup] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(initialError ?? null);
   const [testPayment, setTestPayment] = useState<CreatedOrderSession | null>(null);
   // Folded on phones, so the form comes first; open beside the form on wide screens.
   const [summaryOpen, setSummaryOpen] = useState(() => window.matchMedia('(min-width: 64rem)').matches);
@@ -117,10 +127,10 @@ export function CheckoutView({
   if (items.length === 0 && !testPayment) {
     return (
       <div className="page wrap state">
-        <h1 className="page-title">Your bag is empty</h1>
-        <p className="lead">Pick a cake, a puff or a packet of biscuits first.</p>
+        <h1 className="page-title">{t('Your bag is empty', 'మీ బ్యాగ్ ఖాళీగా ఉంది')}</h1>
+        <p className="lead">{t('Pick a cake, a puff or a packet of biscuits first.', 'ముందు ఒక కేక్, పఫ్ లేదా బిస్కెట్ ప్యాకెట్ ఎంచుకోండి.')}</p>
         <button type="button" className="buy" onClick={onBackToMenu}>
-          See the menu
+          {t('See the menu', 'మెనూ చూడండి')}
         </button>
       </div>
     );
@@ -185,8 +195,9 @@ export function CheckoutView({
         key: session.keyId,
         amount: session.amountPaise,
         currency: session.currency,
-        name: SHOP_INFO.name,
-        description: `Order ${session.orderNumber}`,
+        name: shop.name,
+        description: t(`Order ${session.orderNumber}`, session.orderNumber),
+        ...(lang === 'te' && { config: { display: { language: 'tel' } } }),
         order_id: session.razorpayOrderId,
         prefill: { name: customerName, email: customerEmail, contact: customerPhone },
         theme: { color: '#D44A74' },
@@ -209,12 +220,27 @@ export function CheckoutView({
   };
 
   const buttonText = !storeConfig.isOpen
-    ? 'Ordering is paused'
+    ? t('Ordering is paused', 'ఆర్డర్లు ఆపాం')
     : submitting
-      ? 'Placing your order'
+      ? t('Placing your order', 'ఆర్డర్ పెడుతున్నాం')
       : payMethod === 'PAY_AT_PICKUP'
-        ? `Place order, pay ${total} at pickup`
-        : `Pay ${total}`;
+        ? t(`Place order, pay ${total} at pickup`, `ఆర్డర్ పెట్టండి, పికప్ అప్పుడు ${total}`)
+        : t(`Pay ${total}`, `${total} పే చేయండి`);
+
+  /** A day on its button. The English label stays the key, so both languages group the slots the same way. */
+  const dayText = (day: string) => {
+    const slot = slots.find((s) => s.dayLabel === day);
+    if (lang === 'en' || !slot) return day;
+    if (day === 'Today') return 'ఈరోజు';
+    if (day === 'Tomorrow') return 'రేపు';
+    return new Date(slot.iso).toLocaleDateString('te-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+  /** "10 AM to 12 PM", or "ఉదయం 10 నుంచి 12". */
+  const hoursText = ({ iso, windowLabel }: DeliverySlotOption) =>
+    t(
+      windowLabel.replace(/:00/g, '').replace(' – ', ' to '),
+      `${clockHour(new Date(iso).getHours(), lang)} నుంచి ${parseInt(windowLabel.split(' – ')[1], 10)}`
+    );
 
   const summary = (
     <>
@@ -223,13 +249,13 @@ export function CheckoutView({
           <li key={item.key}>
             <div>
               <h3>
-                {item.quantity} × {displayName(item.productName)}
+                {item.quantity} × {displayName(item.productName, lang)}
               </h3>
               <p className="quiet">
-                {sizeLabel(item.variantLabel)}
-                {item.isEggless ? ', eggless' : ''}
+                {sizeLabel(item.variantLabel, lang)}
+                {item.isEggless ? t(', eggless', ', ఎగ్‌లెస్') : ''}
               </p>
-              {item.customMessage && <p className="line-words">Written on top: “{item.customMessage}”</p>}
+              {item.customMessage && <p className="line-words">{t('Written on top:', 'పైన రాసేది:')} “{item.customMessage}”</p>}
             </div>
             <strong className="nums">{formatINR(item.unitPricePaise * item.quantity)}</strong>
           </li>
@@ -237,7 +263,7 @@ export function CheckoutView({
       </ul>
       <dl className="sums">
         <div>
-          <dt>Bakes</dt>
+          <dt>{t('Bakes', 'ఐటమ్స్')}</dt>
           <dd className="nums">{formatINR(pricing.subtotalPaise)}</dd>
         </div>
         {pricing.discountPaise > 0 && (
@@ -247,11 +273,11 @@ export function CheckoutView({
           </div>
         )}
         <div>
-          <dt>{pickup ? 'Pickup' : 'Delivery'}</dt>
-          <dd className="nums">{pricing.deliveryFeePaise === 0 ? 'Free' : formatINR(pricing.deliveryFeePaise)}</dd>
+          <dt>{pickup ? t('Pickup', 'పికప్') : t('Delivery', 'డెలివరీ')}</dt>
+          <dd className="nums">{pricing.deliveryFeePaise === 0 ? t('Free', 'ఉచితం') : formatINR(pricing.deliveryFeePaise)}</dd>
         </div>
         <div className="sums-total">
-          <dt>To pay</dt>
+          <dt>{t('To pay', 'మొత్తం')}</dt>
           <dd className="nums">{total}</dd>
         </div>
       </dl>
@@ -262,39 +288,43 @@ export function CheckoutView({
     <div className="page wrap checkout">
       <button type="button" className="link" onClick={onBackToMenu}>
         <ArrowLeft size={18} aria-hidden="true" />
-        Back to the menu
+        {t('Back to the menu', 'మెనూకి వెళ్లండి')}
       </button>
-      <h1 className="page-title">Nearly yours</h1>
+      <h1 className="page-title">{t('Nearly yours', 'ఇంకొక్క అడుగే')}</h1>
 
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} {...formWords(lang)}>
         <section aria-labelledby="co-how">
-          <h2 id="co-how">Delivery or pickup?</h2>
+          <h2 id="co-how">{t('Delivery or pickup?', 'డెలివరీనా, పికప్పా?')}</h2>
           <div className="choice" role="group" aria-labelledby="co-how">
             <button type="button" aria-pressed={!pickup} onClick={() => setFulfillmentType('DELIVERY')}>
-              Bring it to me
+              {t('Bring it to me', 'ఇంటికి పంపండి')}
             </button>
             <button type="button" aria-pressed={pickup} onClick={() => setFulfillmentType('PICKUP')}>
-              I’ll pick it up
+              {t('I’ll pick it up', 'నేనే వచ్చి తీసుకుంటా')}
             </button>
           </div>
           {pickup ? (
             <p>
-              Collect it from {SHOP_INFO.name}, {SHOP_INFO.fullAddress}. Pickup is free.
+              {t(
+                `Collect it from ${shop.name}, ${shop.fullAddress}. Pickup is free.`,
+                `${shop.name}, ${shop.fullAddress}. ఇక్కడికి వచ్చి తీసుకోండి, పికప్ ఉచితం.`
+              )}
             </p>
           ) : (
             <div className="fields">
               <div className="field wide">
-                <label htmlFor="checkout-address">Door number, street and colony</label>
+                <label htmlFor="checkout-address">{t('Door number, street and colony', 'డోర్ నంబర్, వీధి, కాలనీ')}</label>
                 <input
                   id="checkout-address"
                   autoComplete="street-address"
                   required
+                  maxLength={MAX.address}
                   value={addressLine1}
                   onChange={(event) => setAddressLine1(event.target.value)}
                 />
               </div>
               <div className="field">
-                <label htmlFor="checkout-pin">PIN code</label>
+                <label htmlFor="checkout-pin">{t('PIN code', 'పిన్ కోడ్')}</label>
                 <input
                   id="checkout-pin"
                   className="nums"
@@ -309,19 +339,19 @@ export function CheckoutView({
                 />
               </div>
               <div className="field">
-                <label htmlFor="checkout-landmark">Landmark, if it helps</label>
-                <input id="checkout-landmark" value={landmark} onChange={(event) => setLandmark(event.target.value)} />
+                <label htmlFor="checkout-landmark">{t('Landmark, if it helps', 'ల్యాండ్‌మార్క్, ఉంటే')}</label>
+                <input id="checkout-landmark" maxLength={MAX.landmark} value={landmark} onChange={(event) => setLandmark(event.target.value)} />
               </div>
               <p id="checkout-pin-note" role="status" className={pinStatus && !pinStatus.serviceable ? 'note-bad wide' : 'wide quiet'}>
-                {pinStatus ? (pinStatus.serviceable ? `Yes, we deliver to ${pinStatus.area}.` : pinStatus.message) : ''}
+                {pinStatus ? (pinStatus.serviceable ? t(`Yes, we deliver to ${pinStatus.area}.`, `ఈ ఏరియాకి డెలివరీ ఉంది: ${AREAS[pinCode]}.`) : say(pinStatus.message, lang)) : ''}
               </p>
             </div>
           )}
         </section>
 
         <section aria-labelledby="co-when">
-          <h2 id="co-when">When do you want it?</h2>
-          <div className="chips days" role="group" aria-label="Day" ref={dayRow}>
+          <h2 id="co-when">{t('When do you want it?', 'ఎప్పుడు కావాలి?')}</h2>
+          <div className="chips days" role="group" aria-label={t('Day', 'రోజు')} ref={dayRow}>
             {days.map((day) => (
               <button
                 key={day}
@@ -329,30 +359,30 @@ export function CheckoutView({
                 aria-pressed={day === selectedDay}
                 onClick={() => setSelectedSlot(slots.find((s) => s.dayLabel === day)?.iso ?? selectedSlot)}
               >
-                {day}
+                {dayText(day)}
               </button>
             ))}
           </div>
-          <div className="chips times" role="group" aria-label="Time">
+          <div className="chips times" role="group" aria-label={t('Time', 'టైమ్')}>
             {slots
               .filter((s) => s.dayLabel === selectedDay)
               .map((slot) => (
                 <button key={slot.iso} type="button" className="nums" aria-pressed={slot.iso === selectedSlot} onClick={() => setSelectedSlot(slot.iso)}>
-                  {slot.windowLabel.replace(/:00/g, '').replace(' – ', ' to ')}
+                  {hoursText(slot)}
                 </button>
               ))}
           </div>
         </section>
 
         <section aria-labelledby="co-who">
-          <h2 id="co-who">Who is it from?</h2>
+          <h2 id="co-who">{t('Who is it from?', 'ఆర్డర్ ఎవరి పేరు మీద?')}</h2>
           <div className="fields">
             <div className="field wide">
-              <label htmlFor="checkout-name">Your name</label>
-              <input id="checkout-name" autoComplete="name" required value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
+              <label htmlFor="checkout-name">{t('Your name', 'మీ పేరు')}</label>
+              <input id="checkout-name" autoComplete="name" required maxLength={MAX.name} value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
             </div>
             <div className="field">
-              <label htmlFor="checkout-phone">Mobile number</label>
+              <label htmlFor="checkout-phone">{t('Mobile number', 'మొబైల్ నంబర్')}</label>
               <input
                 id="checkout-phone"
                 className="nums"
@@ -360,31 +390,33 @@ export function CheckoutView({
                 inputMode="tel"
                 autoComplete="tel"
                 required
+                maxLength={MAX.phone}
                 value={customerPhone}
                 onChange={(event) => setCustomerPhone(event.target.value)}
               />
             </div>
             <div className="field">
-              <label htmlFor="checkout-email">Email</label>
+              <label htmlFor="checkout-email">{t('Email', 'ఈమెయిల్')}</label>
               <input
                 id="checkout-email"
                 type="email"
                 autoComplete="email"
                 required
+                maxLength={MAX.email}
                 value={customerEmail}
                 onChange={(event) => setCustomerEmail(event.target.value)}
               />
             </div>
-            <p className="quiet wide">No account needed. You can look up the order later with either of these.</p>
+            <p className="quiet wide">{t('No account needed. You can look up the order later with either of these.', 'అకౌంట్ అక్కర్లేదు. తర్వాత ఈ నంబర్‌తో గానీ ఈమెయిల్‌తో గానీ ఆర్డర్ చూసుకోవచ్చు.')}</p>
           </div>
         </section>
 
         <section aria-labelledby="co-pay">
-          <h2 id="co-pay">How will you pay?</h2>
+          <h2 id="co-pay">{t('How will you pay?', 'ఎలా పే చేస్తారు?')}</h2>
           <div className="pays" role="group" aria-labelledby="co-pay">
             <button type="button" aria-pressed={payMethod === 'ONLINE'} onClick={() => setPayAtPickup(false)}>
-              <strong>Pay online now</strong>
-              <span>UPI, card or netbanking through Razorpay</span>
+              <strong>{t('Pay online now', 'ఇప్పుడే ఆన్‌లైన్‌లో')}</strong>
+              <span>{t('UPI, card or netbanking through Razorpay', 'యూపీఐ, కార్డ్, నెట్ బ్యాంకింగ్, రేజర్‌పే ద్వారా')}</span>
             </button>
             <button
               type="button"
@@ -394,8 +426,8 @@ export function CheckoutView({
                 setPayAtPickup(true);
               }}
             >
-              <strong>Pay at pickup</strong>
-              <span>{pickup ? 'Cash or UPI at the counter' : 'Changes this order to pickup'}</span>
+              <strong>{t('Pay at pickup', 'పికప్ అప్పుడు ఇస్తా')}</strong>
+              <span>{pickup ? t('Cash or UPI at the counter', 'కౌంటర్‌లో క్యాష్ లేదా యూపీఐ') : t('Changes this order to pickup', 'ఈ ఆర్డర్ పికప్‌కి మారుతుంది')}</span>
             </button>
           </div>
         </section>
@@ -403,7 +435,7 @@ export function CheckoutView({
         <div className="checkout-go">
           {(formError || !storeConfig.isOpen) && (
             <p role="alert" className="alert">
-              {formError ?? storeConfig.closedMessage}
+              {say(formError ?? storeConfig.closedMessage, lang, storeConfig.isOpen ? undefined : PAUSED)}
             </p>
           )}
           <button type="submit" className="buy" disabled={submitting || !storeConfig.isOpen}>
@@ -412,12 +444,12 @@ export function CheckoutView({
         </div>
       </form>
 
-      <aside aria-label="Your order">
+      <aside aria-label={t('Your order', 'మీ ఆర్డర్')}>
         <details open={summaryOpen} onToggle={(event) => setSummaryOpen(event.currentTarget.open)}>
           <summary>
-            <h2>Your order</h2>
+            <h2>{t('Your order', 'మీ ఆర్డర్')}</h2>
             <span className="nums">
-              {itemCount} {itemCount === 1 ? 'item' : 'items'}, {total}
+              {itemCount} {itemCount === 1 ? t('item', 'ఐటమ్') : t('items', 'ఐటమ్స్')}, {total}
             </span>
           </summary>
           {summary}
@@ -426,6 +458,7 @@ export function CheckoutView({
 
       <TestPayment
         session={testPayment}
+        lang={lang}
         onClose={() => {
           setTestPayment(null);
           setFormError(NOT_PAID);
@@ -439,13 +472,16 @@ export function CheckoutView({
 /** Stands in for Razorpay while no live keys are set. A live order never reaches this. */
 function TestPayment({
   session,
+  lang,
   onClose,
   onPaid,
 }: {
   session: CreatedOrderSession | null;
+  lang: Lang;
   onClose: () => void;
   onPaid: (session: CreatedOrderSession) => void;
 }) {
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sheet = useSheet(session !== null, () => !busy && onClose());
@@ -480,28 +516,28 @@ function TestPayment({
 
   return (
     <dialog {...sheet} className="sheet small" aria-labelledby="test-pay-title">
-      <button type="button" className="sheet-close" aria-label="Close" disabled={busy} onClick={onClose}>
+      <button type="button" className="sheet-close" aria-label={t('Close', 'మూసేయండి')} disabled={busy} onClick={onClose}>
         <X size={22} aria-hidden="true" />
       </button>
       <h2 id="test-pay-title" className="sheet-title">
-        Test payment
+        {t('Test payment', 'టెస్ట్ పేమెంట్')}
       </h2>
       <div className="sheet-scroll">
         <p>
-          Order <span className="nums">{session?.orderNumber}</span>. No live payment keys are set, so no money moves.
+          {t('Order', 'ఆర్డర్')} <span className="nums">{session?.orderNumber}</span>. {t('No live payment keys are set, so no money moves.', 'ఇది టెస్ట్ మాత్రమే, డబ్బులు కట్ అవ్వవు.')}
         </p>
         {error && (
           <p role="alert" className="alert">
-            {error}
+            {say(error, lang)}
           </p>
         )}
       </div>
       <div className="sheet-foot stack">
         <button type="button" className="buy" disabled={busy} onClick={() => void settle('paid')}>
-          {busy ? 'Confirming' : `Pay ${formatINR(session?.amountPaise ?? 0)}`}
+          {busy ? t('Confirming', 'కన్ఫర్మ్ చేస్తున్నాం') : t(`Pay ${formatINR(session?.amountPaise ?? 0)}`, `${formatINR(session?.amountPaise ?? 0)} పే చేయండి`)}
         </button>
         <button type="button" className="soft" disabled={busy} onClick={() => void settle('failed')}>
-          Try a declined payment
+          {t('Try a declined payment', 'ఫెయిల్ అయిన పేమెంట్ చూడండి')}
         </button>
       </div>
     </dialog>

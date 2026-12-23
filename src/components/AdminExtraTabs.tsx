@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MessageCircle, Plus, Save, ShieldAlert, Trash2 } from 'lucide-react';
+import { MAX, RANGE } from '../lib/inputRules';
 import { buildWhatsAppUrl, formatINR } from '../lib/pricing';
 import type {
   AdminAuditLogEntry,
@@ -51,7 +52,7 @@ export function AdminStoreSettingsTab({
     const minSubPaise = Math.max(0, Math.round((Number(newMinRupees) || 0) * 100));
     if (!code || !Number.isFinite(numericValue) || numericValue <= 0) return;
 
-    const valueStored = newType === 'PERCENT' ? Math.min(90, Math.round(numericValue)) : Math.round(numericValue * 100);
+    const valueStored = newType === 'PERCENT' ? Math.min(RANGE.promoPercent.max, Math.round(numericValue)) : Math.round(numericValue * 100);
     const maxDiscPaise =
       newType === 'PERCENT' && Number(newMaxDiscountRupees) > 0
         ? Math.round(Number(newMaxDiscountRupees) * 100)
@@ -120,7 +121,7 @@ export function AdminStoreSettingsTab({
           <input
             id="store-closed-msg"
             type="text"
-            maxLength={220}
+            maxLength={MAX.closedMessage}
             value={closedMessage}
             onChange={(e) => setClosedMessage(e.target.value)}
             className="mt-1 h-10 w-full rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-sm text-[#2C1E1A]"
@@ -141,8 +142,7 @@ export function AdminStoreSettingsTab({
             <input
               id="cfg-delivery-fee"
               type="number"
-              min={0}
-              max={500}
+              {...RANGE.deliveryFeeRupees}
               value={deliveryFeeRupees}
               onChange={(e) => setDeliveryFeeRupees(e.target.value)}
               className="mt-1 h-10 w-full rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-sm tabular-nums"
@@ -155,8 +155,7 @@ export function AdminStoreSettingsTab({
             <input
               id="cfg-free-threshold"
               type="number"
-              min={0}
-              max={50000}
+              {...RANGE.freeDeliveryRupees}
               value={freeThresholdRupees}
               onChange={(e) => setFreeThresholdRupees(e.target.value)}
               className="mt-1 h-10 w-full rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-sm tabular-nums"
@@ -216,6 +215,8 @@ export function AdminStoreSettingsTab({
         <div className="mt-5 grid grid-cols-1 gap-3 border-t border-[#2C1E1A]/10 pt-4 sm:grid-cols-6">
           <input
             type="text"
+            maxLength={MAX.promo}
+            autoComplete="off"
             placeholder="Code (e.g. FEST15)"
             value={newCode}
             onChange={(e) => setNewCode(e.target.value.toUpperCase())}
@@ -231,7 +232,7 @@ export function AdminStoreSettingsTab({
           </select>
           <input
             type="number"
-            min={1}
+            {...(newType === 'PERCENT' ? RANGE.promoPercent : RANGE.promoRupees)}
             placeholder={newType === 'PERCENT' ? '10%' : '₹100'}
             value={newValue}
             onChange={(e) => setNewValue(e.target.value)}
@@ -239,7 +240,7 @@ export function AdminStoreSettingsTab({
           />
           <input
             type="number"
-            min={0}
+            {...RANGE.promoMinRupees}
             placeholder="Min ₹"
             value={newMinRupees}
             onChange={(e) => setNewMinRupees(e.target.value)}
