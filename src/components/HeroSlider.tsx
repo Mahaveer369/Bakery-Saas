@@ -1,7 +1,8 @@
-import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { BakeryHero, type BakeryHeroProps } from './BakeryHero';
-import { FestivalHero } from './FestivalHero';
+import { FestivalHero, useLive } from './FestivalHero';
 import type { BakeHandlers } from './ProductCard';
+import { skyshots } from '../lib/liveScene';
 import { prefersReducedMotion } from '../lib/motion';
 import { festivalsAt, shortDay } from '../lib/occasions';
 
@@ -15,6 +16,13 @@ const everyMinute = (tick: () => void) => {
 function useNow(builtAt: number): Date {
   const minute = useSyncExternalStore(everyMinute, () => Math.floor(Date.now() / MINUTE), () => Math.floor(builtAt / MINUTE));
   return useMemo(() => new Date(minute * MINUTE), [minute]);
+}
+
+/** The New Year behind its door: a lit candle, and skyshots above it. */
+function NightDoor({ playing }: { playing: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLive(() => canvas.current && skyshots(canvas.current, prefersReducedMotion(), null), playing, []);
+  return <canvas ref={canvas} aria-hidden="true" />;
 }
 
 interface HeroSliderProps extends Omit<BakeryHeroProps, 'leads'> {
@@ -46,11 +54,12 @@ export function HeroSlider({ products, isOpen, lang, builtAt, onAdd, onQuickAdd,
     if (Date.now() - now.getTime() < 2 * MINUTE) delete document.documentElement.dataset.late;
   }, [now]);
 
-  // The scenes behind the doors fetch their photos once the page is quiet.
-  const [settled, setSettled] = useState(false);
+  // The scenes behind the doors are made ready once the page is quiet, so that a door has nothing to wait for.
+  const [quiet, setQuiet] = useState(false);
   useEffect(() => {
-    const timer = window.setTimeout(() => setSettled(true), 2500);
-    return () => window.clearTimeout(timer);
+    const later = () => setQuiet(true);
+    const idle = window.requestIdleCallback?.(later, { timeout: 2500 }) ?? window.setTimeout(later, 1500);
+    return () => (window.cancelIdleCallback ? window.cancelIdleCallback(idle) : window.clearTimeout(idle));
   }, []);
 
   const open = (id: string) => {
@@ -70,7 +79,7 @@ export function HeroSlider({ products, isOpen, lang, builtAt, onAdd, onQuickAdd,
           <div key={o.id} className="scene" id={`slide-${o.id}`} data-shut={shut ? (i < at ? 'left' : 'right') : undefined} style={{ '--i': i } as CSSProperties} tabIndex={-1}>
             <div className="scene-in" inert={shut}>
               {offer ? (
-                <FestivalHero offer={offer} now={now} open={!shut} drawn={!shut || settled} isOpen={isOpen} lang={lang} onAdd={onAdd} onQuickAdd={onQuickAdd} />
+                <FestivalHero offer={offer} now={now} open={!shut} quiet={quiet} isOpen={isOpen} lang={lang} onAdd={onAdd} onQuickAdd={onQuickAdd} />
               ) : (
                 <BakeryHero products={products} isOpen={isOpen} lang={lang} leads={!many} onAdd={onAdd} onMoreCakes={onMoreCakes} />
               )}
@@ -79,8 +88,9 @@ export function HeroSlider({ products, isOpen, lang, builtAt, onAdd, onQuickAdd,
               <button type="button" className="door" inert={!shut} aria-expanded={!shut} aria-controls={`slide-${o.id}`} onClick={() => open(o.id)}>
                 <picture>
                   <source media="(min-width: 64rem)" srcSet={`/hero/door-${o.id}-tall.webp`} />
-                  <img src={`/hero/door-${o.id}-wide.webp`} alt="" decoding="async" />
+                  <img src={`/hero/door-${o.id}-wide.webp`} alt="" decoding="sync" />
                 </picture>
+                {quiet && o.id === 'new-year' && <NightDoor playing={shut} />}
                 <span>
                   {o.name}
                   <small className="nums">{o.day}</small>

@@ -119,6 +119,29 @@ No free photo of the exact item was found for these. Each shows the closest hone
 | br_fruit_rusk, br_vamu_rusk | Rusks | plain rusks; no fruit or ajwain can be seen |
 | bi_vamu | Vamu Biscuit | biscuits with whole seeds that look like cumin, not ajwain |
 
+## Cakes in the festival banners
+
+`public/hero/cake-<name>-{160,640,1000}.webp`, on a frame of 1000 x 800 px. The heights of their tops are in `CUT_OUTS` in src/lib/counterImages.ts: a new cake needs a line there.
+
+| Name | Source | Licence | Changes |
+| --- | --- | --- | --- |
+| red_velvet | https://www.pexels.com/photo/6363069/ | Pexels licence | cropped, background removed |
+| black_forest | https://www.pexels.com/photo/8802102/ | Pexels licence | cropped, background removed |
+| chocolate | https://www.pexels.com/photo/12118046/ | Pexels licence | cropped, background removed |
+| blueberry | https://pxhere.com/en/photo/975846 | CC0 | cropped, background removed |
+| green_apple | https://www.pexels.com/photo/31298154/ | Pexels licence | cropped, background removed, “Happy Birthday” topper removed; the fruit balls on it are not apple |
+| vanilla | https://www.pexels.com/photo/10891147/ | Pexels licence | cropped, background removed |
+| mango | https://www.pexels.com/photo/140831/ | Pexels licence | cropped, background removed |
+| orange | https://www.pexels.com/photo/4722012/ | Pexels licence | cropped, background removed |
+| kiwi | https://www.pexels.com/photo/1027811/ | Pexels licence | cropped, background removed, stand removed |
+| pineapple | https://pxhere.com/en/photo/699528 | CC0 | cropped, background removed |
+| butterscotch | https://www.pexels.com/photo/14719702/ | Pexels licence | cropped, background removed |
+| strawberry | https://www.pexels.com/photo/29851866/ | Pexels licence | cropped, background removed |
+| strawberry_eggless | https://www.pexels.com/photo/15835725/ | Pexels licence | cropped, background removed |
+| blackcurrant | https://www.pexels.com/photo/17274029/ | Pexels licence | cropped, background removed |
+
+The New Year’s sky, candles and door (`public/hero/door-new-year-*.webp`) are drawn by src/lib/liveScene.ts, not photographed.
+
 ## Not used by the menu any more
 
 `ap_pineapple` (V Bhavya, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Pine_apple_cake,_guntur,_andhra_pradesh-DSC_0021.jpg) and `ap_new_year` (Adityamadhav83, CC BY-SA 3.0, https://commons.wikimedia.org/wiki/File:New_year_cake_at_Kommadi.JPG). Credit them again before showing them.

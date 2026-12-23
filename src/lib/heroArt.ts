@@ -2,6 +2,8 @@
  * The lettering of the festival heroes, drawn over their real text: icing sugar sifted on a table, or light written with
  * a sparkler. Without this script the text itself is on the page, so nothing here is needed to read or to order.
  */
+import type { Live } from './liveScene';
+
 export type Ink = 'sugar' | 'light';
 
 type Point = [x: number, y: number];
@@ -12,11 +14,9 @@ interface Letters {
   width: number;
   height: number;
   scale: number;
-  /** How solid the lettering is at each pixel, 0 to 255: as drawn, softened a little, and as a wide haze. */
-  sharp: Uint8ClampedArray;
-  soft: Uint8ClampedArray;
-  haze: Uint8ClampedArray;
-  /** The line each pixel belongs to, where lines come close to each other. */
+  /** How solid the lettering is at each pixel, 0 to 255, softened by this many pixels. */
+  alphaOf: (blur: number) => Uint8ClampedArray;
+  /** The line each pixel of the last `alphaOf` belongs to, where lines come close to each other. */
   row: Uint8Array;
   lines: { top: number; bottom: number; left: number; right: number; size: number }[];
   draw: (ctx: CanvasRenderingContext2D, colors?: string[]) => void;
@@ -29,10 +29,11 @@ const smooth = (from: number, to: number, n: number) => {
   return x * x * (3 - 2 * x);
 };
 const any = <T>(list: T[]): T => list[Math.floor(Math.random() * list.length)];
-const board = (width: number, height: number) => {
+/** `read` is for canvases whose pixels are read back. That keeps them off the graphics chip, where drawing them is a hundred times slower. */
+const board = (width: number, height: number, read = false) => {
   const canvas = document.createElement('canvas');
   [canvas.width, canvas.height] = [width, height];
-  return canvas.getContext('2d', { willReadFrequently: true })!;
+  return canvas.getContext('2d', { willReadFrequently: read })!;
 };
 /** A soft round dot. `core` is how much of it is solid. */
 const dot = (core: number, color: string) => {
@@ -70,7 +71,7 @@ function readLetters(canvas: HTMLCanvasElement, spans: HTMLElement[], scale: num
   /** A blurred copy is the shadow of letters drawn off to the side: every browser can do that. Up to three lines, one colour each. */
   const row = new Uint8Array(width * height);
   const alphaOf = (blur: number) => {
-    const ctx = board(width, height);
+    const ctx = board(width, height, true);
     ctx.globalCompositeOperation = 'lighter';
     if (blur) {
       ctx.shadowBlur = blur * 2;
@@ -91,9 +92,7 @@ function readLetters(canvas: HTMLCanvasElement, spans: HTMLElement[], scale: num
     width,
     height,
     scale,
-    sharp: alphaOf(0),
-    soft: alphaOf(1.1 * scale),
-    haze: alphaOf(9 * scale),
+    alphaOf,
     row,
     lines: placed.map((l) => ({ top: l.y, bottom: l.y + l.h, left: l.x, right: l.x + l.w, size: l.size })),
     draw,
@@ -103,14 +102,15 @@ function readLetters(canvas: HTMLCanvasElement, spans: HTMLElement[], scale: num
 /** Icing sugar through a sieve: solid where it fell thick, grainy at the edges, with loose grains around. */
 function sugar(canvas: HTMLCanvasElement, letters: Letters): Write {
   const ctx = canvas.getContext('2d')!;
-  const { width, height, scale, soft, haze, row, lines } = letters;
+  const { width, height, scale, alphaOf, row, lines } = letters;
+  const [soft, haze] = [alphaOf(1.1 * scale), alphaOf(9 * scale)];
   const picture = ctx.createImageData(width, height);
   const { data } = picture;
   const coarse = board(Math.ceil(width / (7 * scale)) + 1, Math.ceil(height / (7 * scale)) + 1);
   const noise = coarse.createImageData(coarse.canvas.width, coarse.canvas.height);
   for (let i = 0; i < noise.data.length; i++) noise.data[i] = Math.random() * 255;
   coarse.putImageData(noise, 0, 0);
-  const patches = board(width, height);
+  const patches = board(width, height, true);
   patches.drawImage(coarse.canvas, 0, 0, width, height);
   const patchy = patches.getImageData(0, 0, width, height).data;
 
@@ -153,8 +153,9 @@ function sugar(canvas: HTMLCanvasElement, letters: Letters): Write {
   };
 }
 
-/** The lettering as a fuse: every point of it, in the order a flame would reach them, word by word. */
-function fuse({ width, height, scale, sharp, row, lines }: Letters): { x: number; y: number; at: number; size: number }[] {
+/** The lettering as a fuse: every point of it, in the order a flame would reach them, word by word. Finished lettering needs no order. */
+function fuse({ width, height, scale, alphaOf, row, lines }: Letters, finished: boolean): { x: number; y: number; at: number; size: number }[] {
+  const sharp = alphaOf(0);
   const [w, h] = [Math.floor(width / scale), Math.floor(height / scale)];
   // One cell per CSS pixel: 0 is empty, 1 to 3 is the ink of that line.
   const inked = new Uint8Array(w * h);
@@ -162,6 +163,7 @@ function fuse({ width, height, scale, sharp, row, lines }: Letters): { x: number
     const at = Math.floor((Math.floor(i / w) + 0.5) * scale) * width + Math.floor(((i % w) + 0.5) * scale);
     if (sharp[at] > 70) inked[i] = row[at] + 1;
   }
+  if (finished) return Array.from(inked, (ink, i) => ({ x: (i % w) + 0.5, y: Math.floor(i / w) + 0.5, at: 0, size: ink && lines[ink - 1].size / scale })).filter((p) => p.size);
   const spread = (from: number) => {
     const ink = inked[from];
     const mark = ink + 10;
@@ -202,10 +204,10 @@ function fuse({ width, height, scale, sharp, row, lines }: Letters): { x: number
 }
 
 /** A sparkler in the dark, on a long exposure: a white-hot line, a gold glow, and a hair of sparks along it. */
-function light(canvas: HTMLCanvasElement, letters: Letters): Write {
+function light(canvas: HTMLCanvasElement, letters: Letters, finished: boolean): Write {
   const ctx = canvas.getContext('2d')!;
   const { width, height, scale, lines } = letters;
-  const path = fuse(letters);
+  const path = fuse(letters, finished);
   const size = Math.max(...lines.map((l) => l.size));
   const full = board(width, height);
   full.globalCompositeOperation = 'lighter';
@@ -245,7 +247,9 @@ function light(canvas: HTMLCanvasElement, letters: Letters): Write {
     while (shown < path.length && path[shown].at <= progress) shown++;
     const fresh = path.slice(from, shown);
     if (!fresh.length && progress < 1) return [];
-    for (const p of fresh) {
+    // The brush is far wider than the step between points, so every sixth will do.
+    for (let i = 0; i < fresh.length && progress < 1; i += 6) {
+      const p = fresh[i];
       const r = p.size * scale * 0.2;
       burnt.drawImage(brush, p.x * scale - r, p.y * scale - r, r * 2, r * 2);
     }
@@ -269,8 +273,8 @@ interface Mote {
   life: number;
 }
 
-/** What moves in the air above the picture. `fresh` is what is being written right now; `embers` burn all the time. */
-function air(ctx: CanvasRenderingContext2D, ink: Ink, ends: Point[], embers: Point[]) {
+/** What flies up from the lettering. `fresh` is what is being written right now, `ends` all that is written. Says whether anything still moves. */
+function air(ctx: CanvasRenderingContext2D, ink: Ink, ends: Point[]) {
   const { width, height } = ctx.canvas;
   const flakes = [0.6, 0.42, 0.24, 0.07].map((core) => dot(core, '255,253,248'));
   const flare = dot(0.02, '255,214,140');
@@ -281,11 +285,9 @@ function air(ctx: CanvasRenderingContext2D, ink: Ink, ends: Point[], embers: Poi
     for (const m of motes) m.age += step;
     motes = motes.filter((m) => m.age < m.life);
   };
-  const snow = (step: number, fresh: Point[]) => {
-    // Seen from above, a flake falls away from you: large and out of focus first, then a grain on the table.
-    owed += (step * 15 * Math.min(1200, width)) / 1200;
+  const grains = (step: number, fresh: Point[]) => {
+    // Seen from above, a grain falls away from you: large and out of focus first, then small on the table.
     for (const [x, y] of fresh.filter((_, i) => i % 5 === 0)) motes.push({ x, y, dx: (Math.random() - 0.5) * 70, dy: -Math.random() * 70, size: 1 + Math.random(), age: 0, life: 0.4 + Math.random() * 0.3 });
-    for (; owed > 1; owed--) motes.push({ x: Math.random() * width, y: Math.random() * height, dx: (Math.random() - 0.5) * 130, dy: -Math.random() * 130, size: 1 + Math.random() * 1.6, age: 0, life: 3 + Math.random() * 2.6 });
     age(step);
     for (const m of motes) {
       const far = 1 - m.age / m.life;
@@ -303,11 +305,11 @@ function air(ctx: CanvasRenderingContext2D, ink: Ink, ends: Point[], embers: Poi
         motes.push({ x, y, dx: Math.cos(angle) * speed, dy: Math.sin(angle) * speed, size: 0.6 + Math.random() * 1.1, age: 0, life: 0.14 + Math.random() * life });
       }
     };
-    owed += step * 60;
+    owed += step * 24;
     const due = Math.floor(owed);
     owed -= due;
     thrown(fresh, fresh.length ? 9 : 0, 190, 0.5);
-    for (let i = 0; i < due; i++) Math.random() < 0.6 ? thrown(embers, 1, 200, 0.45) : thrown(ends, 1, 70, 0.26);
+    thrown(ends, due, 70, 0.26);
     age(step);
     ctx.globalCompositeOperation = 'lighter';
     ctx.lineCap = 'round';
@@ -329,7 +331,8 @@ function air(ctx: CanvasRenderingContext2D, ink: Ink, ends: Point[], embers: Poi
   };
   return (step: number, fresh: Point[]) => {
     ctx.clearRect(0, 0, width, height);
-    (ink === 'sugar' ? snow : sparks)(step, fresh);
+    (ink === 'sugar' ? grains : sparks)(step, fresh);
+    return ink === 'light' || motes.length > 0;
   };
 }
 
@@ -340,9 +343,9 @@ export interface HeroArt {
   letters: HTMLCanvasElement;
   /** Covers the whole scene. */
   air: HTMLCanvasElement;
-  /** Where sparklers burn in the photo, in CSS pixels of the scene. */
-  embers: () => Point[];
-  /** Show the finished lettering at once, with nothing moving. */
+  /** Show the finished lettering at once, not being written. */
+  finished: boolean;
+  /** The same, and nothing moves. */
   still: boolean;
   /** The lettering is about to be drawn: the text below it can step back. */
   onReady: () => void;
@@ -350,24 +353,27 @@ export interface HeroArt {
 
 const WRITING = { sugar: 2100, light: 2600 };
 
-/** Writes the greeting, then keeps the air above it alive while it is on the screen. Returns what stops it. */
-export function writeHero({ ink, lines, letters: canvas, air: above, embers, still, onReady }: HeroArt): () => void {
+/** Makes the greeting ready as soon as its font is there, on the screen or not. It is written, and throws sparks, only while it plays. */
+export function writeHero({ ink, lines, letters: canvas, air: above, finished, still, onReady }: HeroArt): Live {
   let frame = 0;
   let live = true;
-  let visible = true;
-  let begun = 0;
-  let draw: (now: number) => void = () => {};
+  let visible = false;
+  let playing = false;
+  let ready = false;
+  let written = finished || still;
+  /** Moves on by so many milliseconds. Says whether there is more to come. */
+  let draw: (elapsed: number) => boolean = () => false;
 
   const run = () => {
     cancelAnimationFrame(frame);
-    if (!live || !visible || !begun) return;
+    if (!live || !visible || !playing) return;
     let before = performance.now();
     const tick = (now: number) => {
-      draw(Math.min(50, now - before));
+      const more = draw(Math.min(50, now - before));
       before = now;
-      if (!still) frame = requestAnimationFrame(tick);
+      if (more) frame = requestAnimationFrame(tick);
     };
-    tick(before);
+    frame = requestAnimationFrame(tick);
   };
 
   const build = () => {
@@ -377,29 +383,33 @@ export function writeHero({ ink, lines, letters: canvas, air: above, embers, sti
     [canvas.width, canvas.height] = [Math.round(box.width * scale), Math.round(box.height * scale)];
     [above.width, above.height] = [Math.round(around.width), Math.round(around.height)];
     const letters = readLetters(canvas, lines, scale, ink === 'sugar' ? 0.03 : 0);
-    const write = (ink === 'sugar' ? sugar : light)(canvas, letters);
+    const write = ink === 'sugar' ? sugar(canvas, letters) : light(canvas, letters, written);
     const inScene = ([x, y]: Point): Point => [x + box.left - around.left, y + box.top - around.top];
-    const written: Point[] = [];
-    // Another size later on gets the finished lettering straight away.
-    let spent = begun || still ? WRITING[ink] : 0;
-    const move = air(above.getContext('2d')!, ink, written, embers());
+    const ends: Point[] = [];
+    let spent = written ? WRITING[ink] : 0;
+    const move = air(above.getContext('2d')!, ink, ends);
     let done = false;
     draw = (elapsed) => {
       spent += elapsed;
       const fresh = done ? [] : write(clamp(spent / WRITING[ink])).map(inScene);
       done ||= spent >= WRITING[ink];
-      written.push(...fresh.filter((_, i) => i % 9 === 0));
-      if (!still) move(elapsed / 1000, fresh);
+      for (let i = 0; i < fresh.length; i += 9) ends.push(fresh[i]);
+      return !still && (move(elapsed / 1000, done ? [] : fresh) || !done);
     };
-    begun = 1;
+    if (written) draw(0);
+    // Another size later on gets the finished lettering straight away.
+    written = true;
     onReady();
     run();
   };
 
-  void document.fonts.load(`40px ${getComputedStyle(lines[0]).fontFamily}`, lines.map((l) => l.textContent).join('')).then(build);
+  void document.fonts.load(`40px ${getComputedStyle(lines[0]).fontFamily}`, lines.map((l) => l.textContent).join('')).then(() => {
+    ready = true;
+    build();
+  });
   let width = 0;
   const sized = new ResizeObserver(() => {
-    if (begun && above.clientWidth !== width) build();
+    if (ready && above.clientWidth !== width) build();
     width = above.clientWidth;
   });
   sized.observe(above);
@@ -408,11 +418,17 @@ export function writeHero({ ink, lines, letters: canvas, air: above, embers, sti
     run();
   });
   seen.observe(above);
-  return () => {
-    live = false;
-    cancelAnimationFrame(frame);
-    sized.disconnect();
-    seen.disconnect();
-    above.width = above.width;
+  return {
+    play: (on) => {
+      playing = on;
+      run();
+    },
+    stop: () => {
+      live = false;
+      cancelAnimationFrame(frame);
+      sized.disconnect();
+      seen.disconnect();
+      above.width = above.width;
+    },
   };
 }

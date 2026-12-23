@@ -21,21 +21,27 @@ export interface Festival {
   extras: string[];
 }
 
-/** The photo behind a greeting, and how the greeting is lettered on it. */
+/** A photo in public/hero, in AVIF of two widths and in WebP. */
+interface ScenePhoto {
+  name: string;
+  widths: [small: number, large: number];
+  sizes: string;
+  alt: Words;
+  /** It is a picture of this cake (counterImages.ts, CUT_OUTS), and makes way for any other. Without it, every cake stands on it. */
+  shows?: string;
+}
+
+/** What is behind a greeting, and how the greeting is lettered on it. */
 export interface Scene {
   /** Each line of the greeting, and its size against the biggest one. */
   lines: Record<Lang, [text: string, size: number][]>;
   /** The widest line, in ems of the biggest one, measured in the scene's lettering. */
   wide: Record<Lang, number>;
   ink: Ink;
-  /** In public/fonts and public/hero. The build fetches both first. */
+  /** In public/fonts. The build fetches it first. */
   font: string;
-  photo: string;
-  widths: [small: number, large: number];
-  sizes: string;
-  alt: Words;
-  /** Where sparklers burn in the photo, as parts of its width and height. */
-  embers: [x: number, y: number][];
+  /** New Year has none: its sky is live (liveScene.ts). */
+  photo?: ScenePhoto;
 }
 
 /** In date order. Christmas and New Year never move; Sankranti 2027 is from drikpanchang.com. Add the next festival here. */
@@ -49,11 +55,13 @@ export const FESTIVALS: Festival[] = [
       wide: { en: 3.3, te: 3.6 },
       ink: 'sugar',
       font: 'great-vibes',
-      photo: 'berry-cake',
-      widths: [760, 1400],
-      sizes: '(min-width: 64rem) min(95vh, 58vw), 96vw',
-      alt: { en: 'A red velvet cake seen from above: white cream, one half heaped with berries, the other half left plain for a name', te: 'పైనుంచి చూసిన రెడ్ వెల్వెట్ కేక్: తెల్లని క్రీమ్, ఒక వైపు బెర్రీలు, మరో వైపు పేరు కోసం ఖాళీ' },
-      embers: [],
+      photo: {
+        name: 'berry-cake',
+        widths: [760, 1400],
+        sizes: '(min-width: 64rem) min(95vh, 58vw), 96vw',
+        alt: { en: 'A red velvet cake seen from above: white cream, one half heaped with berries, the other half left plain for a name', te: 'పైనుంచి చూసిన రెడ్ వెల్వెట్ కేక్: తెల్లని క్రీమ్, ఒక వైపు బెర్రీలు, మరో వైపు పేరు కోసం ఖాళీ' },
+        shows: 'red_velvet',
+      },
     },
     days: ['2026-12-25', '2026-12-24'],
     hour: 10,
@@ -69,11 +77,6 @@ export const FESTIVALS: Festival[] = [
       wide: { en: 3.04, te: 3.04 },
       ink: 'light',
       font: 'sacramento',
-      photo: 'sparklers',
-      widths: [1000, 2200],
-      sizes: '(min-width: 64rem) min(142vh, 88vw), 110vw',
-      alt: { en: 'A strawberry cream cake at night, with sparklers and tall candles burning on it', te: 'రాత్రి వేళ స్ట్రాబెర్రీ క్రీమ్ కేక్ మీద వెలుగుతున్న మతాబులు, పొడవాటి కొవ్వొత్తులు' },
-      embers: [[0.337, 0.505], [0.443, 0.545], [0.63, 0.54], [0.697, 0.435], [0.312, 0.63], [0.445, 0.72]],
     },
     days: ['2026-12-31', '2027-01-01'],
     hour: 19,
@@ -89,11 +92,12 @@ export const FESTIVALS: Festival[] = [
       wide: { en: 3.45, te: 3.85 },
       ink: 'sugar',
       font: 'great-vibes',
-      photo: 'muggu',
-      widths: [1000, 1840],
-      sizes: '(min-width: 64rem) min(135vh, 84vw), 110vw',
-      alt: { en: 'A muggu of six lotuses in coloured powder, drawn on the ground in Kakinada', te: 'కాకినాడలో నేల మీద రంగులతో వేసిన ఆరు తామరల ముగ్గు' },
-      embers: [],
+      photo: {
+        name: 'muggu',
+        widths: [1000, 1840],
+        sizes: '(min-width: 64rem) min(135vh, 84vw), 110vw',
+        alt: { en: 'A muggu of six lotuses in coloured powder, drawn on the ground in Kakinada', te: 'కాకినాడలో నేల మీద రంగులతో వేసిన ఆరు తామరల ముగ్గు' },
+      },
     },
     days: ['2027-01-15', '2027-01-14', '2027-01-16'],
     hour: 10,

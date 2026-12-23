@@ -75,3 +75,24 @@ export function bakePhoto(product: Pick<Product, 'name' | 'imageUrl'>): BakePhot
 export function photoOf(id: string): BakePhoto {
   return { src: `/bake/${id}-640.webp`, srcSet: [320, 640, 960].map((w) => `/bake/${id}-${w}.webp ${w}w`).join(', ') };
 }
+
+/**
+ * Cool cakes lifted off their background, in public/hero/cake-*.webp. In a festival scene the chosen one stands in the banner.
+ * Each is on a frame of 1000 x 800 px, in the middle, and stands on y = 720. The number is the height its top is at: candles go there.
+ */
+const CUT_OUTS: Record<string, number> = {
+  red_velvet: 260, black_forest: 260, chocolate: 347, blueberry: 258, green_apple: 260, vanilla: 260, mango: 337, orange: 267,
+  kiwi: 420, pineapple: 313, butterscotch: 260, strawberry: 260, strawberry_eggless: 260, blackcurrant: 301,
+};
+
+export interface CutOut extends Required<BakePhoto> {
+  id: string;
+  top: number;
+}
+
+/** The cut-out of the flavour in this photo. An eggless cake without one of its own borrows the classic's; the owner's own upload has none. */
+export function cutOutOf(photo: BakePhoto | null): CutOut | null {
+  const flavour = photo?.src.match(/^\/bake\/cc_(\w+)-640\.webp$/)?.[1] ?? '';
+  const id = [flavour, flavour.replace('_eggless', '')].find((f) => f in CUT_OUTS);
+  return id ? { id, top: CUT_OUTS[id], src: `/hero/cake-${id}-640.webp`, srcSet: [160, 640, 1000].map((w) => `/hero/cake-${id}-${w}.webp ${w}w`).join(', ') } : null;
+}

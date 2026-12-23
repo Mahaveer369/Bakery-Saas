@@ -215,8 +215,8 @@
   border-radius: 50%;
   background: radial-gradient(closest-side, var(--color-petal) 74%, var(--color-cream) 75% 85%, color-mix(in srgb, var(--color-cream) 90%, var(--color-ink)) 86%);
 }
-.cake > picture { position: absolute; inset: 0; opacity: 0; transform: rotate(-24deg) scale(.96); transition: opacity 260ms var(--ease-soft), transform 620ms var(--ease-soft); }
-.cake > picture[data-shown] { opacity: 1; transform: none; }
+.cake > picture { position: absolute; inset: 0; opacity: 0; transform: rotate(-9deg) scale(.98); }
+.cake > picture[data-shown] { opacity: 1; transform: none; transition: transform 240ms var(--ease-soft); }
 .shop .cake picture img { width: 100%; height: 100%; }
 .greeting, .written { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .greeting > div, .written > div { position: absolute; inset: 0; will-change: transform; }

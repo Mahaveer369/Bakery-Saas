@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { App } from './App';
 import { MenuPhoto } from './components/KitchenAdminView';
 import { ProductCard } from './components/ProductCard';
-import { type BakePhoto, bakePhoto, photoOf } from './lib/counterImages';
+import { type BakePhoto, bakePhoto, cutOutOf, photoOf } from './lib/counterImages';
 import { closesAt, dayOf, FESTIVALS, festivalsAt, festiveSlot, openSlots } from './lib/occasions';
 import { CATEGORY_META, CATEGORY_ORDER, getAvailableDeliverySlots, isDeliverySlotValid, MAX_INSCRIPTION_LENGTH } from './lib/pricing';
 import { LICENCES, PHOTO_CREDITS } from './lib/photoCredits';
@@ -40,6 +40,18 @@ test('every item shows a photo that exists, and photos that ask for a credit get
   }
   const upload = 'data:image/webp;base64,AAAA';
   assert.equal(bakePhoto({ name: 'Pineapple Cool Cake', imageUrl: upload })?.src, upload, 'an upload from the kitchen console always wins');
+});
+
+test('every cool cake can stand in a festival banner, and an upload stands there as it is', () => {
+  const files = (list: string) => list.split(', ').map((part) => part.split(' ')[0]);
+  for (const bake of INITIAL_STATIC_CATALOG.filter((p) => p.category === 'cool_cakes')) {
+    const cut = cutOutOf(bakePhoto(bake));
+    assert.ok(cut, bake.name);
+    for (const file of [cut.src, ...files(cut.srcSet)]) assert.ok(fs.existsSync(`public${file}`), `${bake.name}: ${file}`);
+  }
+  assert.equal(cutOutOf(bakePhoto({ name: 'Pineapple Cool Cake', imageUrl: 'data:image/webp;base64,AAAA' })), null);
+  // From 26 December the page opens on the New Year, with its cake already in the HTML.
+  assert.match(page('/', '2026-12-28T05:00'), /<img[^>]*class="ic-cake"[^>]*src="\/hero\/cake-strawberry-640\.webp"/);
 });
 
 test('the kitchen console shows the same photo as the shop for every item', () => {
@@ -99,8 +111,8 @@ test('the hero shows each festival while a cake can still arrive for it, and alw
     const close = closesAt(offer).getTime();
     assert.ok(shown(new Date(close)).includes(festival.id) && !shown(new Date(close + MINUTE)).includes(festival.id), `${festival.id} closes on time`);
     for (const slug of [...festival.cakes, ...festival.extras]) assert.ok(INITIAL_STATIC_CATALOG.some((p) => p.slug === slug), slug);
-    const { font, photo, widths } = festival.scene;
-    for (const file of [`fonts/${font}.woff2`, `hero/${photo}.webp`, ...widths.map((w) => `hero/${photo}-${w}.avif`), `hero/door-${festival.id}-tall.webp`, `hero/door-${festival.id}-wide.webp`]) assert.ok(fs.existsSync(`public/${file}`), file);
+    const { font, photo } = festival.scene;
+    for (const file of [`fonts/${font}.woff2`, ...(photo ? [`hero/${photo.name}.webp`, ...photo.widths.map((w) => `hero/${photo.name}-${w}.avif`)] : []), `hero/door-${festival.id}-tall.webp`, `hero/door-${festival.id}-wide.webp`]) assert.ok(fs.existsSync(`public/${file}`), file);
     for (const greeting of Object.values(festival.greeting)) assert.ok(greeting.length + 10 < MAX_INSCRIPTION_LENGTH, `${greeting} leaves room for a name`);
   }
 

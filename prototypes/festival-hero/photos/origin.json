@@ -1,0 +1,36 @@
+{
+  "rule": "A picture may be shown only if its own title, caption or coordinates place it in present-day Andhra Pradesh. A category label is not enough.",
+  "photos": [
+    {
+      "file": "pineapple-guntur.webp",
+      "use": "product",
+      "products": ["pineapple-cool-cake"],
+      "shows": ["pineapple", "cool cake", "whipped cream"],
+      "doesNotShow": ["cherry", "eggless", "glaze", "slice", "piece"],
+      "alt": "A round pineapple cake in ridged white cream with pink edges and piped flowers, in a Guntur bakery case",
+      "place": "Guntur",
+      "evidence": { "from": "title", "text": "Pine apple cake, guntur, andhra pradesh" },
+      "caption": "పైన్ ఆపిల్ కేక్",
+      "taken": "2022-11-27",
+      "author": "V Bhavya",
+      "licence": "CC BY-SA 4.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0",
+      "source": "https://commons.wikimedia.org/wiki/File:Pine_apple_cake,_guntur,_andhra_pradesh-DSC_0021.jpg",
+      "changes": "resized"
+    },
+    {
+      "file": "new-year-visakhapatnam.webp",
+      "use": "occasion",
+      "occasion": "new-year",
+      "alt": "A heart-shaped New Year cake in pale green cream with a piped border and silver balls, on a foil board",
+      "place": "Visakhapatnam",
+      "evidence": { "from": "caption", "text": "New year cake at Kommadi, Visakhapatnam" },
+      "taken": "2013-01-01 00:14",
+      "author": "Adityamadhav83",
+      "licence": "CC BY-SA 3.0",
+      "licenceUrl": "https://creativecommons.org/licenses/by-sa/3.0",
+      "source": "https://commons.wikimedia.org/wiki/File:New_year_cake_at_Kommadi.JPG",
+      "changes": "cropped"
+    }
+  ]
+}

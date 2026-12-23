@@ -1,12 +1,13 @@
-import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type DependencyList, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { type BakeryHeroProps, hand, IcingLight, measure } from './BakeryHero';
 import type { BakeHandlers } from './ProductCard';
-import { bakePhoto } from '../lib/counterImages';
+import { bakePhoto, type CutOut, cutOutOf } from '../lib/counterImages';
 import { displayName, firstInStock, isVariantInStock, type Lang, sizeLabel } from '../lib/display';
 import { flavourName } from '../lib/flavours';
 import { writeHero } from '../lib/heroArt';
+import { type Live, skyshots, type Skyshots, snowfall } from '../lib/liveScene';
 import { prefersReducedMotion } from '../lib/motion';
-import { type OpenFestival, orderByWords } from '../lib/occasions';
+import { type OpenFestival, orderByWords, type Scene } from '../lib/occasions';
 import { formatINR, MAX_INSCRIPTION_LENGTH, sanitizeInscription } from '../lib/pricing';
 import type { Product } from '../lib/types';
 
@@ -15,8 +16,8 @@ interface FestivalHeroProps extends Omit<BakeryHeroProps, 'products' | 'leads' |
   now: Date;
   /** This is the scene on show; the others wait behind their doors. */
   open: boolean;
-  /** Its photos may be fetched. */
-  drawn: boolean;
+  /** The page has nothing urgent left to do: time to make ready what may be wanted next. */
+  quiet: boolean;
   onQuickAdd: BakeHandlers['onQuickAdd'];
 }
 
@@ -63,15 +64,26 @@ function useFit(text: string, ref: RefObject<HTMLInputElement | null>): number {
   return text ? fit : 1;
 }
 
-interface PhotoProps {
-  name: string;
-  widths: number[];
-  sizes: string;
-  alt: string;
+/** A moving part of a scene. It is made as soon as it may be needed, and plays only while the scene is open. */
+export function useLive<T extends Live>(make: () => T | null, playing: boolean, needs: DependencyList): RefObject<T | null> {
+  const part = useRef<T | null>(null);
+  useEffect(() => {
+    part.current = make();
+    return () => part.current?.stop();
+  }, needs);
+  useEffect(() => part.current?.play(playing), [playing, ...needs]);
+  return part;
+}
+
+const [CAKE_SIZES, THUMB_SIZES] = ['(min-width: 64rem) min(56vw, 100svh), 82vw', '60px'];
+/** Cakes fetched ahead, for the banner and for beside the flavour's name. Holding on to them lets the browser show one in the very next frame. */
+const held = new Map<string, HTMLImageElement[]>();
+function hold({ id, src, srcSet }: CutOut) {
+  if (!held.has(id)) held.set(id, [CAKE_SIZES, THUMB_SIZES].map((sizes) => Object.assign(new Image(), { fetchPriority: 'low', sizes, srcset: srcSet, src })));
 }
 
 /** A photo of the scene: AVIF in two sizes, and WebP for older browsers. */
-const ScenePhoto = ({ name, widths, sizes, alt }: PhotoProps) => (
+const ScenePhoto = ({ name, widths, sizes, alt }: Omit<NonNullable<Scene['photo']>, 'alt'> & { alt: string }) => (
   <picture>
     <source type="image/avif" srcSet={widths.map((w) => `/hero/${name}-${w}.avif ${w}w`).join(', ')} sizes={sizes} />
     <img src={`/hero/${name}.webp`} alt={alt} fetchPriority="high" decoding="async" />
@@ -107,10 +119,11 @@ function PipedName({ text }: { text: string }) {
 }
 
 /** A real cake in its season. The greeting is lettered on the photo by hand, and the name you type joins it. */
-export function FestivalHero({ offer, now, open, drawn, isOpen, lang, onAdd, onQuickAdd }: FestivalHeroProps) {
+export function FestivalHero({ offer, now, open, quiet, isOpen, lang, onAdd, onQuickAdd }: FestivalHeroProps) {
   const t = (en: string, te: string) => (lang === 'te' ? te : en);
   const { festival, cakes, extra } = offer;
   const { scene } = festival;
+  const drawn = open || quiet;
   const [name, setName] = useState('');
   const [flavourId, setFlavourId] = useState<string | null>(null);
   const [wantsEggless, setWantsEggless] = useState(false);
@@ -131,6 +144,14 @@ export function FestivalHero({ offer, now, open, drawn, isOpen, lang, onAdd, onQ
   const message = typed.trim() ? `${greeting} ${sanitizeInscription(typed)}` : greeting;
   const picture = useRef<HTMLImageElement>(null);
   const photo = bakePhoto(cake);
+  const cut = cutOutOf(photo);
+  const standing = cut ?? photo;
+  // The scene opens with a photo of its own cake. Any other flavour takes its place.
+  const own = scene.photo?.shows !== undefined && scene.photo.shows === cut?.id;
+  const cuts = useMemo(() => cakes.flatMap((c) => cutOutOf(bakePhoto(c)) ?? []), [cakes]);
+  useEffect(() => {
+    if (open && quiet) cuts.forEach(hold);
+  }, [open, quiet, cuts]);
   const field = useRef<HTMLInputElement>(null);
   const fit = useFit(typed, field);
   // Someone on a slow phone may type before the script has loaded; keep what they wrote.
@@ -140,25 +161,64 @@ export function FestivalHero({ offer, now, open, drawn, isOpen, lang, onAdd, onQ
   }, []);
 
   const stage = useRef<HTMLElement>(null);
+  // The scene the page opens on is written before your eyes. The others are ready when their door is pressed.
+  const [finished] = useState(!open);
+  useLive(
+    () => {
+      const box = stage.current;
+      if (!drawn || !box) return null;
+      return writeHero({
+        ink: scene.ink,
+        lines: [...box.querySelectorAll<HTMLElement>('.ic-greeting > span')],
+        letters: box.querySelector<HTMLCanvasElement>('.ic-letters')!,
+        air: box.querySelector<HTMLCanvasElement>('.ic-air')!,
+        finished,
+        still: prefersReducedMotion(),
+        onReady: () => {
+          box.dataset.written = '';
+        },
+      });
+    },
+    open,
+    [drawn, scene, lang]
+  );
+
+  const sky = useRef<HTMLCanvasElement>(null);
+  const cakeNow = useRef<HTMLImageElement>(null);
+  const alive = useLive<Live & Partial<Skyshots>>(
+    () => {
+      const bar = stage.current?.querySelector<HTMLElement>('.ic-order');
+      if (!drawn || !sky.current || !bar) return null;
+      return festival.id === 'christmas' ? snowfall(sky.current, prefersReducedMotion(), bar) : skyshots(sky.current, prefersReducedMotion(), cakeNow.current);
+    },
+    open,
+    [drawn, festival.id]
+  );
+  const settled = useRef(cut?.id);
   useEffect(() => {
-    const box = stage.current;
-    if (!open || !box) return;
-    return writeHero({
-      ink: scene.ink,
-      lines: [...box.querySelectorAll<HTMLElement>('.ic-greeting > span')],
-      letters: box.querySelector<HTMLCanvasElement>('.ic-letters')!,
-      air: box.querySelector<HTMLCanvasElement>('.ic-air')!,
-      embers: () => {
-        const around = box.getBoundingClientRect();
-        const { left, top, width, height } = box.querySelector('.ic-pic img')!.getBoundingClientRect();
-        return scene.embers.map(([x, y]) => [left - around.left + x * width, top - around.top + y * height]);
-      },
-      still: prefersReducedMotion(),
-      onReady: () => {
-        box.dataset.written = '';
-      },
-    });
-  }, [open, scene, lang]);
+    const [box, image, show] = [stage.current, cakeNow.current, alive.current?.show];
+    if (!box || !image || !drawn) return;
+    let current = true;
+    const unlit = () => {
+      show?.(null);
+      delete box.dataset.lit;
+    };
+    if (show && cut) {
+      // By candlelight the cake is drawn with the flames. The picture underneath stays for screen readers.
+      void image.decode().then(() => {
+        if (!current) return;
+        show(image, cut.top);
+        box.dataset.lit = '';
+      }, () => current && unlit());
+    } else {
+      unlit();
+      if (settled.current !== cut?.id && !prefersReducedMotion()) image.animate([{ transform: 'scale(.965)' }, { transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.23,1,.32,1)' });
+    }
+    settled.current = cut?.id;
+    return () => {
+      current = false;
+    };
+  }, [cut?.id, drawn, alive]);
 
   const lines = scene.lines[lang];
   const tall = lines.reduce((sum, [, share]) => sum + share, 0);
@@ -201,15 +261,19 @@ export function FestivalHero({ offer, now, open, drawn, isOpen, lang, onAdd, onQ
         </p>
       </div>
 
-      <div className="ic-pic">
-        {drawn && <ScenePhoto name={scene.photo} widths={scene.widths} sizes={scene.sizes} alt={scene.alt[lang]} />}
+      <div className="ic-pic" data-own={own || undefined}>
+        {drawn && scene.photo && <ScenePhoto {...scene.photo} alt={scene.photo.alt[lang]} />}
         {festival.id === 'christmas' && <PipedName text={typed} />}
+        {drawn && standing && !own && (
+          <img ref={cakeNow} className="ic-cake" data-round={!cut || undefined} src={standing.src} srcSet={standing.srcSet} sizes={standing.srcSet && CAKE_SIZES} alt={t(`${flavour.name} cake`, `${flavour.name} కేక్`)} decoding="sync" referrerPolicy="no-referrer" />
+        )}
       </div>
+      {festival.id !== 'sankranti' && <canvas ref={sky} className="ic-live" aria-hidden="true" />}
       <canvas className="ic-air" aria-hidden="true" />
 
       <div className="ic-order">
-        <label className="ic-pick">
-          {photo && <img key={photo.src} ref={picture} {...photo} sizes={photo.srcSet && '60px'} alt="" width="320" height="320" decoding="async" referrerPolicy="no-referrer" />}
+        <label className="ic-pick" onPointerDown={() => cuts.forEach(hold)} onFocus={() => cuts.forEach(hold)}>
+          {standing && <img ref={picture} src={standing.src} srcSet={standing.srcSet} sizes={standing.srcSet && THUMB_SIZES} alt="" width="320" height="320" decoding="async" referrerPolicy="no-referrer" />}
           <span className="sr">{t('Flavour', 'ఫ్లేవర్')}</span>
           <select value={flavour.id} onChange={(event) => setFlavourId(event.target.value)}>
             {flavours.map((f) => (
