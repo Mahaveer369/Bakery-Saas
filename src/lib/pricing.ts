@@ -94,6 +94,15 @@ export const CATEGORY_ORDER: ProductCategory[] = [
 ];
 
 export const PROMO_CODES: Record<string, PromoRule> = {
+  QR10: {
+    code: 'QR10',
+    type: 'PERCENT',
+    value: 10,
+    maxDiscountPaise: 25000,
+    minSubtotalPaise: 0,
+    label: '10% off welcome QR offer',
+    active: true,
+  },
   FRESH10: {
     code: 'FRESH10',
     type: 'PERCENT',
@@ -119,6 +128,7 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   deliveryFeePaise: DELIVERY_FEE_PAISE,
   freeDeliveryThresholdPaise: FREE_DELIVERY_THRESHOLD_PAISE,
   promoCodes: Object.values(PROMO_CODES),
+  defaultQrPromoCode: 'QR10',
 };
 
 export const SERVICEABLE_PIN_ZONES: Record<string, { area: string; distanceKm: number }> = {
@@ -225,6 +235,88 @@ export interface PricedLineInput {
   unitPricePaise: number;
   quantity: number;
   taxRateBps?: number;
+  productId?: string;
+  category?: ProductCategory;
+  variantLabel?: string;
+}
+
+export const WEIGHT_SCOPE_OPTIONS: Array<{ token: string; label: string }> = [
+  { token: '500g', label: 'Half Kg / 500g' },
+  { token: '1kg', label: '1 Kg' },
+  { token: '250g', label: '250g' },
+];
+
+export function matchesWeightToken(variantLabel: string | undefined, token: string): boolean {
+  if (!variantLabel) return false;
+  const compact = variantLabel.toLowerCase().replace(/\s+/g, '');
+  const t = token.toLowerCase().replace(/\s+/g, '');
+  if (t === '500g' || t === 'halfkg') {
+    return (
+      compact.includes('500g') ||
+      compact.includes('500gr') ||
+      compact.includes('halfkg') ||
+      compact.includes('1/2kg') ||
+      compact.includes('0.5kg')
+    );
+  }
+  if (t === '1kg' || t === 'onekg' || t === 'fullkg') {
+    return (
+      compact.includes('1kg') ||
+      compact.includes('1.0kg') ||
+      compact.includes('1000g') ||
+      compact.includes('onekg') ||
+      compact.includes('fullkg')
+    );
+  }
+  if (t === '250g') {
+    return compact.includes('250g') || compact.includes('250gr');
+  }
+  return compact.includes(t);
+}
+
+export function doesItemMatchPromoScope(item: PricedLineInput, rule: PromoRule): boolean {
+  const hasCategories = Array.isArray(rule.applicableCategories) && rule.applicableCategories.length > 0;
+  const hasWeights = Array.isArray(rule.applicableWeightTokens) && rule.applicableWeightTokens.length > 0;
+  const hasProducts = Array.isArray(rule.applicableProductIds) && rule.applicableProductIds.length > 0;
+
+  if (!hasCategories && !hasWeights && !hasProducts) {
+    return true;
+  }
+
+  if (hasProducts) {
+    if (!item.productId || !rule.applicableProductIds!.includes(item.productId)) {
+      return false;
+    }
+  }
+  if (hasCategories) {
+    if (!item.category || !rule.applicableCategories!.includes(item.category)) {
+      return false;
+    }
+  }
+  if (hasWeights) {
+    const matched = rule.applicableWeightTokens!.some((tok) => matchesWeightToken(item.variantLabel, tok));
+    if (!matched) return false;
+  }
+  return true;
+}
+
+export function describePromoScope(rule: PromoRule): string {
+  const parts: string[] = [];
+  if (rule.applicableCategories && rule.applicableCategories.length > 0) {
+    parts.push(
+      rule.applicableCategories.map((c) => CATEGORY_META[c]?.shortLabel ?? c).join(', ')
+    );
+  }
+  if (rule.applicableWeightTokens && rule.applicableWeightTokens.length > 0) {
+    const labels = rule.applicableWeightTokens.map(
+      (t) => WEIGHT_SCOPE_OPTIONS.find((w) => w.token === t)?.label ?? t
+    );
+    parts.push(labels.join(' & '));
+  }
+  if (rule.applicableProductIds && rule.applicableProductIds.length > 0) {
+    parts.push(`${rule.applicableProductIds.length} selected item(s)`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'All menu items';
 }
 
 export function calculateOrderPricing(params: {
@@ -258,6 +350,7 @@ export function calculateOrderPricing(params: {
     params.storeConfig?.freeDeliveryThresholdPaise ?? FREE_DELIVERY_THRESHOLD_PAISE;
 
   let discountPaise = 0;
+  let eligibleSubtotalPaise = subtotalPaise;
   let appliedPromo: string | null = null;
   let promoError: string | null = null;
 
@@ -270,18 +363,29 @@ export function calculateOrderPricing(params: {
         suggestions.length > 0
           ? `Promo code "${normalizedPromo}" is not valid. Try ${suggestions.join(' or ')}.`
           : `Promo code "${normalizedPromo}" is not valid.`;
-    } else if (subtotalPaise < rule.minSubtotalPaise) {
-      promoError = `${rule.code} requires a minimum subtotal of ${formatINR(rule.minSubtotalPaise)}.`;
     } else {
-      appliedPromo = rule.code;
-      if (rule.type === 'PERCENT') {
-        const rawDiscount = Math.round((subtotalPaise * rule.value) / 100);
-        discountPaise =
-          rule.maxDiscountPaise !== undefined
-            ? Math.min(rawDiscount, rule.maxDiscountPaise)
-            : rawDiscount;
+      eligibleSubtotalPaise = params.items.reduce(
+        (sum, item) =>
+          doesItemMatchPromoScope(item, rule)
+            ? sum + item.unitPricePaise * item.quantity
+            : sum,
+        0
+      );
+      if (eligibleSubtotalPaise === 0) {
+        promoError = `${rule.code} applies only to: ${describePromoScope(rule)}.`;
+      } else if (subtotalPaise < rule.minSubtotalPaise) {
+        promoError = `${rule.code} requires a minimum subtotal of ${formatINR(rule.minSubtotalPaise)}.`;
       } else {
-        discountPaise = Math.min(rule.value, subtotalPaise);
+        appliedPromo = rule.code;
+        if (rule.type === 'PERCENT') {
+          const rawDiscount = Math.round((eligibleSubtotalPaise * rule.value) / 100);
+          discountPaise =
+            rule.maxDiscountPaise !== undefined
+              ? Math.min(rawDiscount, rule.maxDiscountPaise)
+              : rawDiscount;
+        } else {
+          discountPaise = Math.min(rule.value, eligibleSubtotalPaise);
+        }
       }
     }
   }
@@ -309,6 +413,7 @@ export function calculateOrderPricing(params: {
 
   return {
     subtotalPaise,
+    eligibleSubtotalPaise,
     discountPaise,
     taxablePaise,
     taxPaise,

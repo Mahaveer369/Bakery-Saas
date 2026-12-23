@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool, type PoolClient } from 'pg';
-import { computeAdjustedPricePaise, DEFAULT_STORE_CONFIG, GST_RATE_BPS } from '../lib/pricing.js';
+import {
+  CATEGORY_ORDER,
+  computeAdjustedPricePaise,
+  DEFAULT_STORE_CONFIG,
+  GST_RATE_BPS,
+} from '../lib/pricing.js';
 import type {
   AdminAuditLogEntry,
   BulkInquiryRecord,
@@ -2503,6 +2508,35 @@ function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
             type === 'PERCENT' && Number.isFinite(p.maxDiscountPaise) && Number(p.maxDiscountPaise) > 0
               ? Math.round(Number(p.maxDiscountPaise))
               : undefined;
+          const validCategories = Array.isArray(p.applicableCategories)
+            ? Array.from(
+                new Set(
+                  p.applicableCategories.filter((c): c is ProductCategory =>
+                    CATEGORY_ORDER.includes(c as ProductCategory)
+                  )
+                )
+              )
+            : [];
+          const validWeights = Array.isArray(p.applicableWeightTokens)
+            ? Array.from(
+                new Set(
+                  p.applicableWeightTokens
+                    .filter((t): t is string => typeof t === 'string')
+                    .map((t) => t.trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16))
+                    .filter((t) => t.length >= 2)
+                )
+              ).slice(0, 8)
+            : [];
+          const validProductIds = Array.isArray(p.applicableProductIds)
+            ? Array.from(
+                new Set(
+                  p.applicableProductIds
+                    .filter((id): id is string => typeof id === 'string')
+                    .map((id) => id.trim().slice(0, 80))
+                    .filter(Boolean)
+                )
+              ).slice(0, 100)
+            : [];
           return {
             code,
             type,
@@ -2516,9 +2550,24 @@ function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
                   ? `${value}% off on orders ₹${Math.round(minSubtotalPaise / 100)}+`
                   : `Flat ₹${Math.round(value / 100)} off on orders ₹${Math.round(minSubtotalPaise / 100)}+`,
             active: p.active !== false,
+            ...(validCategories.length > 0 ? { applicableCategories: validCategories } : {}),
+            ...(validWeights.length > 0 ? { applicableWeightTokens: validWeights } : {}),
+            ...(validProductIds.length > 0 ? { applicableProductIds: validProductIds } : {}),
           };
         })
     : DEFAULT_STORE_CONFIG.promoCodes;
+
+  const requestedQrCode =
+    typeof raw?.defaultQrPromoCode === 'string'
+      ? raw.defaultQrPromoCode.trim().toUpperCase()
+      : '';
+  const defaultQrPromoCode =
+    requestedQrCode &&
+    promoCodes.some((p) => p.code === requestedQrCode && p.active !== false)
+      ? requestedQrCode
+      : promoCodes.find((p) => p.code === 'QR10' && p.active !== false)?.code ??
+        promoCodes.find((p) => p.active !== false)?.code ??
+        'QR10';
 
   return {
     isOpen,
@@ -2526,6 +2575,7 @@ function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
     deliveryFeePaise,
     freeDeliveryThresholdPaise,
     promoCodes,
+    defaultQrPromoCode,
     updatedAt: raw?.updatedAt,
   };
 }
@@ -2569,6 +2619,7 @@ export async function updateStoreConfig(
       freeDeliveryThresholdPaise:
         patch.freeDeliveryThresholdPaise ?? current.freeDeliveryThresholdPaise,
       promoCodes: patch.promoCodes ?? current.promoCodes,
+      defaultQrPromoCode: patch.defaultQrPromoCode ?? current.defaultQrPromoCode,
       updatedAt: nowIso,
     });
     await tx.execute(

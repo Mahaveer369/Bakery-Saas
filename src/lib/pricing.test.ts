@@ -5,10 +5,13 @@ import {
   computeAdjustedPricePaise,
   computeVariantFinalPricePaise,
   computeVariantTaxPaise,
+  DEFAULT_STORE_CONFIG,
   DELIVERY_FEE_PAISE,
+  describePromoScope,
   formatINR,
   getAvailableDeliverySlots,
   isDeliverySlotValid,
+  matchesWeightToken,
   sanitizeInscription,
   validatePinCode,
 } from './pricing';
@@ -142,3 +145,101 @@ test('lead time enforcement blocks same-day slots for 24h custom cakes while all
   assert.equal(isDeliverySlotValid(pastrySlots[0].iso, 24, morningNow), false);
   assert.equal(isDeliverySlotValid(cakeSlots[0].iso, 24, morningNow), true);
 });
+
+test('QR10 initial welcome offer gives 10% off on any subtotal with zero minimum', () => {
+  assert.equal(DEFAULT_STORE_CONFIG.defaultQrPromoCode, 'QR10');
+  const res = calculateOrderPricing({
+    items: [
+      {
+        productId: 'p1',
+        category: 'cool_cakes',
+        variantLabel: '500 Grams',
+        unitPricePaise: 37500,
+        quantity: 1,
+      },
+    ],
+    fulfillmentType: 'PICKUP',
+    promoCode: 'qr10',
+  });
+  assert.equal(res.appliedPromo, 'QR10');
+  assert.equal(res.eligibleSubtotalPaise, 37500);
+  assert.equal(res.discountPaise, 3750);
+  assert.equal(res.totalPaise, 33750);
+});
+
+test('matchesWeightToken normalizes common bakery weight spellings', () => {
+  assert.equal(matchesWeightToken('500 Grams', '500g'), true);
+  assert.equal(matchesWeightToken('Half Kg Cool', '500g'), true);
+  assert.equal(matchesWeightToken('1/2 kg', '500g'), true);
+  assert.equal(matchesWeightToken('1 Kg', '1kg'), true);
+  assert.equal(matchesWeightToken('1000g', '1kg'), true);
+  assert.equal(matchesWeightToken('250 g Pack', '250g'), true);
+  assert.equal(matchesWeightToken('1 Kg', '500g'), false);
+  assert.equal(matchesWeightToken('Single Piece', '1kg'), false);
+});
+
+test('scoped promo discounts only eligible cake categories and weights while excluding puffs', () => {
+  const cakeRule = {
+    code: 'CAKE10',
+    type: 'PERCENT' as const,
+    value: 10,
+    minSubtotalPaise: 0,
+    label: '10% off cakes (500g & 1kg)',
+    active: true,
+    applicableCategories: ['cool_cakes' as const, 'cakes' as const],
+    applicableWeightTokens: ['500g', '1kg'],
+  };
+  assert.equal(
+    describePromoScope(cakeRule),
+    'Cool Cakes, Cakes · Half Kg / 500g & 1 Kg'
+  );
+
+  // Mixed bag: ₹450 Cool Cake (500g) + ₹50 Egg Puff -> 10% applies ONLY to ₹450 cake (₹45 off)
+  const mixed = calculateOrderPricing({
+    items: [
+      {
+        productId: 'cake-1',
+        category: 'cool_cakes',
+        variantLabel: '500 Grams',
+        unitPricePaise: 45000,
+        quantity: 1,
+      },
+      {
+        productId: 'puff-1',
+        category: 'puffs',
+        variantLabel: '1 Piece',
+        unitPricePaise: 5000,
+        quantity: 1,
+      },
+    ],
+    fulfillmentType: 'PICKUP',
+    promoCode: 'CAKE10',
+    storeConfig: { promoCodes: [cakeRule] },
+  });
+  assert.equal(mixed.appliedPromo, 'CAKE10');
+  assert.equal(mixed.subtotalPaise, 50000);
+  assert.equal(mixed.eligibleSubtotalPaise, 45000);
+  assert.equal(mixed.discountPaise, 4500);
+  assert.equal(mixed.totalPaise, 45500);
+
+  // Non-matching bag: only Egg Puff -> rejected with scope message
+  const puffsOnly = calculateOrderPricing({
+    items: [
+      {
+        productId: 'puff-1',
+        category: 'puffs',
+        variantLabel: '1 Piece',
+        unitPricePaise: 5000,
+        quantity: 2,
+      },
+    ],
+    fulfillmentType: 'PICKUP',
+    promoCode: 'CAKE10',
+    storeConfig: { promoCodes: [cakeRule] },
+  });
+  assert.equal(puffsOnly.appliedPromo, null);
+  assert.equal(puffsOnly.eligibleSubtotalPaise, 0);
+  assert.equal(puffsOnly.discountPaise, 0);
+  assert.match(puffsOnly.promoError ?? '', /Cool Cakes, Cakes/);
+});
+

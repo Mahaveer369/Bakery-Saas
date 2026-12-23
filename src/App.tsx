@@ -9,6 +9,7 @@ import { KitchenAdminView } from './components/KitchenAdminView';
 import { OrderTrackingView } from './components/OrderTrackingView';
 import { ProductCustomizerModal } from './components/ProductCustomizerModal';
 import { StorefrontView } from './components/StorefrontView';
+import { WebsiteQrView } from './components/WebsiteQrView';
 import {
   applyProductPatch,
   applyVariantPatch,
@@ -48,12 +49,18 @@ function isAdminPath(pathname: string): boolean {
   return /^\/adminmama\/?$/i.test(pathname);
 }
 
+function isQrPath(pathname: string): boolean {
+  return /^\/qr\/?$/i.test(pathname);
+}
+
 export function App() {
   const initialSnapshotRef = useRef(readCachedCatalogSnapshot());
   const [pathname, setPathname] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/'
   );
-  const [activeView, setActiveView] = useState<AppView>('storefront');
+  const [activeView, setActiveView] = useState<AppView>(() =>
+    typeof window !== 'undefined' && isQrPath(window.location.pathname) ? 'qr' : 'storefront'
+  );
   const [products, setProducts] = useState<Product[]>(
     () => initialSnapshotRef.current?.products ?? INITIAL_STATIC_CATALOG
   );
@@ -73,6 +80,7 @@ export function App() {
   const [productsError, setProductsError] = useState<string | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [liveSyncBanner, setLiveSyncBanner] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const [trackedOrderNumber, setTrackedOrderNumber] = useState('');
   const [trackedToken, setTrackedToken] = useState('');
@@ -84,15 +92,32 @@ export function App() {
   const cartItemCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
   const adminRoute = isAdminPath(pathname);
-  const routeCategory = adminRoute ? null : parseCategorySlugFromPath(pathname);
+  const qrRoute = !adminRoute && isQrPath(pathname);
+  const routeCategory = adminRoute || qrRoute ? null : parseCategorySlugFromPath(pathname);
 
   useEffect(() => {
     const onPopState = () => {
-      setPathname(window.location.pathname);
+      const next = window.location.pathname;
+      setPathname(next);
+      setActiveView(isQrPath(next) ? 'qr' : 'storefront');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  // Auto-apply QR offer codes when customers scan /?offer=CODE or /?promo=CODE
+  useEffect(() => {
+    if (typeof window === 'undefined' || adminRoute) return;
+    const params = new URLSearchParams(window.location.search);
+    const rawOffer = (params.get('offer') ?? params.get('promo') ?? '').trim().toUpperCase();
+    if (!rawOffer || !/^[A-Z0-9_-]{3,20}$/.test(rawOffer)) return;
+    useCartStore.getState().setPromoCode(rawOffer);
+    params.delete('offer');
+    params.delete('promo');
+    const qs = params.toString();
+    const cleanedUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanedUrl);
+  }, [adminRoute]);
 
   const handleLangChange = useCallback((next: 'en' | 'te') => {
     setLang(next);
@@ -137,7 +162,9 @@ export function App() {
       robotsMeta.content = adminRoute ? 'noindex, nofollow' : 'index, follow, max-image-preview:large';
     }
 
-    document.title = meta.title;
+    document.title = qrRoute
+      ? 'Website QR Code — Gurukrupa Bakery Chirala'
+      : meta.title;
 
     if (!adminRoute) {
       const scriptId = 'gurukrupa-live-jsonld';
@@ -150,7 +177,7 @@ export function App() {
       }
       scriptEl.textContent = serializeJsonLdSafely(buildLiveJsonLdGraph(products, routeCategory));
     }
-  }, [adminRoute, routeCategory, products]);
+  }, [adminRoute, qrRoute, routeCategory, products]);
 
   const navigatePath = useCallback((nextPath: string, options?: { scrollTop?: boolean }) => {
     if (window.location.pathname !== nextPath) {
@@ -388,6 +415,13 @@ export function App() {
 
   const handleNavigate = (view: AppView, sectionId?: string) => {
     setActiveView(view);
+    if (view === 'qr') {
+      navigatePath('/qr');
+      return;
+    }
+    if (isQrPath(pathname)) {
+      navigatePath('/', { scrollTop: !sectionId });
+    }
     if (view === 'storefront' && sectionId) {
       window.setTimeout(() => {
         document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
@@ -416,6 +450,34 @@ export function App() {
         stockRemaining: variant.stockRemaining,
       },
       { openDrawer: false }
+    );
+  };
+
+  const handleHeroAddToBag = (payload: {
+    product: Product;
+    variant: ProductVariant;
+    quantity: number;
+    isEggless: boolean;
+    customMessage: string;
+  }) => {
+    addItem(
+      {
+        productId: payload.product.id,
+        productSlug: payload.product.slug,
+        productName: payload.product.name,
+        category: payload.product.category,
+        imageUrl: payload.product.imageUrl,
+        variantId: payload.variant.id,
+        variantLabel: payload.variant.label,
+        unitPricePaise: payload.variant.pricePaise,
+        taxRateBps: payload.variant.taxRateBps,
+        quantity: payload.quantity,
+        isEggless: payload.isEggless,
+        customMessage: payload.customMessage,
+        leadTimeHours: payload.product.leadTimeHours,
+        stockRemaining: payload.variant.stockRemaining,
+      },
+      { openDrawer: true }
     );
   };
 
@@ -485,25 +547,25 @@ export function App() {
   // Dedicated standalone Admin Console route: /adminmama (completely separated from customer navigation)
   if (adminRoute) {
     return (
-      <div className="flex min-h-screen flex-col bg-[#FAF7F2] text-[#2C1E1A]">
-        <header className="sticky top-0 z-40 border-b border-[#FAF7F2]/15 bg-[#2C1E1A] text-[#FAF7F2]">
+      <div className="flex min-h-screen flex-col bg-[#FFF9FB] text-[#3B1F27]">
+        <header className="sticky top-0 z-40 border-b border-white/15 bg-[#3B1F27] text-white">
           <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Shield className="h-4 w-4 shrink-0 text-[#E6A484]" aria-hidden="true" />
-              <span className="font-serif-editorial text-lg font-semibold tracking-tight truncate">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Shield className="h-4 w-4 shrink-0 text-[#F7B7C9]" aria-hidden="true" />
+              <span className="truncate text-lg font-bold tracking-tight">
                 {SHOP_INFO.name}
               </span>
-              <span className="hidden text-xs text-[#FAF7F2]/65 sm:inline">
-                · Admin Console
+              <span className="hidden text-xs text-white/70 sm:inline">
+                · Admin
               </span>
             </div>
             <button
               type="button"
               onClick={() => navigatePath('/')}
-              className="inline-flex items-center gap-1.5 border border-[#FAF7F2]/25 px-3 py-1.5 text-xs font-semibold text-[#FAF7F2] transition-colors hover:bg-[#FAF7F2] hover:text-[#2C1E1A] cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/30 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white hover:text-[#3B1F27] cursor-pointer whitespace-nowrap"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Storefront</span>
+              <span>View Shop</span>
             </button>
           </div>
         </header>
@@ -515,10 +577,20 @@ export function App() {
     );
   }
 
+  const normalizedPromo = promoCode.trim().toUpperCase();
+  const activePromoRule = normalizedPromo
+    ? storeConfig.promoCodes.find(
+        (p) => p.active !== false && p.code.trim().toUpperCase() === normalizedPromo
+      ) ?? null
+    : null;
+
   const bagPreviewPricing =
     cartItemCount > 0
       ? calculateOrderPricing({
           items: items.map((i) => ({
+            productId: i.productId,
+            category: i.category,
+            variantLabel: i.variantLabel,
             unitPricePaise: i.unitPricePaise,
             quantity: i.quantity,
             taxRateBps: i.taxRateBps,
@@ -530,10 +602,12 @@ export function App() {
       : null;
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAF7F2] text-[#2C1E1A]">
+    <div className="flex min-h-screen flex-col bg-[#FFF9FB] text-[#3B1522]">
       <Header
         activeView={activeView}
         cartItemCount={cartItemCount}
+        lang={lang}
+        onToggleLang={() => handleLangChange(lang === 'en' ? 'te' : 'en')}
         onNavigate={handleNavigate}
         onOpenCart={handleOpenCart}
       />
@@ -542,9 +616,11 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="border-b border-[#4F614C]/25 bg-[#4F614C]/10 px-4 py-2 text-center text-xs font-medium text-[#2C1E1A]"
+          className="relative z-30 mx-auto mt-2 max-w-[1200px] px-4 sm:px-6"
         >
-          <span>{liveSyncBanner}</span>
+          <div className="rounded-full bg-[#3B1522] px-4 py-1.5 text-center text-xs font-semibold text-white shadow-sm">
+            <span>{liveSyncBanner}</span>
+          </div>
         </div>
       )}
 
@@ -555,10 +631,13 @@ export function App() {
             loading={loadingProducts}
             error={productsError}
             storeConfig={storeConfig}
-            activeCategory={routeCategory ?? 'all'}
+            activeCategory={routeCategory ?? 'cool_cakes'}
             onCategoryChange={handleCategoryChange}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
             lang={lang}
-            onLangChange={handleLangChange}
+            activePromoRule={activePromoRule}
+            onClearPromo={() => useCartStore.getState().setPromoCode('')}
             recentOrders={recentOrders}
             onReorder={handleReorder}
             onTrackRecentOrder={handleTrackRecentOrder}
@@ -566,7 +645,16 @@ export function App() {
             onRetryLoad={() => void fetchCatalog()}
             onSelectProduct={(product) => setSelectedProductId(product.id)}
             onQuickAdd={handleQuickAdd}
+            onHeroAddToBag={handleHeroAddToBag}
             onGoToTrack={() => handleNavigate('track')}
+            onOpenQrPage={() => handleNavigate('qr')}
+          />
+        )}
+
+        {activeView === 'qr' && (
+          <WebsiteQrView
+            storeConfig={storeConfig}
+            onBackToMenu={() => handleNavigate('storefront', 'menu')}
           />
         )}
 
@@ -593,7 +681,7 @@ export function App() {
         onOpenBulkInquiry={() => setBulkModalOpen(true)}
       />
 
-      {/* Sticky Floating Bag Bar for effortless thumb-first ordering on mobile & desktop */}
+      {/* Sticky Floating Bag Bar */}
       {activeView === 'storefront' && cartItemCount > 0 && !isDrawerOpen && bagPreviewPricing && (
         <div
           className="fixed inset-x-3 bottom-3 z-40 sm:inset-x-auto sm:right-6 sm:bottom-6"
@@ -605,24 +693,24 @@ export function App() {
             aria-label={`View bag with ${cartItemCount} items, subtotal ${formatINR(
               bagPreviewPricing.taxablePaise
             )}`}
-            className="flex h-[52px] w-full items-center justify-between gap-4 rounded-2xl bg-[#2C1E1A] px-4 text-[#FAF7F2] shadow-xl ring-1 ring-[#FAF7F2]/12 transition-colors duration-150 hover:bg-[#B85D3B] active:scale-[0.98] sm:h-auto sm:w-auto sm:min-w-[300px] sm:rounded-xl sm:px-5 sm:py-3 cursor-pointer"
+            className="flex h-[54px] w-full items-center justify-between gap-4 rounded-full bg-[#4A1C2A] px-4 text-white shadow-[0_14px_30px_rgba(74,28,42,0.34)] transition-colors duration-150 hover:bg-[#3B1522] active:scale-[0.98] sm:h-auto sm:w-auto sm:min-w-[290px] sm:px-5 sm:py-3 cursor-pointer"
           >
             <div className="flex items-center gap-3 text-left">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#B85D3B] text-xs font-bold text-[#FAF7F2] tabular-nums sm:rounded-lg">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-xs font-extrabold text-[#B43662] tabular-nums">
                 {cartItemCount}
               </span>
               <div className="leading-tight">
-                <p className="text-xs font-semibold tabular-nums">
+                <p className="text-xs font-bold tabular-nums">
                   {cartItemCount} {cartItemCount === 1 ? 'item' : 'items'} in bag
                 </p>
-                <p className="mt-0.5 text-[11px] text-[#FAF7F2]/85 tabular-nums">
+                <p className="mt-0.5 text-[11px] text-white/90 tabular-nums">
                   {formatINR(bagPreviewPricing.taxablePaise)}
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wide whitespace-nowrap">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold tracking-wide whitespace-nowrap">
               <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-              <span>View Bag →</span>
+              <span>View bag →</span>
             </span>
           </button>
         </div>

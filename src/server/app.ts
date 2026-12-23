@@ -776,6 +776,9 @@ export function createApiApp(): express.Express {
 
       const pricing = calculateOrderPricing({
         items: resolvedItems.map((item) => ({
+          productId: item.productId,
+          category: variantLookup.get(item.variantId)?.product.category,
+          variantLabel: item.variantLabelSnapshot,
           unitPricePaise: item.unitPricePaise,
           quantity: item.quantity,
           taxRateBps: item.taxRateBps,
@@ -1623,6 +1626,8 @@ export function createApiApp(): express.Express {
             ? Math.round(body.freeDeliveryThresholdPaise)
             : undefined,
         promoCodes: Array.isArray(body.promoCodes) ? (body.promoCodes as never[]) : undefined,
+        defaultQrPromoCode:
+          typeof body.defaultQrPromoCode === 'string' ? body.defaultQrPromoCode : undefined,
       });
       await logAdminAudit({
         action: 'STORE_CONFIG_UPDATED',

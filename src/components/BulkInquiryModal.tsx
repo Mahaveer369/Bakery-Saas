@@ -106,20 +106,20 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="bulk-inquiry-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#2C1E1A]/60 backdrop-blur-[2px] p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#3B1F27]/60 backdrop-blur-[2px] p-0 sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) resetAndClose();
       }}
     >
-      <div className="animate-fade-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-[#FAF7F2] shadow-2xl sm:rounded-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-[#2C1E1A]/10 px-5 py-4 sm:px-6">
+      <div className="animate-fade-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-[#FFF9FB] shadow-2xl sm:rounded-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-[#3B1F27]/10 px-5 py-4 sm:px-6">
           <div>
-            <p className="text-[11px] font-medium text-[#6A5850]">
+            <p className="text-[11px] font-medium text-[#6E4A55]">
               {SHOP_INFO.name} · Custom & Festival Orders
             </p>
             <h2
               id="bulk-inquiry-title"
-              className="mt-0.5 font-serif-editorial text-xl font-semibold text-[#2C1E1A] sm:text-2xl"
+              className="mt-0.5 font-serif-editorial text-xl font-semibold text-[#3B1F27] sm:text-2xl"
             >
               Bulk & Custom Cake Request
             </h2>
@@ -128,7 +128,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
             type="button"
             onClick={resetAndClose}
             aria-label="Close bulk cake inquiry"
-            className="flex h-10 w-10 items-center justify-center rounded-full text-[#2C1E1A] hover:bg-[#F3EDE3] cursor-pointer"
+            className="flex h-10 w-10 items-center justify-center rounded-full text-[#3B1F27] hover:bg-[#FDE9EE] cursor-pointer"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -138,11 +138,11 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
           {submitted ? (
             <div className="py-4 text-center">
               <CheckCircle2 className="mx-auto h-11 w-11 text-[#4F614C]" aria-hidden="true" />
-              <h3 className="mt-3 font-serif-editorial text-2xl font-semibold text-[#2C1E1A]">
+              <h3 className="mt-3 font-serif-editorial text-2xl font-semibold text-[#3B1F27]">
                 Request Received!
               </h3>
-              <p className="mt-1.5 text-sm text-[#6A5850]">
-                Reference <span className="font-mono font-semibold text-[#2C1E1A]">#{submitted.referenceId}</span>.
+              <p className="mt-1.5 text-sm text-[#6E4A55]">
+                Reference <span className="font-mono font-semibold text-[#3B1F27]">#{submitted.referenceId}</span>.
                 Our Chirala bakehouse team will call you back to confirm flavour, design, and exact counter quote.
               </p>
 
@@ -159,7 +159,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                 <button
                   type="button"
                   onClick={resetAndClose}
-                  className="h-11 rounded-xl border border-[#2C1E1A]/20 bg-white px-5 text-sm font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
+                  className="h-11 rounded-xl border border-[#3B1F27]/20 bg-white px-5 text-sm font-semibold text-[#3B1F27] hover:border-[#3B1F27] cursor-pointer"
                 >
                   Back to Menu
                 </button>
@@ -167,13 +167,13 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              <p className="text-xs leading-relaxed text-[#6A5850]">
+              <p className="text-xs leading-relaxed text-[#6E4A55]">
                 Need a 2 Kg+ tiered cake, festival sweet boxes, or bulk puffs for a school or office function in Chirala? Share your details below for a quick callback.
               </p>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="bulk-name" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-name" className="block text-xs font-semibold text-[#3B1F27]">
                     Your Name
                   </label>
                   <input
@@ -183,11 +183,11 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                     value={customerName}
                     onChange={(e) => setCustomerName(e.target.value)}
                     placeholder="Suresh Rao"
-                    className="mt-1 h-11 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:text-sm"
+                    className="mt-1 h-11 w-full rounded-xl border border-[#3B1F27]/20 bg-white px-3.5 text-base text-[#3B1F27] focus:border-[#D44A74] focus:outline-none sm:text-sm"
                   />
                 </div>
                 <div>
-                  <label htmlFor="bulk-phone" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-phone" className="block text-xs font-semibold text-[#3B1F27]">
                     Phone / WhatsApp
                   </label>
                   <input
@@ -198,21 +198,21 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                     value={customerPhone}
                     onChange={(e) => setCustomerPhone(e.target.value)}
                     placeholder="+91 98480 00000"
-                    className="mt-1 h-11 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 text-base text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none sm:text-sm"
+                    className="mt-1 h-11 w-full rounded-xl border border-[#3B1F27]/20 bg-white px-3.5 text-base text-[#3B1F27] tabular-nums focus:border-[#D44A74] focus:outline-none sm:text-sm"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                 <div className="sm:col-span-2">
-                  <label htmlFor="bulk-occasion" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-occasion" className="block text-xs font-semibold text-[#3B1F27]">
                     Occasion
                   </label>
                   <select
                     id="bulk-occasion"
                     value={occasion}
                     onChange={(e) => setOccasion(e.target.value)}
-                    className="mt-1 h-11 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:text-sm"
+                    className="mt-1 h-11 w-full rounded-xl border border-[#3B1F27]/20 bg-white px-3 text-base text-[#3B1F27] focus:border-[#D44A74] focus:outline-none sm:text-sm"
                   >
                     {OCCASIONS.map((item) => (
                       <option key={item} value={item}>
@@ -222,7 +222,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="bulk-weight" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-weight" className="block text-xs font-semibold text-[#3B1F27]">
                     Weight (Kg)
                   </label>
                   <input
@@ -233,14 +233,14 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                     step="0.5"
                     value={weightKg}
                     onChange={(e) => setWeightKg(e.target.value)}
-                    className="mt-1 h-11 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3 text-base text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none sm:text-sm"
+                    className="mt-1 h-11 w-full rounded-xl border border-[#3B1F27]/20 bg-white px-3 text-base text-[#3B1F27] tabular-nums focus:border-[#D44A74] focus:outline-none sm:text-sm"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="bulk-date" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-date" className="block text-xs font-semibold text-[#3B1F27]">
                     Event Date
                   </label>
                   <input
@@ -249,11 +249,11 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                     required
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
-                    className="mt-1 h-11 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:text-sm"
+                    className="mt-1 h-11 w-full rounded-xl border border-[#3B1F27]/20 bg-white px-3 text-base text-[#3B1F27] focus:border-[#D44A74] focus:outline-none sm:text-sm"
                   />
                 </div>
                 <div className="flex items-end pb-1">
-                  <label className="inline-flex h-10 cursor-pointer items-center gap-2.5 text-sm font-medium text-[#2C1E1A]">
+                  <label className="inline-flex h-10 cursor-pointer items-center gap-2.5 text-sm font-medium text-[#3B1F27]">
                     <input
                       type="checkbox"
                       checked={isEggless}
@@ -266,7 +266,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
               </div>
 
               <div>
-                <label htmlFor="bulk-notes" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="bulk-notes" className="block text-xs font-semibold text-[#3B1F27]">
                   Flavour, Quantity & Design Notes
                 </label>
                 <textarea
@@ -276,7 +276,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
                   placeholder="e.g., 3 Kg Red Velvet two-tier eggless cake + 40 paneer puffs for evening pickup"
-                  className="mt-1 w-full rounded-xl border border-[#2C1E1A]/20 bg-white px-3.5 py-2.5 text-base text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none sm:text-sm"
+                  className="mt-1 w-full rounded-xl border border-[#3B1F27]/20 bg-white px-3.5 py-2.5 text-base text-[#3B1F27] focus:border-[#D44A74] focus:outline-none sm:text-sm"
                 />
               </div>
 
@@ -290,7 +290,7 @@ export function BulkInquiryModal({ open, onClose }: BulkInquiryModalProps) {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="h-11 flex-1 rounded-xl bg-[#B85D3B] px-5 text-sm font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] disabled:opacity-60 cursor-pointer"
+                  className="h-11 flex-1 rounded-xl bg-[#D44A74] px-5 text-sm font-semibold text-[#FFF9FB] transition-colors hover:bg-[#B5355D] disabled:opacity-60 cursor-pointer"
                 >
                   {submitting ? 'Submitting...' : 'Send Bulk Inquiry'}
                 </button>

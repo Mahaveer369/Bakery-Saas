@@ -790,8 +790,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       const committedProduct = data.product ?? { ...product, isAvailable: nextAvailable };
       setProducts((prev) => applyProductPatch(prev, committedProduct));
 
-      const statusLabel = nextAvailable ? 'Available Today' : 'Sold Out Today';
-      const summary = `${committedProduct.name} marked ${statusLabel}`;
+      const statusLabel = nextAvailable ? 'Visible on website' : 'Hidden from website';
+      const summary = `${committedProduct.name} is now ${statusLabel}`;
       if (typeof data.version === 'number') {
         publishCrossTabCatalogSignal({
           version: data.version,
@@ -799,7 +799,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           updatedAt: new Date().toISOString(),
         });
       }
-      setBoardNotice(`${summary} — live on storefront immediately.`);
+      setBoardNotice(`${summary}.`);
       onMenuChanged({
         version: data.version,
         product: committedProduct,
@@ -987,24 +987,24 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   if (!adminToken) {
     return (
       <section className="mx-auto max-w-md px-4 py-16 sm:px-6">
-        <div className="border border-[#2C1E1A]/12 bg-white p-8">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#B85D3B]">
+        <div className="rounded-3xl bg-white p-8 shadow-sm ring-1 ring-[#3B1F27]/10">
+          <div className="flex items-center gap-2 text-xs font-bold text-[#B5355D]">
             <Lock className="h-4 w-4" aria-hidden="true" />
-            <span>Bakery Admin Access</span>
+            <span>Shop Admin Login</span>
           </div>
-          <h1 className="mt-2 font-serif-editorial text-2xl font-semibold text-[#2C1E1A]">
-            {authStatus.needsSetup ? 'Set Kitchen Admin Password' : 'Kitchen Board Sign In'}
+          <h1 className="mt-2 text-2xl font-extrabold text-[#3B1F27]">
+            {authStatus.needsSetup ? 'Set Admin Password' : 'Gurukrupa Admin'}
           </h1>
-          <p className="mt-2 text-sm text-[#6A5850]">
+          <p className="mt-2 text-sm text-[#6E4A55]">
             {authStatus.needsSetup
-              ? 'First-time setup: create a kitchen admin password (minimum 8 characters) to lock and manage menu prices, stock, and paid orders.'
-              : 'Sign in with your bakehouse admin password to manage live item rates, stock, and incoming orders.'}
+              ? 'Create a password (at least 8 characters) to manage prices, menu items, orders, and offers.'
+              : 'Enter your admin password to check orders, change prices, hide items, and manage QR offers.'}
           </p>
 
           <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
             <div>
-              <label htmlFor="admin-password" className="block text-xs font-semibold text-[#2C1E1A]">
-                {authStatus.needsSetup ? 'New Kitchen Admin Password' : 'Admin Password'}
+              <label htmlFor="admin-password" className="block text-xs font-semibold text-[#3B1F27]">
+                {authStatus.needsSetup ? 'New Password' : 'Password'}
               </label>
               <input
                 id="admin-password"
@@ -1014,7 +1014,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
                 placeholder="Enter password"
-                className="mt-1.5 h-11 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3.5 text-sm text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
+                className="mt-1.5 h-11 w-full rounded-xl bg-[#FFF5F8] px-3.5 text-sm text-[#3B1F27] ring-1 ring-[#3B1F27]/15 focus:outline-none focus:ring-2 focus:ring-[#D44A74]"
               />
             </div>
 
@@ -1022,7 +1022,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               <div>
                 <label
                   htmlFor="admin-password-confirm"
-                  className="block text-xs font-semibold text-[#2C1E1A]"
+                  className="block text-xs font-semibold text-[#3B1F27]"
                 >
                   Confirm Password
                 </label>
@@ -1034,13 +1034,13 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   value={confirmPasswordInput}
                   onChange={(e) => setConfirmPasswordInput(e.target.value)}
                   placeholder="Re-enter password"
-                  className="mt-1.5 h-11 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3.5 text-sm text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
+                  className="mt-1.5 h-11 w-full rounded-xl bg-[#FFF5F8] px-3.5 text-sm text-[#3B1F27] ring-1 ring-[#3B1F27]/15 focus:outline-none focus:ring-2 focus:ring-[#D44A74]"
                 />
               </div>
             )}
 
             {authError && (
-              <p role="alert" className="text-xs text-[#A63A24]">
+              <p role="alert" className="text-xs font-semibold text-[#9B2C2C]">
                 {authError}
               </p>
             )}
@@ -1048,13 +1048,13 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
             <button
               type="submit"
               disabled={authSubmitting || !authStatus.loaded}
-              className="h-11 w-full bg-[#2C1E1A] text-sm font-semibold text-[#FAF7F2] transition-colors hover:bg-[#B85D3B] cursor-pointer"
+              className="h-11 w-full rounded-full bg-[#D44A74] text-sm font-bold text-white transition-colors hover:bg-[#B5355D] cursor-pointer"
             >
               {authSubmitting
-                ? 'Verifying...'
+                ? 'Checking...'
                 : authStatus.needsSetup
-                  ? 'Save Password & Enter Kitchen'
-                  : 'Enter Kitchen Board'}
+                  ? 'Save Password & Sign In'
+                  : 'Sign In'}
             </button>
           </form>
         </div>
@@ -1083,13 +1083,13 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   return (
     <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#2C1E1A]/10 pb-6">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#3B1F27]/10 pb-6">
         <div>
-          <p className="text-xs font-medium text-[#6A5850]">
-            {SHOP_INFO.name} ({SHOP_INFO.shortLocation}) · Live Database & SSE Sync
+          <p className="text-xs font-medium text-[#6E4A55]">
+            {SHOP_INFO.name} · {SHOP_INFO.shortLocation}
           </p>
-          <h1 className="mt-1 font-serif-editorial text-3xl font-semibold text-[#2C1E1A]">
-            Kitchen & Rate Card Console
+          <h1 className="mt-1 text-3xl font-extrabold tracking-tight text-[#3B1F27]">
+            Shop Counter
           </h1>
         </div>
 
@@ -1097,21 +1097,21 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => void handleSaveStoreConfig({ ...storeConfig, isOpen: !storeConfig.isOpen })}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer ${
               storeConfig.isOpen
-                ? 'bg-[#4F614C] text-[#FAF7F2] hover:bg-[#3D4C3A]'
-                : 'bg-[#A63A24] text-white hover:bg-[#8A2E1C]'
+                ? 'bg-[#1F7A3E] text-white hover:bg-[#176130]'
+                : 'bg-[#9B2C2C] text-white hover:bg-[#7F2222]'
             }`}
           >
-            <span>{storeConfig.isOpen ? 'Store OPEN' : 'Store PAUSED'}</span>
+            <span>{storeConfig.isOpen ? 'Shop Open' : 'Shop Paused'}</span>
           </button>
           <button
             type="button"
             onClick={handleToggleChime}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold cursor-pointer ring-1 ${
               chimeEnabled
-                ? 'border-[#B85D3B] bg-[#B85D3B]/10 text-[#B85D3B]'
-                : 'border-[#2C1E1A]/20 bg-white text-[#6A5850]'
+                ? 'bg-[#FDE9EE] text-[#B5355D] ring-[#D44A74]'
+                : 'bg-white text-[#6E4A55] ring-[#3B1F27]/15'
             }`}
           >
             {chimeEnabled ? (
@@ -1119,12 +1119,12 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
             ) : (
               <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{chimeEnabled ? 'Chime On' : 'Chime Off'}</span>
+            <span>{chimeEnabled ? 'Sound On' : 'Sound Off'}</span>
           </button>
           <button
             type="button"
             onClick={() => void loadKitchenData()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 py-2 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#3B1F27] ring-1 ring-[#3B1F27]/15 hover:bg-[#FDE9EE] cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Refresh</span>
@@ -1132,45 +1132,45 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => void handleExportCsv()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 py-2 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#3B1F27] ring-1 ring-[#3B1F27]/15 hover:bg-[#FDE9EE] cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Export CSV</span>
+            <span>CSV</span>
           </button>
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 px-3 py-2 text-xs font-semibold text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-xs font-semibold text-[#6E4A55] ring-1 ring-[#3B1F27]/15 hover:text-[#9B2C2C] cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Sign Out</span>
+            <span>Sign out</span>
           </button>
         </div>
       </div>
 
       {/* Compact Metrics Strip */}
-      <div className="mt-6 grid grid-cols-2 gap-4 border-b border-[#2C1E1A]/10 pb-6 sm:grid-cols-4">
+      <div className="mt-6 grid grid-cols-2 gap-4 border-b border-[#3B1F27]/10 pb-6 sm:grid-cols-4">
         <div>
-          <p className="text-xs text-[#6A5850]">Active Paid Orders</p>
-          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#2C1E1A] tabular-nums">
+          <p className="text-xs text-[#6E4A55]">Active Orders</p>
+          <p className="mt-1 text-2xl font-extrabold text-[#3B1F27] tabular-nums">
             {orders.filter((o) => o.paymentStatus === 'PAID' && o.fulfillmentStatus !== 'DELIVERED').length}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#6A5850]">Paid Revenue</p>
-          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#2C1E1A] tabular-nums">
+          <p className="text-xs text-[#6E4A55]">Paid Total</p>
+          <p className="mt-1 text-2xl font-extrabold text-[#3B1F27] tabular-nums">
             {formatINR(paidRevenuePaise)}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#6A5850]">Menu Items / Priced SKUs</p>
-          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#4F614C] tabular-nums">
-            {products.length} / {flatVariants.length}
+          <p className="text-xs text-[#6E4A55]">Visible / Hidden</p>
+          <p className="mt-1 text-2xl font-extrabold text-[#1F7A3E] tabular-nums">
+            {products.filter((p) => p.isAvailable).length} / {products.filter((p) => !p.isAvailable).length}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#6A5850]">Logged Rate Revisions</p>
-          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#B85D3B] tabular-nums">
+          <p className="text-xs text-[#6E4A55]">Price Changes</p>
+          <p className="mt-1 text-2xl font-extrabold text-[#B5355D] tabular-nums">
             {auditLogs.length}
           </p>
         </div>
@@ -1178,85 +1178,92 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
 
       {/* Workspace Tabs */}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="inline-flex flex-wrap border border-[#2C1E1A]/15 bg-white p-1">
+        <div className="inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-sm ring-1 ring-[#3B1F27]/10">
           <button
             type="button"
             onClick={() => setActiveTab('queue')}
-            className={`px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'queue'
-                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                ? 'bg-[#D44A74] text-white'
+                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
             }`}
           >
-            Orders Queue
+            <span>Orders</span>
+            <span
+              className={`inline-flex min-w-[18px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none tabular-nums ${
+                activeTab === 'queue' ? 'bg-white/25 text-white' : 'bg-[#FDE9EE] text-[#B5355D]'
+              }`}
+            >
+              {orders.filter((o) => o.fulfillmentStatus !== 'DELIVERED' && o.fulfillmentStatus !== 'CANCELLED').length}
+            </span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('pricing')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'pricing'
-                ? 'bg-[#B85D3B] text-[#FAF7F2]'
-                : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                ? 'bg-[#D44A74] text-white'
+                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
             }`}
           >
             <IndianRupee className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Pricing & Rate Card</span>
+            <span>Prices</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('menu')}
-            className={`px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+            className={`rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'menu'
-                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                ? 'bg-[#D44A74] text-white'
+                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
             }`}
           >
-            Daily Menu & Stock
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('inquiries')}
-            className={`px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
-              activeTab === 'inquiries'
-                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                : 'text-[#6A5850] hover:text-[#2C1E1A]'
-            }`}
-          >
-            Bulk Inquiries ({inquiries.filter((i) => i.status === 'NEW').length})
+            Menu (Show / Hide)
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'settings'
-                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                ? 'bg-[#D44A74] text-white'
+                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
             }`}
           >
             <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Store & Promos</span>
+            <span>Offers &amp; QR</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('inquiries')}
+            className={`rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
+              activeTab === 'inquiries'
+                ? 'bg-[#D44A74] text-white'
+                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
+            }`}
+          >
+            Bulk Cakes ({inquiries.filter((i) => i.status === 'NEW').length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('security')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap ${
               activeTab === 'security'
-                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                ? 'bg-[#D44A74] text-white'
+                : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Security Log</span>
+            <span>Security</span>
           </button>
         </div>
 
         {activeTab === 'queue' && (
-          <label className="inline-flex items-center gap-2 text-xs text-[#6A5850] cursor-pointer">
+          <label className="inline-flex items-center gap-2 text-xs text-[#6E4A55] cursor-pointer">
             <input
               type="checkbox"
               checked={includeUnpaid}
               onChange={(e) => setIncludeUnpaid(e.target.checked)}
-              className="accent-[#B85D3B]"
+              className="accent-[#D44A74]"
             />
             <span>Include unpaid / abandoned carts</span>
           </label>
@@ -1266,7 +1273,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => setShowBulkPanel((v) => !v)}
-            className="inline-flex items-center gap-1.5 border border-[#2C1E1A]/20 bg-white px-4 py-2 text-xs font-semibold text-[#2C1E1A] hover:border-[#B85D3B] hover:text-[#B85D3B] cursor-pointer"
+            className="inline-flex items-center gap-1.5 border border-[#3B1F27]/20 bg-white px-4 py-2 text-xs font-semibold text-[#3B1F27] hover:border-[#D44A74] hover:text-[#D44A74] cursor-pointer"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{showBulkPanel ? 'Hide Bulk Adjustment' : 'Bulk Category Rate Revision'}</span>
@@ -1277,7 +1284,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 bg-[#B85D3B] px-4 py-2 text-xs font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-[#D44A74] px-4 py-2 text-xs font-semibold text-[#FFF9FB] hover:bg-[#B5355D] cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{showAddForm ? 'Close Form' : 'Add Bake'}</span>
@@ -1297,7 +1304,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       {boardNotice && (
         <div
           role="status"
-          className="mt-4 flex items-center justify-between gap-4 border border-[#4F614C]/30 bg-[#4F614C]/10 px-4 py-3 text-xs font-medium text-[#2C1E1A]"
+          className="mt-4 flex items-center justify-between gap-4 border border-[#4F614C]/30 bg-[#4F614C]/10 px-4 py-3 text-xs font-medium text-[#3B1F27]"
         >
           <span>{boardNotice}</span>
           <button
@@ -1314,10 +1321,10 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       {activeTab === 'queue' && (
         <div className="mt-6 space-y-6">
           {/* Search, Status & Date Range Filters */}
-          <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#2C1E1A]/12 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#3B1F27]/12 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
             <div className="relative lg:col-span-2">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
                 aria-hidden="true"
               />
               <input
@@ -1329,7 +1336,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   setOrderPage(1);
                 }}
                 placeholder="Search BAK-..., name, or phone"
-                className="h-9 w-full rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] pl-9 pr-3 text-xs"
+                className="h-9 w-full rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] pl-9 pr-3 text-xs"
               />
             </div>
             <select
@@ -1339,7 +1346,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 setOrderStatusFilter(e.target.value as 'ALL' | FulfillmentStatus);
                 setOrderPage(1);
               }}
-              className="h-9 rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-2.5 text-xs"
+              className="h-9 rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] px-2.5 text-xs"
             >
               <option value="ALL">All Statuses</option>
               <option value="CONFIRMED">Confirmed</option>
@@ -1356,7 +1363,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 setOrderDateFrom(e.target.value);
                 setOrderPage(1);
               }}
-              className="h-9 rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-2.5 text-xs"
+              className="h-9 rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] px-2.5 text-xs"
             />
             <input
               type="date"
@@ -1366,32 +1373,32 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 setOrderDateTo(e.target.value);
                 setOrderPage(1);
               }}
-              className="h-9 rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-2.5 text-xs"
+              className="h-9 rounded-lg border border-[#3B1F27]/20 bg-[#FFF9FB] px-2.5 text-xs"
             />
           </div>
 
           {loadingData && orders.length === 0 ? (
-            <p className="text-sm text-[#6A5850]">Loading kitchen orders...</p>
+            <p className="text-sm text-[#6E4A55]">Loading kitchen orders...</p>
           ) : Object.keys(groupedOrders).length === 0 ? (
-            <div className="rounded-xl border border-[#2C1E1A]/10 bg-white p-10 text-center">
-              <p className="font-serif-editorial text-xl text-[#2C1E1A]">
+            <div className="rounded-xl border border-[#3B1F27]/10 bg-white p-10 text-center">
+              <p className="font-serif-editorial text-xl text-[#3B1F27]">
                 No matching orders in queue
               </p>
-              <p className="mt-1 text-xs text-[#6A5850]">
+              <p className="mt-1 text-xs text-[#6E4A55]">
                 Try clearing search/date filters. Confirmed online and Pay at Pickup orders appear here automatically.
               </p>
             </div>
           ) : (
             Object.entries(groupedOrders).map(([slotLabel, slotOrders]) => (
               <div key={slotLabel}>
-                <h2 className="border-b border-[#2C1E1A]/12 pb-2 font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+                <h2 className="border-b border-[#3B1F27]/12 pb-2 font-serif-editorial text-lg font-semibold text-[#3B1F27]">
                   Slot: {slotLabel}{' '}
-                  <span className="font-sans text-xs font-normal text-[#6A5850] tabular-nums">
+                  <span className="font-sans text-xs font-normal text-[#6E4A55] tabular-nums">
                     ({slotOrders.length} {slotOrders.length === 1 ? 'order' : 'orders'})
                   </span>
                 </h2>
 
-                <div className="mt-4 divide-y divide-[#2C1E1A]/10 rounded-xl border border-[#2C1E1A]/10 bg-white">
+                <div className="mt-4 divide-y divide-[#3B1F27]/10 rounded-xl border border-[#3B1F27]/10 bg-white">
                   {slotOrders.map((order) => {
                     const nextAction = NEXT_STATUS_ACTION[order.fulfillmentStatus];
                     const isPayAtPickupUnpaid =
@@ -1405,8 +1412,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                         className="flex flex-col justify-between gap-4 p-5 lg:flex-row lg:items-center"
                       >
                         <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#6A5850]">
-                            <span className="font-mono font-semibold text-[#2C1E1A]">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#6E4A55]">
+                            <span className="font-mono font-semibold text-[#3B1F27]">
                               {order.orderNumber}
                             </span>
                             <span aria-hidden="true">·</span>
@@ -1422,28 +1429,28 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                               {isPayAtPickupUnpaid ? 'PAY AT PICKUP' : order.paymentStatus}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span className="font-semibold text-[#B85D3B]">
+                            <span className="font-semibold text-[#D44A74]">
                               {STATUS_LABELS[order.fulfillmentStatus]}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span>{order.fulfillmentType}</span>
                           </div>
 
-                          <p className="text-sm font-semibold text-[#2C1E1A]">
+                          <p className="text-sm font-semibold text-[#3B1F27]">
                             {order.customerName}{' '}
-                            <span className="font-normal text-[#6A5850] tabular-nums">
+                            <span className="font-normal text-[#6E4A55] tabular-nums">
                               ({order.customerPhone})
                             </span>
                           </p>
 
-                          <ul className="space-y-0.5 text-xs text-[#2C1E1A]">
+                          <ul className="space-y-0.5 text-xs text-[#3B1F27]">
                             {order.items.map((item) => (
                               <li key={item.id}>
                                 <span className="font-semibold tabular-nums">{item.quantity}×</span>{' '}
                                 {item.productNameSnapshot} ({item.variantLabelSnapshot}
                                 {item.isEggless ? ', Eggless' : ', Classic'})
                                 {item.customMessage && (
-                                  <span className="ml-1.5 italic text-[#B85D3B]">
+                                  <span className="ml-1.5 italic text-[#D44A74]">
                                     — Plaque: “{item.customMessage}”
                                   </span>
                                 )}
@@ -1452,21 +1459,21 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                           </ul>
 
                           {order.deliveryAddress && (
-                            <p className="text-xs text-[#6A5850]">
+                            <p className="text-xs text-[#6E4A55]">
                               Deliver to: {order.deliveryAddress.line1}, {order.deliveryAddress.pinCode}
                             </p>
                           )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <span className="mr-1 font-semibold text-sm text-[#2C1E1A] tabular-nums">
+                          <span className="mr-1 font-semibold text-sm text-[#3B1F27] tabular-nums">
                             {formatINR(order.totalPaise, { showDecimals: true })}
                           </span>
 
                           <button
                             type="button"
                             onClick={() => setKotOrder(order)}
-                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2C1E1A]/20 bg-white px-2.5 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer whitespace-nowrap"
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#3B1F27]/20 bg-white px-2.5 text-xs font-semibold text-[#3B1F27] hover:border-[#3B1F27] cursor-pointer whitespace-nowrap"
                           >
                             <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                             <span>KOT</span>
@@ -1498,7 +1505,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                             <button
                               type="button"
                               onClick={() => void handleAdvanceStatus(order.id, nextAction.next)}
-                              className="h-8 rounded-lg bg-[#B85D3B] px-3.5 text-xs font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] cursor-pointer whitespace-nowrap"
+                              className="h-8 rounded-lg bg-[#D44A74] px-3.5 text-xs font-semibold text-[#FFF9FB] transition-colors hover:bg-[#B5355D] cursor-pointer whitespace-nowrap"
                             >
                               {nextAction.label}
                             </button>
@@ -1510,7 +1517,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                               <button
                                 type="button"
                                 onClick={() => void handleRefundOrder(order.id)}
-                                className="h-8 rounded-lg border border-[#2C1E1A]/20 px-3 text-xs font-semibold text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer whitespace-nowrap"
+                                className="h-8 rounded-lg border border-[#3B1F27]/20 px-3 text-xs font-semibold text-[#6E4A55] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer whitespace-nowrap"
                               >
                                 Refund
                               </button>
@@ -1526,7 +1533,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
 
           {/* Pagination Controls */}
           {orderTotal > orderPageSize && (
-            <div className="flex items-center justify-between border-t border-[#2C1E1A]/10 pt-4 text-xs text-[#6A5850]">
+            <div className="flex items-center justify-between border-t border-[#3B1F27]/10 pt-4 text-xs text-[#6E4A55]">
               <span className="tabular-nums">
                 Page {orderPage} of {Math.max(1, Math.ceil(orderTotal / orderPageSize))} · {orderTotal} total order(s)
               </span>
@@ -1535,7 +1542,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   type="button"
                   disabled={orderPage <= 1}
                   onClick={() => setOrderPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 font-semibold text-[#2C1E1A] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#3B1F27]/20 bg-white px-3 font-semibold text-[#3B1F27] disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Prev</span>
@@ -1544,7 +1551,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   type="button"
                   disabled={orderPage * orderPageSize >= orderTotal}
                   onClick={() => setOrderPage((p) => p + 1)}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 font-semibold text-[#2C1E1A] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#3B1F27]/20 bg-white px-3 font-semibold text-[#3B1F27] disabled:opacity-40 cursor-pointer"
                 >
                   <span>Next</span>
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1562,32 +1569,32 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           {showBulkPanel && (
             <form
               onSubmit={handleApplyBulkRevision}
-              className="border border-[#B85D3B]/30 bg-[#F3EDE3]/70 p-6"
+              className="border border-[#D44A74]/30 bg-[#FDE9EE]/70 p-6"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
-                  <h2 className="font-serif-editorial text-xl font-semibold text-[#2C1E1A]">
+                  <h2 className="font-serif-editorial text-xl font-semibold text-[#3B1F27]">
                     Bulk Category Rate Revision
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#6A5850]">
+                  <p className="mt-0.5 text-xs text-[#6E4A55]">
                     Atomically adjust base prices across a category in a single row-locked ACID transaction, log every SKU change, and sync live to the storefront.
                   </p>
                 </div>
-                <span className="text-xs font-semibold text-[#B85D3B] tabular-nums">
+                <span className="text-xs font-semibold text-[#D44A74] tabular-nums">
                   Affects {bulkTargetCount} SKU{bulkTargetCount === 1 ? '' : 's'}
                 </span>
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <div>
-                  <label htmlFor="bulk-cat" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-cat" className="block text-xs font-semibold text-[#3B1F27]">
                     Category Scope
                   </label>
                   <select
                     id="bulk-cat"
                     value={bulkCategory}
                     onChange={(e) => setBulkCategory(e.target.value as 'all' | ProductCategory)}
-                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
+                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
                   >
                     <option value="all">All Categories ({flatVariants.length} SKUs)</option>
                     {CATEGORY_ORDER.map((cat) => (
@@ -1599,14 +1606,14 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-mode" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-mode" className="block text-xs font-semibold text-[#3B1F27]">
                     Adjustment Type
                   </label>
                   <select
                     id="bulk-mode"
                     value={bulkMode}
                     onChange={(e) => setBulkMode(e.target.value as 'percent' | 'flat_rupees')}
-                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
+                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
                   >
                     <option value="percent">Percentage (%)</option>
                     <option value="flat_rupees">Flat Amount (₹)</option>
@@ -1614,7 +1621,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-amt" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-amt" className="block text-xs font-semibold text-[#3B1F27]">
                     {bulkMode === 'percent' ? 'Change (% e.g. 5 or -5)' : 'Change (₹ e.g. 10 or -10)'}
                   </label>
                   <input
@@ -1624,19 +1631,19 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     required
                     value={bulkAmount}
                     onChange={(e) => setBulkAmount(e.target.value)}
-                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A] tabular-nums"
+                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27] tabular-nums"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-round" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-round" className="block text-xs font-semibold text-[#3B1F27]">
                     Rounding Rule
                   </label>
                   <select
                     id="bulk-round"
                     value={bulkRound}
                     onChange={(e) => setBulkRound(Number(e.target.value) === 5 ? 5 : 1)}
-                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
+                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
                   >
                     <option value={1}>Nearest ₹1</option>
                     <option value={5}>Nearest ₹5</option>
@@ -1644,7 +1651,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-reason" className="block text-xs font-semibold text-[#2C1E1A]">
+                  <label htmlFor="bulk-reason" className="block text-xs font-semibold text-[#3B1F27]">
                     Audit Reason
                   </label>
                   <input
@@ -1653,7 +1660,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     value={bulkReason}
                     onChange={(e) => setBulkReason(e.target.value)}
                     placeholder="Reason for revision"
-                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
+                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
                   />
                 </div>
               </div>
@@ -1662,7 +1669,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <button
                   type="submit"
                   disabled={bulkApplying}
-                  className="bg-[#B85D3B] px-5 py-2.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] disabled:opacity-60 cursor-pointer"
+                  className="bg-[#D44A74] px-5 py-2.5 text-xs font-semibold text-[#FFF9FB] hover:bg-[#B5355D] disabled:opacity-60 cursor-pointer"
                 >
                   {bulkApplying ? 'Applying Revision...' : `Apply to ${bulkTargetCount} SKUs`}
                 </button>
@@ -1671,11 +1678,11 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           )}
 
           {/* Filter & Reason Toolbar */}
-          <div className="flex flex-col justify-between gap-3 border border-[#2C1E1A]/12 bg-white p-4 md:flex-row md:items-center">
+          <div className="flex flex-col justify-between gap-3 border border-[#3B1F27]/12 bg-white p-4 md:flex-row md:items-center">
             <div className="flex flex-1 flex-wrap items-center gap-2.5">
               <div className="relative w-full sm:w-72">
                 <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
                   aria-hidden="true"
                 />
                 <input
@@ -1684,7 +1691,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   value={rateSearch}
                   onChange={(e) => setRateSearch(e.target.value)}
                   placeholder="Search SKU (e.g. Red Velvet, Paneer Puff)..."
-                  className="h-9 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] pl-9 pr-3 text-xs text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
+                  className="h-9 w-full border border-[#3B1F27]/20 bg-[#FFF9FB] pl-9 pr-3 text-xs text-[#3B1F27] focus:border-[#D44A74] focus:outline-none"
                 />
               </div>
 
@@ -1692,7 +1699,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 aria-label="Filter rate card by category"
                 value={rateCategory}
                 onChange={(e) => setRateCategory(e.target.value as 'all' | ProductCategory)}
-                className="h-9 border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-xs font-medium text-[#2C1E1A]"
+                className="h-9 border border-[#3B1F27]/20 bg-[#FFF9FB] px-3 text-xs font-medium text-[#3B1F27]"
               >
                 <option value="all">All Categories ({flatVariants.length} SKUs)</option>
                 {CATEGORY_ORDER.map((cat) => (
@@ -1704,7 +1711,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
             </div>
 
             <div className="flex items-center gap-2">
-              <label htmlFor="rate-audit-reason" className="text-xs text-[#6A5850] whitespace-nowrap">
+              <label htmlFor="rate-audit-reason" className="text-xs text-[#6E4A55] whitespace-nowrap">
                 Audit note:
               </label>
               <input
@@ -1713,16 +1720,16 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 value={rateReason}
                 onChange={(e) => setRateReason(e.target.value)}
                 placeholder="Reason logged on save"
-                className="h-9 w-48 border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-xs text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
+                className="h-9 w-48 border border-[#3B1F27]/20 bg-[#FFF9FB] px-3 text-xs text-[#3B1F27] focus:border-[#D44A74] focus:outline-none"
               />
             </div>
           </div>
 
           {/* Live Editable Rate Table (Direct Net INR Counter Rates) */}
-          <div className="overflow-x-auto rounded-xl border border-[#2C1E1A]/12 bg-white">
+          <div className="overflow-x-auto rounded-xl border border-[#3B1F27]/12 bg-white">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#2C1E1A]/15 bg-[#F3EDE3]/80 font-semibold text-[#2C1E1A]">
+                <tr className="border-b border-[#3B1F27]/15 bg-[#FDE9EE]/80 font-semibold text-[#3B1F27]">
                   <th className="px-4 py-3">Item & Variant</th>
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3 text-right">Menu Price (₹)</th>
@@ -1730,7 +1737,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   <th className="px-4 py-3 text-right">Publish</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#2C1E1A]/10">
+              <tbody className="divide-y divide-[#3B1F27]/10">
                 {filteredRateRows.map(({ product, variant }) => {
                   const draft = getVariantDraft(variant);
                   const draftPricePaise = Number.isFinite(Number(draft.priceRupees))
@@ -1744,21 +1751,21 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     <tr
                       key={variant.id}
                       className={`transition-colors ${
-                        dirty ? 'bg-[#B85D3B]/[0.05]' : 'hover:bg-[#FAF7F2]'
+                        dirty ? 'bg-[#D44A74]/[0.05]' : 'hover:bg-[#FFF9FB]'
                       }`}
                     >
                       <td className="px-4 py-3">
-                        <p className="font-serif-editorial text-sm font-semibold text-[#2C1E1A]">
+                        <p className="font-serif-editorial text-sm font-semibold text-[#3B1F27]">
                           {product.name}
                         </p>
-                        <p className="text-[11px] text-[#6A5850]">
+                        <p className="text-[11px] text-[#6E4A55]">
                           {variant.label}
                           {!product.isAvailable && (
                             <span className="ml-2 font-semibold text-[#A63A24]">· Sold Out</span>
                           )}
                         </p>
                       </td>
-                      <td className="px-4 py-3 text-[#6A5850] whitespace-nowrap">
+                      <td className="px-4 py-3 text-[#6E4A55] whitespace-nowrap">
                         {CATEGORY_META[product.category]?.shortLabel}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -1778,30 +1785,30 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                               void handleSaveVariantRate(product, variant);
                             }
                           }}
-                          className="h-8 w-24 rounded-md border border-[#2C1E1A]/20 bg-white px-2 text-right font-semibold text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none"
+                          className="h-8 w-24 rounded-md border border-[#3B1F27]/20 bg-white px-2 text-right font-semibold text-[#3B1F27] tabular-nums focus:border-[#D44A74] focus:outline-none"
                         />
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold text-[#2C1E1A] tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3 text-right font-semibold text-[#3B1F27] tabular-nums whitespace-nowrap">
                         {formatINR(Math.max(0, draftPricePaise))}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {justSaved ? (
-                          <span className="inline-flex items-center gap-1 font-semibold text-[#4F614C]">
+                          <span className="inline-flex items-center gap-1 font-bold text-[#1F7A3E]">
                             <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Live</span>
+                            <span>Saved</span>
                           </span>
                         ) : (
                           <button
                             type="button"
                             disabled={!dirty || isSaving}
                             onClick={() => void handleSaveVariantRate(product, variant)}
-                            className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+                            className={`rounded-full px-4 py-1.5 font-bold transition-colors ${
                               dirty
-                                ? 'bg-[#B85D3B] text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer'
-                                : 'border border-[#2C1E1A]/15 text-[#6A5850]/60 cursor-not-allowed'
+                                ? 'bg-[#D44A74] text-white hover:bg-[#B5355D] cursor-pointer'
+                                : 'bg-[#FFF5F8] text-[#6E4A55]/60 cursor-not-allowed'
                             }`}
                           >
-                            {isSaving ? 'Saving...' : 'Save Rate'}
+                            {isSaving ? 'Saving...' : 'Save'}
                           </button>
                         )}
                       </td>
@@ -1811,56 +1818,56 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               </tbody>
             </table>
             {filteredRateRows.length === 0 && (
-              <div className="p-8 text-center text-sm text-[#6A5850]">
+              <div className="p-8 text-center text-sm text-[#6E4A55]">
                 No menu SKUs match “{rateSearch}”.
               </div>
             )}
           </div>
 
           {/* Immutable Price Revision Audit Log */}
-          <div className="rounded-xl border border-[#2C1E1A]/12 bg-white p-6">
+          <div className="rounded-xl border border-[#3B1F27]/12 bg-white p-6">
             <div className="flex items-center gap-2">
-              <History className="h-4 w-4 text-[#B85D3B]" aria-hidden="true" />
-              <h2 className="font-serif-editorial text-xl font-semibold text-[#2C1E1A]">
+              <History className="h-4 w-4 text-[#D44A74]" aria-hidden="true" />
+              <h2 className="font-serif-editorial text-xl font-semibold text-[#3B1F27]">
                 Recent Rate Revision Audit Log
               </h2>
             </div>
-            <p className="mt-1 text-xs text-[#6A5850]">
+            <p className="mt-1 text-xs text-[#6E4A55]">
               Every price update is recorded atomically inside the database transaction alongside the live catalog version bump.
             </p>
 
             {auditLogs.length === 0 ? (
-              <p className="mt-4 text-xs text-[#6A5850]">
+              <p className="mt-4 text-xs text-[#6E4A55]">
                 No rate revisions recorded yet. Edit any item price above to see live audit history here.
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-[#2C1E1A]/12 text-[#6A5850]">
+                    <tr className="border-b border-[#3B1F27]/12 text-[#6E4A55]">
                       <th className="py-2 pr-4 font-semibold">Item & Variant</th>
                       <th className="py-2 pr-4 font-semibold">Rate Change</th>
                       <th className="py-2 pr-4 font-semibold">Reason</th>
                       <th className="py-2 font-semibold text-right">Timestamp</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#2C1E1A]/10">
+                  <tbody className="divide-y divide-[#3B1F27]/10">
                     {auditLogs.slice(0, 15).map((log) => (
                       <tr key={log.id}>
-                        <td className="py-2.5 pr-4 font-medium text-[#2C1E1A]">
+                        <td className="py-2.5 pr-4 font-medium text-[#3B1F27]">
                           {log.productName}{' '}
-                          <span className="text-[#6A5850]">({log.variantLabel})</span>
+                          <span className="text-[#6E4A55]">({log.variantLabel})</span>
                         </td>
                         <td className="py-2.5 pr-4 tabular-nums">
-                          <span className="text-[#6A5850] line-through">
+                          <span className="text-[#6E4A55] line-through">
                             {formatINR(log.oldPricePaise, { showDecimals: true })}
                           </span>{' '}
-                          <span className="font-semibold text-[#B85D3B]">
+                          <span className="font-semibold text-[#D44A74]">
                             → {formatINR(log.newPricePaise, { showDecimals: true })}
                           </span>
                         </td>
-                        <td className="py-2.5 pr-4 text-[#6A5850]">{log.reason}</td>
-                        <td className="py-2.5 text-right text-[#6A5850] tabular-nums whitespace-nowrap">
+                        <td className="py-2.5 pr-4 text-[#6E4A55]">{log.reason}</td>
+                        <td className="py-2.5 text-right text-[#6E4A55] tabular-nums whitespace-nowrap">
                           {new Date(log.changedAt).toLocaleString('en-IN', {
                             day: 'numeric',
                             month: 'short',
@@ -1884,13 +1891,13 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           {showAddForm && (
             <form
               onSubmit={handleCreateProduct}
-              className="grid grid-cols-1 gap-4 border border-[#2C1E1A]/15 bg-white p-6 sm:grid-cols-2"
+              className="grid grid-cols-1 gap-4 border border-[#3B1F27]/15 bg-white p-6 sm:grid-cols-2"
             >
-              <h2 className="sm:col-span-2 font-serif-editorial text-xl font-semibold text-[#2C1E1A]">
+              <h2 className="sm:col-span-2 font-serif-editorial text-xl font-semibold text-[#3B1F27]">
                 Add New Menu Item
               </h2>
               <div>
-                <label htmlFor="new-prod-name" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-name" className="block text-xs font-semibold text-[#3B1F27]">
                   Bake Name
                 </label>
                 <input
@@ -1899,18 +1906,18 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Belgian Truffle Cool Cake"
-                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-category" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-category" className="block text-xs font-semibold text-[#3B1F27]">
                   Category
                 </label>
                 <select
                   id="new-prod-category"
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value as ProductCategory)}
-                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-sm"
                 >
                   {CATEGORY_ORDER.map((cat) => (
                     <option key={cat} value={cat}>
@@ -1920,7 +1927,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="new-prod-desc" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-desc" className="block text-xs font-semibold text-[#3B1F27]">
                   Description
                 </label>
                 <textarea
@@ -1930,11 +1937,11 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
                   placeholder="Silky chocolate sponge layered with chilled truffle ganache."
-                  className="mt-1 w-full border border-[#2C1E1A]/20 p-3 text-sm"
+                  className="mt-1 w-full border border-[#3B1F27]/20 p-3 text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-variant" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-variant" className="block text-xs font-semibold text-[#3B1F27]">
                   Variant Label
                 </label>
                 <input
@@ -1942,11 +1949,11 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   required
                   value={newVariantLabel}
                   onChange={(e) => setNewVariantLabel(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-price" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-price" className="block text-xs font-semibold text-[#3B1F27]">
                   Menu Price (₹)
                 </label>
                 <input
@@ -1956,11 +1963,11 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   min={5}
                   value={newPriceRupees}
                   onChange={(e) => setNewPriceRupees(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
+                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-stock" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-stock" className="block text-xs font-semibold text-[#3B1F27]">
                   Daily Stock Limit (blank = unlimited)
                 </label>
                 <input
@@ -1969,11 +1976,11 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   min={0}
                   value={newStock}
                   onChange={(e) => setNewStock(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
+                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-lead" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-lead" className="block text-xs font-semibold text-[#3B1F27]">
                   Lead Time (Hours)
                 </label>
                 <input
@@ -1983,18 +1990,18 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   max={72}
                   value={newLeadHours}
                   onChange={(e) => setNewLeadHours(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
+                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-image" className="block text-xs font-semibold text-[#2C1E1A]">
+                <label htmlFor="new-prod-image" className="block text-xs font-semibold text-[#3B1F27]">
                   Studio Photograph
                 </label>
                 <select
                   id="new-prod-image"
                   value={newImageKey}
                   onChange={(e) => setNewImageKey(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-sm"
                 >
                   {PRODUCT_IMAGE_CHOICES.map((c) => (
                     <option key={c.key} value={c.key}>
@@ -2003,7 +2010,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   ))}
                 </select>
               </div>
-              <div className="flex flex-wrap items-center gap-4 pt-4 text-xs text-[#2C1E1A]">
+              <div className="flex flex-wrap items-center gap-4 pt-4 text-xs text-[#3B1F27]">
                 <label className="inline-flex items-center gap-1.5">
                   <input
                     type="checkbox"
@@ -2035,7 +2042,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               <div className="sm:col-span-2 pt-2">
                 <button
                   type="submit"
-                  className="bg-[#2C1E1A] px-6 py-2.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#B85D3B] cursor-pointer"
+                  className="bg-[#3B1F27] px-6 py-2.5 text-xs font-semibold text-[#FFF9FB] hover:bg-[#D44A74] cursor-pointer"
                 >
                   Save to Daily Menu
                 </button>
@@ -2044,10 +2051,10 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           )}
 
           {/* Filter bar for stock tab */}
-          <div className="flex flex-wrap items-center gap-2.5 border border-[#2C1E1A]/12 bg-white p-4">
+          <div className="flex flex-wrap items-center gap-2.5 border border-[#3B1F27]/12 bg-white p-4">
             <div className="relative w-full sm:w-72">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
                 aria-hidden="true"
               />
               <input
@@ -2056,14 +2063,14 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 value={menuSearch}
                 onChange={(e) => setMenuSearch(e.target.value)}
                 placeholder="Search 84 items for stock / sold-out toggle..."
-                className="h-9 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] pl-9 pr-3 text-xs text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
+                className="h-9 w-full border border-[#3B1F27]/20 bg-[#FFF9FB] pl-9 pr-3 text-xs text-[#3B1F27] focus:border-[#D44A74] focus:outline-none"
               />
             </div>
             <select
               aria-label="Filter stock list by category"
               value={menuCategory}
               onChange={(e) => setMenuCategory(e.target.value as 'all' | ProductCategory)}
-              className="h-9 border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-xs font-medium text-[#2C1E1A]"
+              className="h-9 border border-[#3B1F27]/20 bg-[#FFF9FB] px-3 text-xs font-medium text-[#3B1F27]"
             >
               <option value="all">All Categories ({products.length})</option>
               {CATEGORY_ORDER.map((cat) => (
@@ -2074,7 +2081,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
             </select>
           </div>
 
-          <div className="divide-y divide-[#2C1E1A]/10 border border-[#2C1E1A]/10 bg-white">
+          <div className="divide-y divide-[#3B1F27]/10 border border-[#3B1F27]/10 bg-white">
             {filteredMenuProducts.map((product) => (
               <div
                 key={product.id}
@@ -2085,11 +2092,11 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     <img
                       src={resolveProductImage(product.imageUrl)}
                       alt={product.name}
-                      className="h-14 w-14 rounded-lg border border-[#2C1E1A]/10 bg-[#F3EDE3] object-cover"
+                      className="h-14 w-14 rounded-lg border border-[#3B1F27]/10 bg-[#FDE9EE] object-cover"
                     />
                   </div>
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#6A5850]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E4A55]">
                       <span>{CATEGORY_META[product.category]?.shortLabel}</span>
                       <span aria-hidden="true">·</span>
                       <span>{product.leadTimeHours}h notice</span>
@@ -2097,17 +2104,17 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                       <span
                         className={
                           product.isAvailable
-                            ? 'font-semibold text-[#4F614C]'
-                            : 'font-semibold text-[#A63A24]'
+                            ? 'font-bold text-[#1F7A3E]'
+                            : 'font-bold text-[#9B2C2C]'
                         }
                       >
-                        {product.isAvailable ? 'Available Today' : 'Sold Out Today'}
+                        {product.isAvailable ? 'Visible on site' : 'Hidden from site'}
                       </span>
                     </div>
-                    <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+                    <h3 className="text-base font-bold text-[#3B1F27]">
                       {product.name}
                     </h3>
-                  <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#6A5850]">
+                  <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#6E4A55]">
                     {product.variants.map((v) => {
                       const stockVal = getStockDraftValue(v);
                       const isSavingStock = savingStockVariantId === v.id;
@@ -2139,7 +2146,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                                 void handleStockCommit(product, v, stockVal);
                               }
                             }}
-                            className="h-8 w-16 rounded border border-[#2C1E1A]/20 bg-white px-2 text-xs text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none"
+                            className="h-8 w-16 rounded-lg bg-[#FFF5F8] px-2 text-xs text-[#3B1F27] tabular-nums ring-1 ring-[#3B1F27]/15 focus:outline-none focus:ring-2 focus:ring-[#D44A74]"
                           />
                         </div>
                       );
@@ -2149,8 +2156,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 text-xs font-semibold text-[#2C1E1A] hover:border-[#B85D3B] cursor-pointer whitespace-nowrap">
-                    <ImagePlus className="h-3.5 w-3.5 text-[#B85D3B]" aria-hidden="true" />
+                  <label className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1F27] ring-1 ring-[#3B1F27]/15 hover:bg-[#FDE9EE] cursor-pointer whitespace-nowrap">
+                    <ImagePlus className="h-3.5 w-3.5 text-[#D44A74]" aria-hidden="true" />
                     <span>{uploadingProductId === product.id ? 'Uploading...' : 'Photo'}</span>
                     <input
                       type="file"
@@ -2170,23 +2177,23 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     type="button"
                     disabled={togglingProductId === product.id}
                     onClick={() => void handleToggleAvailability(product)}
-                    className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                    className={`rounded-full px-4 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
                       product.isAvailable
-                        ? 'border border-[#A63A24]/40 text-[#A63A24] hover:bg-[#A63A24] hover:text-white'
-                        : 'bg-[#4F614C] text-[#FAF7F2] hover:bg-[#3D4C3A]'
+                        ? 'bg-[#FDE9EE] text-[#9B2C2C] ring-1 ring-[#9B2C2C]/25 hover:bg-[#9B2C2C] hover:text-white'
+                        : 'bg-[#1F7A3E] text-white hover:bg-[#176130]'
                     }`}
                   >
                     {togglingProductId === product.id
-                      ? 'Updating...'
+                      ? 'Saving...'
                       : product.isAvailable
-                        ? 'Mark Sold Out Today'
-                        : 'Restock for Today'}
+                        ? 'Hide on site'
+                        : 'Show on site'}
                   </button>
                   <button
                     type="button"
                     aria-label={`Delete ${product.name}`}
                     onClick={() => void handleDeleteProduct(product)}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2C1E1A]/15 text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#3B1F27]/15 text-[#6E4A55] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>

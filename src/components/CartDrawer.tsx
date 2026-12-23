@@ -55,6 +55,9 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
 
   const pricing = calculateOrderPricing({
     items: items.map((i) => ({
+      productId: i.productId,
+      category: i.category,
+      variantLabel: i.variantLabel,
       unitPricePaise: i.unitPricePaise,
       quantity: i.quantity,
       taxRateBps: i.taxRateBps,
@@ -102,24 +105,24 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
       role="dialog"
       aria-modal="true"
       aria-label="Shopping bag"
-      className="fixed inset-0 z-50 flex items-end justify-end bg-[#2C1E1A]/55 backdrop-blur-[2px] sm:items-stretch"
+      className="fixed inset-0 z-50 flex items-end justify-end bg-[#3B1F27]/55 backdrop-blur-[2px] sm:items-stretch"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeDrawer();
       }}
     >
-      <aside className="animate-fade-up flex h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-[#FAF7F2] shadow-2xl sm:h-full sm:rounded-none">
+      <aside className="animate-fade-up flex h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-[#FFF9FB] shadow-2xl sm:h-full sm:rounded-none">
         {/* Mobile grab handle */}
         <div className="flex justify-center pt-2.5 pb-0.5 sm:hidden" aria-hidden="true">
-          <span className="h-1 w-10 rounded-full bg-[#2C1E1A]/20" />
+          <span className="h-1 w-10 rounded-full bg-[#3B1F27]/20" />
         </div>
 
         {/* Drawer Header */}
-        <div className="flex items-center justify-between border-b border-[#2C1E1A]/10 px-4 py-3.5 sm:px-6 sm:py-5">
+        <div className="flex items-center justify-between border-b border-[#3B1F27]/10 px-4 py-3.5 sm:px-6 sm:py-5">
           <div>
-            <h2 className="font-serif-editorial text-xl font-semibold text-[#2C1E1A] sm:text-2xl">
+            <h2 className="font-serif-editorial text-xl font-semibold text-[#3B1F27] sm:text-2xl">
               Your Bag
             </h2>
-            <p className="mt-0.5 text-xs text-[#6A5850] tabular-nums">
+            <p className="mt-0.5 text-xs text-[#6E4A55] tabular-nums">
               {items.reduce((acc, item) => acc + item.quantity, 0)} item(s) · Server-verified INR pricing
             </p>
           </div>
@@ -127,15 +130,15 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
             type="button"
             onClick={closeDrawer}
             aria-label="Close shopping bag"
-            className="flex h-11 w-11 items-center justify-center rounded-full text-[#2C1E1A] transition-colors hover:bg-[#F3EDE3] sm:h-10 sm:w-10 cursor-pointer"
+            className="flex h-11 w-11 items-center justify-center rounded-full text-[#3B1F27] transition-colors hover:bg-[#FDE9EE] sm:h-10 sm:w-10 cursor-pointer"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
         {/* Fulfillment Switch */}
-        <div className="border-b border-[#2C1E1A]/10 px-4 py-3 sm:px-6 sm:py-3.5">
-          <div className="grid grid-cols-2 rounded-xl border border-[#2C1E1A]/15 bg-white p-1 sm:rounded-lg">
+        <div className="border-b border-[#3B1F27]/10 px-4 py-3 sm:px-6 sm:py-3.5">
+          <div className="grid grid-cols-2 rounded-xl border border-[#3B1F27]/15 bg-white p-1 sm:rounded-lg">
             <button
               type="button"
               onClick={() => {
@@ -144,8 +147,8 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               }}
               className={`min-h-[38px] rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap sm:min-h-0 sm:rounded-md ${
                 fulfillmentType === 'DELIVERY'
-                  ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                  : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                  ? 'bg-[#3B1F27] text-[#FFF9FB]'
+                  : 'text-[#6E4A55] hover:text-[#3B1F27]'
               }`}
             >
               Chilled Delivery
@@ -158,8 +161,8 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               }}
               className={`min-h-[38px] rounded-lg py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap sm:min-h-0 sm:rounded-md ${
                 fulfillmentType === 'PICKUP'
-                  ? 'bg-[#2C1E1A] text-[#FAF7F2]'
-                  : 'text-[#6A5850] hover:text-[#2C1E1A]'
+                  ? 'bg-[#3B1F27] text-[#FFF9FB]'
+                  : 'text-[#6E4A55] hover:text-[#3B1F27]'
               }`}
             >
               Bakehouse Pickup
@@ -175,7 +178,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               <div className="flex gap-2">
                 <div className="relative flex-1">
                   <MapPin
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
                     aria-hidden="true"
                   />
                   <input
@@ -190,7 +193,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
                       setPinError(null);
                     }}
                     placeholder={`Chirala PIN (e.g. ${SHOP_INFO.pinCode})`}
-                    className="h-11 w-full rounded-xl border border-[#2C1E1A]/20 bg-white pl-9 pr-3 text-base text-[#2C1E1A] placeholder:text-[#6A5850]/65 focus:border-[#B85D3B] focus:outline-none tabular-nums sm:h-10 sm:rounded-lg sm:text-xs"
+                    className="h-11 w-full rounded-xl border border-[#3B1F27]/20 bg-white pl-9 pr-3 text-base text-[#3B1F27] placeholder:text-[#6E4A55]/65 focus:border-[#D44A74] focus:outline-none tabular-nums sm:h-10 sm:rounded-lg sm:text-xs"
                   />
                 </div>
                 <button
@@ -199,7 +202,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
                     const res = checkPinCode(pinCode);
                     setPinError(res.serviceable ? null : res.message);
                   }}
-                  className="h-11 rounded-xl border border-[#2C1E1A]/20 bg-white px-4 text-xs font-semibold text-[#2C1E1A] transition-colors hover:border-[#2C1E1A] cursor-pointer whitespace-nowrap sm:h-10 sm:rounded-lg sm:px-3.5"
+                  className="h-11 rounded-xl border border-[#3B1F27]/20 bg-white px-4 text-xs font-semibold text-[#3B1F27] transition-colors hover:border-[#3B1F27] cursor-pointer whitespace-nowrap sm:h-10 sm:rounded-lg sm:px-3.5"
                 >
                   Verify PIN
                 </button>
@@ -217,7 +220,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               )}
             </div>
           ) : (
-            <p className="mt-2.5 text-xs text-[#6A5850]">
+            <p className="mt-2.5 text-xs text-[#6E4A55]">
               Collect fresh from {SHOP_INFO.name}, {SHOP_INFO.fullAddress} · Zero delivery fee.
             </p>
           )}
@@ -228,7 +231,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
           {lastRateSyncNotice && (
             <div
               role="status"
-              className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-[#4F614C]/30 bg-[#4F614C]/10 px-3.5 py-2.5 text-xs text-[#2C1E1A]"
+              className="mb-4 flex items-start justify-between gap-3 rounded-xl border border-[#4F614C]/30 bg-[#4F614C]/10 px-3.5 py-2.5 text-xs text-[#3B1F27]"
             >
               <span>{lastRateSyncNotice}</span>
               <button
@@ -242,20 +245,20 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
           )}
           {items.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center py-10 text-center">
-              <p className="font-serif-editorial text-xl text-[#2C1E1A]">Your bag is empty</p>
-              <p className="mt-2 max-w-xs text-sm text-[#6A5850]">
+              <p className="font-serif-editorial text-xl text-[#3B1F27]">Your bag is empty</p>
+              <p className="mt-2 max-w-xs text-sm text-[#6E4A55]">
                 Explore {SHOP_INFO.name}’s freshly baked cool cakes, hot puffs, Osmania biscuits, milk bread, and tea snacks.
               </p>
               <button
                 type="button"
                 onClick={closeDrawer}
-                className="mt-6 h-11 rounded-xl bg-[#B85D3B] px-6 text-xs font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] cursor-pointer sm:rounded-lg"
+                className="mt-6 h-11 rounded-xl bg-[#D44A74] px-6 text-xs font-semibold text-[#FFF9FB] transition-colors hover:bg-[#B5355D] cursor-pointer sm:rounded-lg"
               >
                 Browse Today’s Menu
               </button>
             </div>
           ) : (
-            <ul className="divide-y divide-[#2C1E1A]/10">
+            <ul className="divide-y divide-[#3B1F27]/10">
               {items.map((item) => (
                 <li key={item.key} className="flex gap-3.5 py-3.5 first:pt-0 sm:gap-4 sm:py-4">
                   <img
@@ -263,55 +266,55 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
                     alt={item.productName}
                     decoding="async"
                     referrerPolicy="no-referrer"
-                    className="h-20 w-16 shrink-0 rounded-xl bg-[#F3EDE3] object-cover sm:rounded-lg"
+                    className="h-20 w-16 shrink-0 rounded-xl bg-[#FDE9EE] object-cover sm:rounded-lg"
                   />
                   <div className="flex min-w-0 flex-1 flex-col">
                     <div className="flex items-start justify-between gap-2">
-                      <h3 className="truncate font-serif-editorial text-base font-semibold text-[#2C1E1A]">
+                      <h3 className="truncate font-serif-editorial text-base font-semibold text-[#3B1F27]">
                         {item.productName}
                       </h3>
                       <button
                         type="button"
                         onClick={() => removeItem(item.key)}
                         aria-label={`Remove ${item.productName}`}
-                        className="-mr-1.5 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#6A5850] transition-colors hover:bg-[#A63A24]/10 hover:text-[#A63A24] cursor-pointer"
+                        className="-mr-1.5 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#6E4A55] transition-colors hover:bg-[#A63A24]/10 hover:text-[#A63A24] cursor-pointer"
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
                     </div>
-                    <p className="text-xs text-[#6A5850]">
+                    <p className="text-xs text-[#6E4A55]">
                       {item.variantLabel} · {item.isEggless ? 'Eggless' : 'Classic'}
                     </p>
                     {item.customMessage && (
-                      <p className="mt-1 text-xs italic text-[#B85D3B]">
+                      <p className="mt-1 text-xs italic text-[#D44A74]">
                         Inscription: “{item.customMessage}”
                       </p>
                     )}
 
                     <div className="mt-2.5 flex items-center justify-between">
-                      <div className="inline-flex h-10 items-center overflow-hidden rounded-xl border border-[#2C1E1A]/15 bg-white sm:h-8 sm:rounded-lg">
+                      <div className="inline-flex h-10 items-center overflow-hidden rounded-xl border border-[#3B1F27]/15 bg-white sm:h-8 sm:rounded-lg">
                         <button
                           type="button"
                           aria-label={`Decrease quantity for ${item.productName}`}
                           onClick={() => updateQuantity(item.key, -1)}
-                          className="flex h-full w-10 items-center justify-center text-[#2C1E1A] hover:bg-[#F3EDE3] cursor-pointer sm:w-8"
+                          className="flex h-full w-10 items-center justify-center text-[#3B1F27] hover:bg-[#FDE9EE] cursor-pointer sm:w-8"
                         >
                           <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
-                        <span className="w-8 text-center text-xs font-bold text-[#2C1E1A] tabular-nums sm:w-7">
+                        <span className="w-8 text-center text-xs font-bold text-[#3B1F27] tabular-nums sm:w-7">
                           {item.quantity}
                         </span>
                         <button
                           type="button"
                           aria-label={`Increase quantity for ${item.productName}`}
                           onClick={() => updateQuantity(item.key, 1)}
-                          className="flex h-full w-10 items-center justify-center text-[#2C1E1A] hover:bg-[#F3EDE3] cursor-pointer sm:w-8"
+                          className="flex h-full w-10 items-center justify-center text-[#3B1F27] hover:bg-[#FDE9EE] cursor-pointer sm:w-8"
                         >
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
                       </div>
 
-                      <span className="text-sm font-bold text-[#2C1E1A] tabular-nums">
+                      <span className="text-sm font-bold text-[#3B1F27] tabular-nums">
                         {formatINR(item.unitPricePaise * item.quantity)}
                       </span>
                     </div>
@@ -325,12 +328,12 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
         {/* Promo & INR Breakdown Footer */}
         {items.length > 0 && (
           <div
-            className="border-t border-[#2C1E1A]/10 bg-[#F3EDE3]/70 px-4 py-4 sm:px-6 sm:py-5"
+            className="border-t border-[#3B1F27]/10 bg-[#FDE9EE]/70 px-4 py-4 sm:px-6 sm:py-5"
             style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom, 0px))' }}
           >
             {fulfillmentType === 'DELIVERY' && remainingForFreeDelivery > 0 && (
-              <p className="mb-2.5 text-xs text-[#6A5850]">
-                Add <span className="font-semibold text-[#2C1E1A] tabular-nums">{formatINR(remainingForFreeDelivery)}</span> more for complimentary chilled delivery.
+              <p className="mb-2.5 text-xs text-[#6E4A55]">
+                Add <span className="font-semibold text-[#3B1F27] tabular-nums">{formatINR(remainingForFreeDelivery)}</span> more for complimentary chilled delivery.
               </p>
             )}
 
@@ -344,7 +347,7 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
             >
               <div className="relative flex-1">
                 <Tag
-                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6A5850]"
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E4A55]"
                   aria-hidden="true"
                 />
                 <input
@@ -357,12 +360,12 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
                       ? `Promo code (${activePromoCodes.slice(0, 2).join(' or ')})`
                       : 'Promo code'
                   }
-                  className="h-10 w-full rounded-xl border border-[#2C1E1A]/20 bg-white pl-8 pr-3 text-base uppercase text-[#2C1E1A] placeholder:normal-case placeholder:text-[#6A5850]/65 focus:border-[#B85D3B] focus:outline-none sm:h-9 sm:rounded-lg sm:text-xs"
+                  className="h-10 w-full rounded-xl border border-[#3B1F27]/20 bg-white pl-8 pr-3 text-base uppercase text-[#3B1F27] placeholder:normal-case placeholder:text-[#6E4A55]/65 focus:border-[#D44A74] focus:outline-none sm:h-9 sm:rounded-lg sm:text-xs"
                 />
               </div>
               <button
                 type="submit"
-                className="h-10 rounded-xl border border-[#2C1E1A]/20 bg-white px-4 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer whitespace-nowrap sm:h-9 sm:rounded-lg sm:px-3.5"
+                className="h-10 rounded-xl border border-[#3B1F27]/20 bg-white px-4 text-xs font-semibold text-[#3B1F27] hover:border-[#3B1F27] cursor-pointer whitespace-nowrap sm:h-9 sm:rounded-lg sm:px-3.5"
               >
                 Apply
               </button>
@@ -387,30 +390,37 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
             )}
 
             {/* Breakdown */}
-            <dl className="mt-3.5 space-y-1.5 text-xs text-[#6A5850]">
+            <dl className="mt-3.5 space-y-1.5 text-xs text-[#6E4A55]">
               <div className="flex justify-between">
                 <dt>Subtotal</dt>
-                <dd className="font-medium text-[#2C1E1A] tabular-nums">
+                <dd className="font-medium text-[#3B1F27] tabular-nums">
                   {formatINR(pricing.subtotalPaise, { showDecimals: true })}
                 </dd>
               </div>
               {pricing.discountPaise > 0 && (
-                <div className="flex justify-between text-[#4F614C]">
-                  <dt>Promo Discount ({pricing.appliedPromo})</dt>
-                  <dd className="font-medium tabular-nums">
+                <div className="flex justify-between text-[#1F7A3E]">
+                  <dt>
+                    Discount ({pricing.appliedPromo})
+                    {pricing.eligibleSubtotalPaise < pricing.subtotalPaise && (
+                      <span className="ml-1 text-[10px] text-[#6E4A55]">
+                        (on {formatINR(pricing.eligibleSubtotalPaise)} eligible)
+                      </span>
+                    )}
+                  </dt>
+                  <dd className="font-semibold tabular-nums">
                     -{formatINR(pricing.discountPaise, { showDecimals: true })}
                   </dd>
                 </div>
               )}
               <div className="flex justify-between">
                 <dt>{fulfillmentType === 'PICKUP' ? 'Bakehouse Pickup' : 'Chilled Delivery'}</dt>
-                <dd className="font-medium text-[#2C1E1A] tabular-nums">
+                <dd className="font-medium text-[#3B1F27] tabular-nums">
                   {pricing.deliveryFeePaise === 0
                     ? 'Complimentary'
                     : formatINR(pricing.deliveryFeePaise, { showDecimals: true })}
                 </dd>
               </div>
-              <div className="flex justify-between border-t border-[#2C1E1A]/10 pt-2 text-sm font-semibold text-[#2C1E1A]">
+              <div className="flex justify-between border-t border-[#3B1F27]/10 pt-2 text-sm font-semibold text-[#3B1F27]">
                 <dt>Total (INR)</dt>
                 <dd className="tabular-nums">
                   {formatINR(pricing.totalPaise, { showDecimals: true })}
@@ -428,11 +438,11 @@ export function CartDrawer({ onProceedToCheckout, storeConfig = DEFAULT_STORE_CO
               type="button"
               disabled={!storeConfig.isOpen}
               onClick={handleCheckoutClick}
-              className="mt-3.5 h-12 w-full rounded-xl bg-[#B85D3B] text-sm font-semibold tracking-wide text-[#FAF7F2] transition-colors duration-150 hover:bg-[#9B4B2E] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:mt-4 sm:h-11 sm:rounded-lg"
+              className="mt-3.5 h-12 w-full rounded-full bg-[#D44A74] text-sm font-bold tracking-wide text-white shadow-[0_8px_20px_rgba(212,74,116,0.3)] transition-colors duration-150 hover:bg-[#B5355D] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer sm:mt-4"
             >
               {storeConfig.isOpen
-                ? `Proceed to Checkout · ${formatINR(pricing.totalPaise)}`
-                : 'Ordering Temporarily Paused'}
+                ? `Checkout · ${formatINR(pricing.totalPaise)}`
+                : 'Ordering temporarily paused'}
             </button>
 
             <a

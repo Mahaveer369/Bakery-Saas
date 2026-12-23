@@ -119,6 +119,7 @@ export interface OrderRecord {
 
 export interface PricingBreakdown {
   subtotalPaise: number;
+  eligibleSubtotalPaise: number;
   discountPaise: number;
   taxablePaise: number;
   taxPaise: number;
@@ -136,6 +137,9 @@ export interface PromoRule {
   minSubtotalPaise: number;
   label: string;
   active?: boolean;
+  applicableCategories?: ProductCategory[];
+  applicableWeightTokens?: string[]; // e.g., ['500g', '1kg', '250g']
+  applicableProductIds?: string[];
 }
 
 export interface StoreConfig {
@@ -144,6 +148,7 @@ export interface StoreConfig {
   deliveryFeePaise: number;
   freeDeliveryThresholdPaise: number;
   promoCodes: PromoRule[];
+  defaultQrPromoCode?: string;
   updatedAt?: string;
 }
 
