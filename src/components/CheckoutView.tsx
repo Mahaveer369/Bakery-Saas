@@ -272,15 +272,16 @@ export function CheckoutView({
     if (lang === 'en' || !slot) return day;
     if (day === 'Today') return 'ఈరోజు';
     if (day === 'Tomorrow') return 'రేపు';
-    return new Date(slot.iso).toLocaleDateString('te-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+    return new Date(slot.iso).toLocaleDateString('te-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short' });
   };
   /** "10 AM to 12 PM", or "ఉదయం 10 నుంచి 12". */
   const hoursText = ({ iso, windowLabel }: DeliverySlotOption) => {
     const startPart = windowLabel.split(' – ')[0];
     const endPart = windowLabel.split(' – ')[1] ?? '';
+    const istHour = Number(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(new Date(iso))) % 24;
     return t(
       windowLabel.replace(/:00/g, '').replace(' – ', ' to '),
-      `${clockHour(new Date(iso).getHours(), lang)}${startPart.includes(':30') ? ':30' : ''} నుంచి ${endPart.replace(' PM', '').replace(' AM', '')}`
+      `${clockHour(istHour, lang)}${startPart.includes(':30') ? ':30' : ''} నుంచి ${endPart.replace(' PM', '').replace(' AM', '')}`
     );
   };
 

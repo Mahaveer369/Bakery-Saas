@@ -26,6 +26,7 @@ import type {
 import { FULL_PDF_MENU } from './menuSeed.js';
 import {
   type DatabaseMode,
+  describePostgresTarget,
   resolveDatabaseMode,
   resolvePostgresPoolConfig,
   toPgPlaceholders,
@@ -1018,18 +1019,40 @@ export async function closeDbConnections(): Promise<void> {
   }
 }
 
+export async function ensurePostgresOperationalIndexes(): Promise<void> {
+  await ensureDbReady();
+  if (!isPostgres()) return;
+  const resolved = resolveDatabaseMode(process.env);
+  const pool = await getPgPool(resolved.connectionString!);
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_orders_unack ON orders(fulfillment_status, admin_acknowledged_at, created_at DESC)`
+  );
+}
+
 export async function checkDatabaseHealth(): Promise<{
   ok: boolean;
   database: DatabaseMode;
+  provider: 'supabase' | 'postgres' | 'sqlite';
+  poolMode: 'transaction' | 'direct' | 'local';
+  latencyMs: number;
   catalogItems: number;
 }> {
+  const startedAt = Date.now();
   const exec = await getRootExecutor();
   const row = await exec.queryOne<{ count: string | number }>(
     `SELECT COUNT(*) AS count FROM products`
   );
+  const mode = activeMode ?? 'sqlite';
+  const target =
+    mode === 'postgres'
+      ? describePostgresTarget(resolveDatabaseMode(process.env).connectionString ?? '')
+      : { provider: 'sqlite' as const, poolMode: 'local' as const };
   return {
     ok: true,
-    database: activeMode ?? 'sqlite',
+    database: mode,
+    provider: target.provider,
+    poolMode: target.poolMode,
+    latencyMs: Math.max(0, Date.now() - startedAt),
     catalogItems: Number(row?.count ?? 0),
   };
 }

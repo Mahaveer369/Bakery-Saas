@@ -403,6 +403,9 @@ export function createApiApp(): express.Express {
       res.status(200).json({
         ok: true,
         database: health.database,
+        provider: health.provider,
+        poolMode: health.poolMode,
+        latencyMs: health.latencyMs,
         catalogItems: health.catalogItems,
         version,
         runtime: IS_SERVERLESS ? 'vercel-serverless' : 'node',

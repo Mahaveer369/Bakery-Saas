@@ -72,6 +72,7 @@ export function KotReceiptModal({ order, onClose }: KotReceiptModalProps) {
                   return Number.isNaN(d.getTime())
                     ? '—'
                     : d.toLocaleString('en-IN', {
+                        timeZone: 'Asia/Kolkata',
                         day: '2-digit',
                         month: 'short',
                         hour: '2-digit',

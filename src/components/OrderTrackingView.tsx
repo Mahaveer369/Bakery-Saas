@@ -164,10 +164,13 @@ export function OrderTrackingView({
   const pickup = order.fulfillmentType === 'PICKUP';
   const when = new Date(order.deliverySlot);
   const whenValid = !Number.isNaN(when.getTime());
+  const whenIstHour = whenValid
+    ? Number(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }).format(when)) % 24
+    : 10;
   const whenText = whenValid
     ? t(
-        when.toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }),
-        `${when.toLocaleDateString('te-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clockHour(when.getHours(), lang)}`
+        when.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }),
+        `${when.toLocaleDateString('te-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' })}, ${clockHour(whenIstHour, lang)}`
       )
     : t('scheduled time', 'నిర్ణయించిన సమయం');
 

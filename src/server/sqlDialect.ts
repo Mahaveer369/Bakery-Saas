@@ -11,6 +11,15 @@ export interface PostgresPoolConfig {
   max: number;
   idleTimeoutMillis: number;
   connectionTimeoutMillis: number;
+  keepAlive: boolean;
+  keepAliveInitialDelayMillis: number;
+  query_timeout: number;
+  allowExitOnIdle: boolean;
+}
+
+export interface PostgresTargetInfo {
+  provider: 'supabase' | 'postgres';
+  poolMode: 'transaction' | 'direct' | 'local';
 }
 
 /**
@@ -50,14 +59,17 @@ export function toPgPlaceholders(sql: string): string {
 
 /**
  * Resolves the database connection URL from standard Vercel / Neon / Supabase / Postgres env vars.
+ * Pooled URLs are checked before direct/non-pooling URLs for serverless safety.
  */
 export function getPostgresConnectionString(env: Record<string, string | undefined>): string {
   const candidates = [
     env.DATABASE_URL,
     env.POSTGRES_URL,
     env.POSTGRES_PRISMA_URL,
+    env.SUPABASE_POOLER_URL,
     env.POSTGRES_URL_NON_POOLING,
     env.SUPABASE_DB_URL,
+    env.DIRECT_URL,
   ];
   for (const candidate of candidates) {
     const trimmed = (candidate ?? '').trim();
@@ -66,6 +78,48 @@ export function getPostgresConnectionString(env: Record<string, string | undefin
     }
   }
   return '';
+}
+
+/**
+ * Classifies a Postgres URL into safe, non-secret metadata for /api/health diagnostics.
+ * Never returns hostnames, project refs, usernames, or passwords.
+ */
+export function describePostgresTarget(connectionString: string): PostgresTargetInfo {
+  let hostname = '';
+  let port = '';
+  let hasPoolerParam = false;
+  try {
+    const parsedUrl = new URL(connectionString);
+    hostname = parsedUrl.hostname.toLowerCase();
+    port = parsedUrl.port;
+    hasPoolerParam =
+      parsedUrl.searchParams.get('pgbouncer') === 'true' ||
+      parsedUrl.searchParams.has('supa');
+  } catch {
+    return { provider: 'postgres', poolMode: 'direct' };
+  }
+
+  const isLocalHost =
+    hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  const isSupabase =
+    hostname.endsWith('.supabase.co') ||
+    hostname.endsWith('.pooler.supabase.com') ||
+    hostname.endsWith('.supabase.com') ||
+    hasPoolerParam;
+  const poolMode = isLocalHost
+    ? 'local'
+    : port === '6543' || parsedPoolerHint(hostname, hasPoolerParam)
+      ? 'transaction'
+      : 'direct';
+
+  return {
+    provider: isSupabase ? 'supabase' : 'postgres',
+    poolMode,
+  };
+}
+
+function parsedPoolerHint(hostname: string, hasPoolerParam: boolean): boolean {
+  return hasPoolerParam && hostname.includes('pooler');
 }
 
 export function resolveDatabaseMode(env: Record<string, string | undefined>): ResolvedDatabaseConfig {
@@ -126,5 +180,10 @@ export function resolvePostgresPoolConfig(
     max: isServerless ? 5 : 10,
     idleTimeoutMillis: isServerless ? 10000 : 30000,
     connectionTimeoutMillis: 10000,
+    // Client-side socket keepalive + query timeout (safe on Supabase Supavisor Transaction Pooler port 6543)
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    query_timeout: 15000,
+    allowExitOnIdle: isServerless,
   };
 }

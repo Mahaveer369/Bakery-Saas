@@ -1357,6 +1357,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     const slotKey = Number.isNaN(slotDate.getTime())
       ? 'Scheduled'
       : slotDate.toLocaleString('en-IN', {
+          timeZone: 'Asia/Kolkata',
           weekday: 'short',
           day: 'numeric',
           month: 'short',
@@ -2279,6 +2280,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                         <td className="py-2.5 pr-4 text-[#6A5850]">{log.reason}</td>
                         <td className="py-2.5 text-right text-[#6A5850] tabular-nums whitespace-nowrap">
                           {new Date(log.changedAt).toLocaleString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
                             day: 'numeric',
                             month: 'short',
                             hour: 'numeric',

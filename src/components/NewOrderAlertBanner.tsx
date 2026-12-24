@@ -145,6 +145,7 @@ export function NewOrderAlertBanner({
           const slotTime = Number.isNaN(slotDate.getTime())
             ? 'Scheduled'
             : slotDate.toLocaleString('en-IN', {
+                timeZone: 'Asia/Kolkata',
                 weekday: 'short',
                 day: 'numeric',
                 month: 'short',

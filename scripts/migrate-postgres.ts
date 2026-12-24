@@ -3,6 +3,7 @@ import {
   checkDatabaseHealth,
   closeDbConnections,
   ensureDbReady,
+  ensurePostgresOperationalIndexes,
   getCatalogVersion,
 } from '../src/server/db.js';
 import { resolveDatabaseMode } from '../src/server/sqlDialect.js';
@@ -19,11 +20,15 @@ async function main() {
   try {
     console.log('Connecting to PostgreSQL and applying Gurukrupa Bakery schema + catalog seed...');
     await ensureDbReady();
+    await ensurePostgresOperationalIndexes();
     const [health, version] = await Promise.all([checkDatabaseHealth(), getCatalogVersion()]);
     console.log(
       JSON.stringify({
         ok: health.ok,
         database: health.database,
+        provider: health.provider,
+        poolMode: health.poolMode,
+        latencyMs: health.latencyMs,
         catalogItems: health.catalogItems,
         catalogVersion: version,
       })

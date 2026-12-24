@@ -431,6 +431,7 @@ export function AdminSecurityLogsTab({ logs }: AdminSecurityLogsTabProps) {
                   </td>
                   <td className="py-2.5 text-right text-[#6A5850] tabular-nums whitespace-nowrap">
                     {new Date(entry.createdAt).toLocaleString('en-IN', {
+                      timeZone: 'Asia/Kolkata',
                       day: 'numeric',
                       month: 'short',
                       hour: 'numeric',
