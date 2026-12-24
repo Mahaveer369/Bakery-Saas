@@ -1,243 +1,157 @@
-import { useEffect, useState } from 'react';
-import { Menu, Phone, ShoppingBag, X } from 'lucide-react';
-import { SHOP_INFO } from '../lib/pricing';
+import { useEffect, useRef, useState } from 'react';
+import { Menu, Phone, Search, ShoppingBag, X } from 'lucide-react';
+import type { Lang } from '../lib/display';
+import { MAX } from '../lib/inputRules';
+import { formatINR, SHOP_INFO } from '../lib/pricing';
+import { shopInfo } from '../lib/telugu';
 
-export type AppView = 'storefront' | 'checkout' | 'track' | 'qr';
-export type StoreLang = 'en' | 'te';
+export type AppView = 'storefront' | 'checkout' | 'track';
 
 interface HeaderProps {
   activeView: AppView;
+  pathname: string;
   cartItemCount: number;
-  lang?: StoreLang;
-  onToggleLang?: () => void;
+  bagTotalPaise: number;
+  lang: Lang;
+  query: string;
+  onQueryChange: (query: string) => void;
+  onLangChange: (lang: Lang) => void;
   onNavigate: (view: AppView, sectionId?: string) => void;
   onOpenCart: () => void;
 }
 
-/** Minimal single-color patisserie cake-slice brand mark matching the hero palette */
-function CakeMark() {
-  return (
-    <svg
-      viewBox="0 0 28 28"
-      fill="none"
-      className="h-6 w-6 shrink-0 text-[#B43662] sm:h-7 sm:w-7"
-      aria-hidden="true"
-    >
-      <circle cx="14" cy="5.5" r="2.2" fill="currentColor" />
-      <path
-        d="M14 5.5c1.5-2.2 3.4-2.8 4.6-2"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-      <path
-        d="M4.5 14.5 18 8.5l5.5 6v8.2a1.3 1.3 0 0 1-1.3 1.3H5.8a1.3 1.3 0 0 1-1.3-1.3v-8.2Z"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M4.5 14.5h19"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-      <path
-        d="M4.5 18.8c2 .9 3.6-.9 5.6 0s3.6-.9 5.6 0 3.6-.9 5.6 0 1.4.4 2.2 0"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
-
 export function Header({
   activeView,
+  pathname,
   cartItemCount,
-  lang = 'en',
-  onToggleLang,
+  bagTotalPaise,
+  lang,
+  query,
+  onQueryChange,
+  onLangChange,
   onNavigate,
   onOpenCart,
 }: HeaderProps) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
+  const menu = useRef<HTMLElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const find = useRef<HTMLButtonElement>(null);
+  const [searching, setSearching] = useState(false);
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+    if (searching) field.current?.focus();
+  }, [searching]);
+  useEffect(() => setSearching(false), [pathname]);
 
-  const solidHeader = scrolled || activeView !== 'storefront' || mobileMenuOpen;
+  const go: HeaderProps['onNavigate'] = (view, sectionId) => {
+    menu.current?.hidePopover?.();
+    setSearching(false);
+    onNavigate(view, sectionId);
+  };
+  const track = (
+    <button type="button" aria-current={activeView === 'track' ? 'page' : undefined} onClick={() => go('track')}>
+      {t('Track order', 'ఆర్డర్ ట్రాక్')}
+    </button>
+  );
+  const visit = (
+    <button type="button" onClick={() => go('storefront', 'craft')}>
+      {t('Visit us', 'మా షాప్')}
+    </button>
+  );
+  const language = (
+    <button type="button" lang="te" onClick={() => onLangChange(lang === 'te' ? 'en' : 'te')}>
+      {lang === 'te' ? 'ఇంగ్లీష్' : 'తెలుగు'}
+    </button>
+  );
 
   return (
-    <header
-      className={`sticky top-0 z-40 transition-colors duration-200 ${
-        solidHeader
-          ? 'bg-[#FFF3F6]/95 backdrop-blur-md border-b border-[#3B1522]/8'
-          : 'bg-transparent border-b border-transparent'
-      }`}
-    >
-      <div className="mx-auto flex h-[58px] max-w-[1280px] items-center justify-between gap-4 px-4 sm:h-[72px] sm:gap-8 sm:px-6 lg:px-10">
-        {/* Zone 1: Brand mark + single-line wordmark */}
+    <header className="bar" data-searching={searching || undefined}>
+      <a
+        href="/"
+        className="shop-name"
+        onClick={(event) => {
+          event.preventDefault();
+          onQueryChange('');
+          go('storefront');
+        }}
+      >
+        {shopInfo(lang).name}
+      </a>
+      <form
+        role="search"
+        className="bar-search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          field.current?.blur();
+        }}
+      >
+        <Search size={20} aria-hidden="true" />
+        <input
+          ref={field}
+          type="search"
+          enterKeyHint="search"
+          maxLength={MAX.search}
+          aria-label={t('Search the menu', 'మెనూలో వెతకండి')}
+          placeholder={t('Search cakes, puffs, biscuits', 'కేక్స్, పఫ్స్, బిస్కెట్లు')}
+          value={query}
+          onChange={(event) => onQueryChange(event.target.value)}
+        />
         <button
           type="button"
+          className="bar-close"
+          data-show={query !== '' || undefined}
+          aria-label={t('Close search', 'వెతకడం ఆపండి')}
           onClick={() => {
-            setMobileMenuOpen(false);
-            onNavigate('storefront');
+            onQueryChange('');
+            setSearching(false);
+            // Phones go back to the search button, wide screens to the field that is always there.
+            find.current?.focus();
+            if (document.activeElement !== find.current) field.current?.focus();
           }}
-          className="inline-flex min-h-[40px] min-w-0 shrink-0 items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B43662] cursor-pointer sm:gap-2.5"
         >
-          <CakeMark />
-          <span className="truncate whitespace-nowrap text-[17px] font-extrabold tracking-[-0.03em] text-[#3B1522] sm:text-[21px]">
-            {SHOP_INFO.name}
-          </span>
+          <X size={20} aria-hidden="true" />
         </button>
-
-        {/* Zone 2: Clean single-line text nav links */}
-        <nav
-          aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-7 text-[14px] font-semibold text-[#3B1522]"
-        >
-          <button
-            type="button"
-            onClick={() => onNavigate('storefront', 'menu')}
-            className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-[#B43662] hover:underline transition-colors cursor-pointer"
-          >
-            {lang === 'te' ? 'మెనూ' : 'Menu'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('storefront', 'visit-us')}
-            className="whitespace-nowrap shrink-0 underline-offset-4 hover:text-[#B43662] hover:underline transition-colors cursor-pointer"
-          >
-            {lang === 'te' ? 'మా బేకరీ' : 'Visit Bakery'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('track')}
-            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-[#B43662] hover:underline transition-colors cursor-pointer ${
-              activeView === 'track' ? 'text-[#B43662] underline' : ''
-            }`}
-          >
-            {lang === 'te' ? 'ట్రాక్ ఆర్డర్' : 'Track Order'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('qr')}
-            className={`whitespace-nowrap shrink-0 underline-offset-4 hover:text-[#B43662] hover:underline transition-colors cursor-pointer ${
-              activeView === 'qr' ? 'text-[#B43662] underline' : ''
-            }`}
-          >
-            {lang === 'te' ? 'వెబ్‌సైట్ QR' : 'Website QR'}
-          </button>
-        </nav>
-
-        {/* Zone 3: Direct phone + primary deep cherry-plum Bag action */}
-        <div className="flex items-center gap-2 shrink-0 sm:gap-5">
-          <a
-            href={`tel:+91${SHOP_INFO.phoneRaw}`}
-            className="hidden lg:inline-flex items-center gap-1.5 whitespace-nowrap text-[14px] font-semibold text-[#3B1522] hover:text-[#B43662] transition-colors tabular-nums"
-          >
-            <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{SHOP_INFO.phone}</span>
-          </a>
-
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-[#3B1522] hover:bg-[#3B1522]/8 md:hidden cursor-pointer"
-          >
-            {mobileMenuOpen ? (
-              <X className="h-5 w-5" aria-hidden="true" />
-            ) : (
-              <Menu className="h-5 w-5" aria-hidden="true" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenCart}
-            aria-label={`Open shopping bag, ${cartItemCount} items`}
-            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-[#4A1C2A] px-3.5 text-[13px] font-bold text-white whitespace-nowrap shrink-0 shadow-[0_6px_18px_rgba(74,28,42,0.22)] transition-all hover:bg-[#3B1522] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B43662] cursor-pointer sm:h-[44px] sm:px-5 sm:text-[14px]"
-          >
-            <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-            <span className="tabular-nums">
-              {lang === 'te' ? `బ్యాగ్ (${cartItemCount})` : `Bag (${cartItemCount})`}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* Mobile clean slide-down menu */}
-      {mobileMenuOpen && (
-        <div className="border-t border-[#3B1522]/8 bg-[#FFF6F9] px-4 py-3 shadow-lg md:hidden animate-fade-up">
-          <nav className="flex flex-col text-[15px] font-semibold text-[#3B1522]">
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onNavigate('storefront', 'menu');
-              }}
-              className="flex h-11 items-center rounded-xl px-3 text-left hover:bg-[#FDE9EE] cursor-pointer"
-            >
-              {lang === 'te' ? 'మెనూ చూడండి' : 'Menu'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onNavigate('storefront', 'visit-us');
-              }}
-              className="flex h-11 items-center rounded-xl px-3 text-left hover:bg-[#FDE9EE] cursor-pointer"
-            >
-              {lang === 'te' ? 'మా బేకరీ చిరునామా' : 'Visit Bakery'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onNavigate('track');
-              }}
-              className="flex h-11 items-center rounded-xl px-3 text-left hover:bg-[#FDE9EE] cursor-pointer"
-            >
-              {lang === 'te' ? 'ఆర్డర్ ట్రాక్ చేయండి' : 'Track Order'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onNavigate('qr');
-              }}
-              className="flex h-11 items-center rounded-xl px-3 text-left text-[#B43662] hover:bg-[#FDE9EE] cursor-pointer"
-            >
-              {lang === 'te' ? 'వెబ్‌సైట్ QR కోడ్' : 'Website QR Code'}
-            </button>
-            <a
-              href={`tel:+91${SHOP_INFO.phoneRaw}`}
-              className="flex h-11 items-center gap-2 rounded-xl px-3 text-[#3B1522] hover:bg-[#FDE9EE] tabular-nums"
-            >
-              <Phone className="h-4 w-4 text-[#B43662]" aria-hidden="true" />
-              <span>{SHOP_INFO.phone}</span>
-            </a>
-            {onToggleLang && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onToggleLang();
-                }}
-                className="flex h-11 items-center rounded-xl px-3 text-left text-[#663E4B] hover:bg-[#FDE9EE] cursor-pointer"
-              >
-                {lang === 'te' ? 'Switch to English' : 'తెలుగులో చూడండి'}
-              </button>
-            )}
-          </nav>
-        </div>
-      )}
+      </form>
+      <nav aria-label={t('Primary', 'ముఖ్యమైన లింకులు')} className="bar-links">
+        {visit}
+        {track}
+        {language}
+      </nav>
+      <button ref={find} type="button" className="bar-icon bar-find" aria-label={t('Search the menu', 'మెనూలో వెతకండి')} onClick={() => setSearching(true)}>
+        <Search size={22} aria-hidden="true" />
+      </button>
+      <button type="button" className="bar-icon bar-more" popoverTarget="shop-links" aria-label={t('More', 'మరిన్ని')}>
+        <Menu size={22} aria-hidden="true" />
+      </button>
+      <nav ref={menu} id="shop-links" popover="auto" aria-label={t('More links', 'మరిన్ని లింకులు')}>
+        {track}
+        {visit}
+        {language}
+        <a href={`tel:+91${SHOP_INFO.phoneRaw}`}>
+          <Phone size={18} aria-hidden="true" />
+          <span className="nums">{SHOP_INFO.phone}</span>
+        </a>
+      </nav>
+      <button
+        type="button"
+        className="bar-bag"
+        data-bag
+        data-full={cartItemCount > 0 || undefined}
+        onClick={onOpenCart}
+        aria-label={
+          cartItemCount
+            ? t(`Open bag, ${cartItemCount} items, ${formatINR(bagTotalPaise)}`, `బ్యాగ్ తెరవండి, ${cartItemCount} ఐటమ్స్, ${formatINR(bagTotalPaise)}`)
+            : t('Open bag, empty', 'బ్యాగ్ తెరవండి, ఖాళీగా ఉంది')
+        }
+      >
+        <ShoppingBag size={20} aria-hidden="true" />
+        <span className="bar-bag-word">{cartItemCount ? formatINR(bagTotalPaise) : t('Bag', 'బ్యాగ్')}</span>
+        {cartItemCount > 0 && (
+          <span key={cartItemCount} className="bar-count nums">
+            {cartItemCount}
+          </span>
+        )}
+      </button>
     </header>
   );
 }

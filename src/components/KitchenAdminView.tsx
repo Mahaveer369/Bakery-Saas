@@ -12,7 +12,6 @@ import {
   Lock,
   LogOut,
   MessageCircle,
-  Phone,
   Plus,
   Printer,
   RefreshCw,
@@ -21,7 +20,6 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
-  Volume2,
 } from 'lucide-react';
 import {
   applyProductPatch,
@@ -30,25 +28,18 @@ import {
   publishCrossTabCatalogSignal,
   removeProductFromList,
 } from '../lib/catalogSync';
+import { bakePhoto } from '../lib/counterImages';
 import { compressImageFileToDataUrl } from '../lib/imageUpload';
+import { MAX, RANGE } from '../lib/inputRules';
 import {
-  formatAlertTitle,
-  getNextOrderAction,
-  getOrderStatusLabel,
-  isOrderUnseenByAdmin,
-  playShopOrderBell,
-  sendBrowserOrderNotification,
-  triggerOrderVibration,
-} from '../lib/orderAlert';
-import {
-  buildCustomerWhatsAppUrl,
+  buildWhatsAppUrl,
   CATEGORY_META,
   CATEGORY_ORDER,
   DEFAULT_STORE_CONFIG,
   formatINR,
   SHOP_INFO,
 } from '../lib/pricing';
-import { PRODUCT_IMAGE_CHOICES, resolveProductImage } from '../lib/productImages';
+import { PRODUCT_IMAGE_CHOICES } from '../lib/productImages';
 import type {
   AdminAuditLogEntry,
   BulkInquiryRecord,
@@ -68,11 +59,54 @@ import {
   AdminStoreSettingsTab,
 } from './AdminExtraTabs';
 import { KotReceiptModal } from './KotReceiptModal';
-import { NewOrderAlertBanner } from './NewOrderAlertBanner';
+
+function playNewOrderChime(ctx: AudioContext | null) {
+  if (!ctx) return;
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const now = ctx.currentTime;
+    const playTone = (freq: number, start: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration + 0.02);
+    };
+    playTone(587.33, now, 0.22); // D5
+    playTone(880, now + 0.16, 0.34); // A5
+  } catch {
+    // Ignore autoplay errors
+  }
+}
 
 interface KitchenAdminViewProps {
   onMenuChanged: (patch?: CatalogMutationPatch) => void;
 }
+
+const NEXT_STATUS_ACTION: Partial<
+  Record<FulfillmentStatus, { next: FulfillmentStatus; label: string }>
+> = {
+  CONFIRMED: { next: 'BAKING', label: 'Start Baking' },
+  BAKING: { next: 'OUT_FOR_DELIVERY', label: 'Dispatch Order' },
+  OUT_FOR_DELIVERY: { next: 'DELIVERED', label: 'Mark Delivered' },
+};
+
+const STATUS_LABELS: Record<FulfillmentStatus, string> = {
+  AWAITING_PAYMENT: 'Pending Payment',
+  CONFIRMED: 'Confirmed',
+  BAKING: 'Baking',
+  OUT_FOR_DELIVERY: 'Out for Delivery',
+  DELIVERED: 'Delivered',
+  CANCELLED: 'Cancelled',
+};
 
 interface RateDraft {
   priceRupees: string;
@@ -81,6 +115,17 @@ interface RateDraft {
 interface FlatVariantRow {
   product: Product;
   variant: ProductVariant;
+}
+
+/** The photo customers see for this item. */
+export function MenuPhoto({ product }: { product: Product }) {
+  return (
+    <img
+      src={bakePhoto(product)?.src}
+      alt={product.name}
+      className="h-14 w-14 rounded-lg border border-[#2C1E1A]/10 bg-[#F3EDE3] object-cover"
+    />
+  );
 }
 
 export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
@@ -110,15 +155,6 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   const [orderPageSize] = useState(15);
 
   const [orders, setOrders] = useState<OrderRecord[]>([]);
-  const [unacknowledgedOrders, setUnacknowledgedOrders] = useState<OrderRecord[]>([]);
-  const [orderSummary, setOrderSummary] = useState<{
-    activePaidCount: number;
-    paidRevenuePaise: number;
-  }>({ activePaidCount: 0, paidRevenuePaise: 0 });
-  const [showMoreOrderFilters, setShowMoreOrderFilters] = useState(false);
-  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
-  const [acknowledgingAll, setAcknowledgingAll] = useState(false);
-
   const [products, setProducts] = useState<Product[]>([]);
   const [auditLogs, setAuditLogs] = useState<PriceAuditLogEntry[]>([]);
   const [securityLogs, setSecurityLogs] = useState<AdminAuditLogEntry[]>([]);
@@ -128,27 +164,14 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   const [kotOrder, setKotOrder] = useState<OrderRecord | null>(null);
   const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
 
-  // Bell ON by default so father never forgets to turn alerts on after signing in
-  const [chimeEnabled, setChimeEnabled] = useState(true);
-  const [muteUntilMs, setMuteUntilMs] = useState<number>(0);
-  const [soundBlocked, setSoundBlocked] = useState(false);
-  const [browserNotifyEnabled, setBrowserNotifyEnabled] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof Notification === 'undefined') return false;
-    return Notification.permission === 'granted';
-  });
+  const [chimeEnabled, setChimeEnabled] = useState(false);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const notifiedOrderIdsRef = useRef<Set<string>>(new Set());
-  const originalTitleRef = useRef<string>(
-    typeof document !== 'undefined' ? document.title : 'Gurukrupa Bakery Admin'
-  );
-  const isTemporarilyMuted = muteUntilMs > Date.now();
-  const isBellMuted = !chimeEnabled || isTemporarilyMuted;
+  const seenOrderIdsRef = useRef<Set<string>>(new Set());
+  const hasLoadedOrdersOnceRef = useRef(false);
 
   const [loadingData, setLoadingData] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
-  const [ordersError, setOrdersError] = useState<string | null>(null);
   const [boardNotice, setBoardNotice] = useState<string | null>(null);
-  const ordersRequestIdRef = useRef(0);
 
   // Rate Card Manager state
   const [rateSearch, setRateSearch] = useState('');
@@ -177,7 +200,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   const [newName, setNewName] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [newCategory, setNewCategory] = useState<ProductCategory>('cool_cakes');
-  const [newImageKey, setNewImageKey] = useState(PRODUCT_IMAGE_CHOICES[0].key);
+  const [newImageKey, setNewImageKey] = useState('');
   const [newVariantLabel, setNewVariantLabel] = useState('500 Grams');
   const [newPriceRupees, setNewPriceRupees] = useState('400');
   const [newStock, setNewStock] = useState('12');
@@ -214,211 +237,65 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     return params.toString();
   }, [includeUnpaid, orderPage, orderPageSize, orderSearch, orderStatusFilter, orderDateFrom, orderDateTo]);
 
-  const ensureAudioReady = useCallback((): AudioContext | null => {
-    if (typeof window === 'undefined') return null;
-    const AudioCtor =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtor) return null;
-    if (!audioCtxRef.current) {
-      audioCtxRef.current = new AudioCtor();
-    }
-    if (audioCtxRef.current.state === 'suspended') {
-      void audioCtxRef.current
-        .resume()
-        .then(() => setSoundBlocked(false))
-        .catch(() => setSoundBlocked(true));
-    }
-    return audioCtxRef.current;
-  }, []);
-
-  const ringBellOnce = useCallback((): boolean => {
-    const ctx = ensureAudioReady();
-    const played = playShopOrderBell(ctx);
-    setSoundBlocked(!played);
-    return played;
-  }, [ensureAudioReady]);
-
-  const applyOrdersPayload = useCallback(
-    (ordersData: Partial<PaginatedOrdersResponse>) => {
-      const nextOrders = Array.isArray(ordersData.orders) ? ordersData.orders : [];
-      const nextTotal =
-        typeof ordersData.total === 'number' ? ordersData.total : nextOrders.length;
-      const nextUnseen = Array.isArray(ordersData.unacknowledgedOrders)
-        ? ordersData.unacknowledgedOrders
-        : nextOrders.filter(isOrderUnseenByAdmin);
-
-      // Send browser popup + vibration only once per newly detected unseen order
-      for (const order of nextUnseen) {
-        if (!notifiedOrderIdsRef.current.has(order.id)) {
-          notifiedOrderIdsRef.current.add(order.id);
-          triggerOrderVibration();
-          if (browserNotifyEnabled) {
-            sendBrowserOrderNotification(order);
-          }
-        }
-      }
-
-      setOrders(nextOrders);
-      setUnacknowledgedOrders(nextUnseen);
-      setOrderTotal(nextTotal);
-      if (ordersData.summary) {
-        setOrderSummary(ordersData.summary);
-      }
-      setOrdersError(null);
-
-      // Prevent getting trapped on an empty page after filtering or deletions
-      if (nextTotal > 0 && nextOrders.length === 0 && orderPage > 1) {
-        setOrderPage(1);
-      }
-    },
-    [browserNotifyEnabled, orderPage]
-  );
-
-  const safeParseJson = async <T,>(resp: Response): Promise<T | null> => {
+  const loadKitchenData = useCallback(async (options?: { silent?: boolean }) => {
+    if (!adminToken) return;
+    if (!options?.silent) setLoadingData(true);
+    setBoardError(null);
     try {
-      return (await resp.json()) as T;
-    } catch {
-      return null;
-    }
-  };
-
-  const loadOrdersOnly = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (!adminToken) return;
-      const reqId = ++ordersRequestIdRef.current;
-      try {
-        const headers = { Authorization: `Bearer ${adminToken}` };
-        const ordersResp = await fetch(`/api/admin/orders?${buildOrdersQuery()}`, {
-          headers,
-          cache: 'no-store',
-        });
-        if (reqId !== ordersRequestIdRef.current) return;
-        if (ordersResp.status === 401) {
-          setAdminToken(null);
-          setAuthError('Your session expired. Please sign in again.');
-          return;
-        }
-        const ordersData = await safeParseJson<
-          Partial<PaginatedOrdersResponse> & { error?: string }
-        >(ordersResp);
-        if (!ordersResp.ok || !ordersData) {
-          const message =
-            ordersData?.error || `Could not load orders (HTTP ${ordersResp.status}).`;
-          setOrdersError(message);
-          if (!options?.silent) {
-            setBoardError(message);
-          }
-          return;
-        }
-        applyOrdersPayload(ordersData);
-        if (!options?.silent) {
-          setBoardError(null);
-        }
-      } catch {
-        if (reqId !== ordersRequestIdRef.current) return;
-        const message = 'Could not reach the server to load orders. Please retry.';
-        setOrdersError(message);
-        if (!options?.silent) {
-          setBoardError(message);
-        }
-      }
-    },
-    [adminToken, buildOrdersQuery, applyOrdersPayload]
-  );
-
-  const loadKitchenData = useCallback(
-    async (options?: { silent?: boolean }) => {
-      if (!adminToken) return;
-      const reqId = ++ordersRequestIdRef.current;
-      if (!options?.silent) setLoadingData(true);
-      setBoardError(null);
-      try {
-        const headers = { Authorization: `Bearer ${adminToken}` };
-        const [
-          ordersResult,
-          productsResult,
-          auditResult,
-          storeCfgResult,
-          inquiriesResult,
-          secLogsResult,
-        ] = await Promise.allSettled([
-          fetch(`/api/admin/orders?${buildOrdersQuery()}`, { headers, cache: 'no-store' }),
+      const headers = { Authorization: `Bearer ${adminToken}` };
+      const [ordersResp, productsResp, auditResp, storeCfgResp, inquiriesResp, secLogsResp] =
+        await Promise.all([
+          fetch(`/api/admin/orders?${buildOrdersQuery()}`, { headers }),
           fetch('/api/products?fresh=1', { cache: 'no-store' }),
-          fetch('/api/admin/pricing/audit', { headers, cache: 'no-store' }),
-          fetch('/api/admin/store-config', { headers, cache: 'no-store' }),
-          fetch('/api/admin/inquiries', { headers, cache: 'no-store' }),
-          fetch('/api/admin/audit-logs', { headers, cache: 'no-store' }),
+          fetch('/api/admin/pricing/audit', { headers }),
+          fetch('/api/admin/store-config', { headers }),
+          fetch('/api/admin/inquiries', { headers }),
+          fetch('/api/admin/audit-logs', { headers }),
         ]);
 
-        // Only abort session if auth actually returned 401
-        if (
-          (ordersResult.status === 'fulfilled' && ordersResult.value.status === 401) ||
-          (auditResult.status === 'fulfilled' && auditResult.value.status === 401)
-        ) {
-          setAdminToken(null);
-          setAuthError('Your session expired. Please sign in again.');
-          return;
-        }
-
-        // Orders are isolated so secondary endpoint errors never wipe or hide the queue
-        if (reqId === ordersRequestIdRef.current) {
-          if (ordersResult.status === 'fulfilled') {
-            const ordersResp = ordersResult.value;
-            const ordersData = await safeParseJson<
-              Partial<PaginatedOrdersResponse> & { error?: string }
-            >(ordersResp);
-            if (!ordersResp.ok || !ordersData) {
-              const message =
-                ordersData?.error || `Could not load orders (HTTP ${ordersResp.status}).`;
-              setOrdersError(message);
-              setBoardError(message);
-            } else {
-              applyOrdersPayload(ordersData);
-            }
-          } else {
-            const message = 'Could not reach the server to load orders. Please retry.';
-            setOrdersError(message);
-            setBoardError(message);
-          }
-        }
-
-        if (productsResult.status === 'fulfilled' && productsResult.value.ok) {
-          const productsData = await safeParseJson<{ products?: Product[] }>(productsResult.value);
-          if (Array.isArray(productsData?.products)) {
-            setProducts(productsData.products);
-          }
-        }
-        if (auditResult.status === 'fulfilled' && auditResult.value.ok) {
-          const auditData = await safeParseJson<{ logs?: PriceAuditLogEntry[] }>(auditResult.value);
-          if (Array.isArray(auditData?.logs)) {
-            setAuditLogs(auditData.logs);
-          }
-        }
-        if (storeCfgResult.status === 'fulfilled' && storeCfgResult.value.ok) {
-          const cfgData = await safeParseJson<{ storeConfig?: StoreConfig }>(storeCfgResult.value);
-          if (cfgData?.storeConfig) setStoreConfig(cfgData.storeConfig);
-        }
-        if (inquiriesResult.status === 'fulfilled' && inquiriesResult.value.ok) {
-          const inqData = await safeParseJson<{ inquiries?: BulkInquiryRecord[] }>(
-            inquiriesResult.value
-          );
-          if (Array.isArray(inqData?.inquiries)) setInquiries(inqData.inquiries);
-        }
-        if (secLogsResult.status === 'fulfilled' && secLogsResult.value.ok) {
-          const secData = await safeParseJson<{ logs?: AdminAuditLogEntry[] }>(secLogsResult.value);
-          if (Array.isArray(secData?.logs)) setSecurityLogs(secData.logs);
-        }
-      } catch {
-        if (!options?.silent) {
-          setBoardError('Could not refresh shop board. Please retry.');
-        }
-      } finally {
-        if (!options?.silent) setLoadingData(false);
+      if (ordersResp.status === 401 || auditResp.status === 401) {
+        setAdminToken(null);
+        setAuthError('Your kitchen session expired. Please sign in again.');
+        return;
       }
-    },
-    [adminToken, buildOrdersQuery, applyOrdersPayload]
-  );
+
+      const ordersData = (await ordersResp.json()) as Partial<PaginatedOrdersResponse> & {
+        error?: string;
+      };
+      const productsData = (await productsResp.json()) as { products?: Product[] };
+      const auditData = (await auditResp.json()) as { logs?: PriceAuditLogEntry[] };
+      const cfgData = (await storeCfgResp.json()) as { storeConfig?: StoreConfig };
+      const inqData = (await inquiriesResp.json()) as { inquiries?: BulkInquiryRecord[] };
+      const secData = (await secLogsResp.json()) as { logs?: AdminAuditLogEntry[] };
+
+      const nextOrders = ordersData.orders ?? [];
+      if (hasLoadedOrdersOnceRef.current && chimeEnabled) {
+        const hasNew = nextOrders.some((o) => !seenOrderIdsRef.current.has(o.id));
+        if (hasNew) {
+          playNewOrderChime(audioCtxRef.current);
+          setBoardNotice('New order received in queue!');
+        }
+      }
+      for (const o of nextOrders) {
+        seenOrderIdsRef.current.add(o.id);
+      }
+      hasLoadedOrdersOnceRef.current = true;
+
+      setOrders(nextOrders);
+      setOrderTotal(typeof ordersData.total === 'number' ? ordersData.total : nextOrders.length);
+      setProducts(productsData.products ?? []);
+      setAuditLogs(auditData.logs ?? []);
+      if (cfgData.storeConfig) setStoreConfig(cfgData.storeConfig);
+      if (inqData.inquiries) setInquiries(inqData.inquiries);
+      if (secData.logs) setSecurityLogs(secData.logs);
+    } catch {
+      if (!options?.silent) {
+        setBoardError('Could not refresh kitchen board. Please retry.');
+      }
+    } finally {
+      if (!options?.silent) setLoadingData(false);
+    }
+  }, [adminToken, buildOrdersQuery, chimeEnabled]);
 
   useEffect(() => {
     if (adminToken) {
@@ -426,130 +303,30 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     }
   }, [adminToken, loadKitchenData]);
 
-  // Unlock browser AudioContext automatically on father's first tap/click inside admin
+  // Gentle 30s order poll ONLY while admin tab is signed in, chime enabled, and page visible
   useEffect(() => {
-    if (!adminToken) return;
-    const unlock = () => {
-      const ctx = ensureAudioReady();
-      if (ctx && ctx.state === 'running') {
-        setSoundBlocked(false);
+    if (!adminToken || !chimeEnabled) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadKitchenData({ silent: true });
       }
-    };
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('keydown', unlock, { passive: true });
-    return () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('keydown', unlock);
-    };
-  }, [adminToken, ensureAudioReady]);
-
-  // Always-on lightweight 10s order poll while signed in (even if father is on Prices/QR tabs)
-  useEffect(() => {
-    if (!adminToken) return;
-    const timer = window.setInterval(() => {
-      void loadOrdersOnly({ silent: true });
-    }, 10_000);
+    }, 30000);
     return () => window.clearInterval(timer);
-  }, [adminToken, loadOrdersOnly]);
-
-  // Instant <1s wake-up via SSE whenever a customer places an order
-  useEffect(() => {
-    if (!adminToken || typeof EventSource === 'undefined') return;
-    let source: EventSource | null = null;
-    try {
-      source = new EventSource('/api/events/menu');
-      const onOrderWakeup = () => {
-        void loadOrdersOnly({ silent: true });
-      };
-      source.addEventListener('order_alert', onOrderWakeup);
-    } catch {
-      // Polling fallback above continues reliably
-    }
-    return () => {
-      source?.close();
-    };
-  }, [adminToken, loadOrdersOnly]);
-
-  // Auto-unmute after 5-minute snooze expires so unacknowledged orders ring again
-  useEffect(() => {
-    if (muteUntilMs <= 0) return;
-    const remaining = muteUntilMs - Date.now();
-    if (remaining <= 0) {
-      setMuteUntilMs(0);
-      return;
-    }
-    const timer = window.setTimeout(() => setMuteUntilMs(0), remaining + 50);
-    return () => window.clearTimeout(timer);
-  }, [muteUntilMs]);
-
-  // Repeat loud warm shop bell + vibration every 5 seconds UNTIL every new order is acknowledged
-  useEffect(() => {
-    if (!adminToken || unacknowledgedOrders.length === 0 || isBellMuted) return;
-    ringBellOnce();
-    const timer = window.setInterval(() => {
-      ringBellOnce();
-      triggerOrderVibration();
-    }, 5_000);
-    return () => window.clearInterval(timer);
-  }, [adminToken, unacknowledgedOrders.length, isBellMuted, ringBellOnce]);
-
-  // Flash browser tab title while any order is waiting unseen
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const baseTitle = originalTitleRef.current || 'Gurukrupa Bakery Admin';
-    if (!adminToken || unacknowledgedOrders.length === 0) {
-      document.title = baseTitle;
-      return;
-    }
-    let flip = false;
-    document.title = formatAlertTitle(unacknowledgedOrders.length, true, baseTitle);
-    const timer = window.setInterval(() => {
-      flip = !flip;
-      document.title = formatAlertTitle(unacknowledgedOrders.length, flip, baseTitle);
-    }, 1_100);
-    return () => {
-      window.clearInterval(timer);
-      document.title = baseTitle;
-    };
-  }, [adminToken, unacknowledgedOrders.length]);
+  }, [adminToken, chimeEnabled, loadKitchenData]);
 
   const handleToggleChime = () => {
-    if (!chimeEnabled || isTemporarilyMuted) {
-      setChimeEnabled(true);
-      setMuteUntilMs(0);
-      ringBellOnce();
-    } else {
-      setChimeEnabled(false);
-    }
-  };
-
-  const handleSnoozeBell5m = () => {
-    if (isBellMuted) {
-      setChimeEnabled(true);
-      setMuteUntilMs(0);
-      ringBellOnce();
-    } else {
-      setMuteUntilMs(Date.now() + 5 * 60 * 1000);
-    }
-  };
-
-  const handleEnableBrowserNotify = async () => {
-    if (typeof window === 'undefined' || typeof Notification === 'undefined') {
-      setBoardNotice('Browser popups are not supported on this device — use the loud Bell alert instead.');
-      return;
-    }
-    try {
-      const perm = await Notification.requestPermission();
-      const granted = perm === 'granted';
-      setBrowserNotifyEnabled(granted);
-      setBoardNotice(
-        granted
-          ? 'Phone popup alerts enabled for new orders.'
-          : 'Popup permission blocked — the screen alert bar and bell will still notify you.'
-      );
-    } catch {
-      setBoardNotice('Popup alerts unavailable here — screen alert bar and bell stay active.');
-    }
+    setChimeEnabled((prev) => {
+      const next = !prev;
+      if (next && typeof window !== 'undefined') {
+        const AudioCtor =
+          window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtor && !audioCtxRef.current) {
+          audioCtxRef.current = new AudioCtor();
+        }
+        playNewOrderChime(audioCtxRef.current);
+      }
+      return next;
+    });
   };
 
   const flatVariants = useMemo<FlatVariantRow[]>(() => {
@@ -638,67 +415,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     }
     setAdminToken(null);
     setOrders([]);
-    setUnacknowledgedOrders([]);
     setAuditLogs([]);
-    notifiedOrderIdsRef.current.clear();
-  };
-
-  const handleAcknowledgeOrder = async (orderId: string) => {
-    if (!adminToken) return;
-    setAcknowledgingId(orderId);
-    setBoardError(null);
-    // Stop ringing immediately on tap
-    const nowIso = new Date().toISOString();
-    setUnacknowledgedOrders((prev) => prev.filter((o) => o.id !== orderId));
-    setOrders((prev) =>
-      prev.map((o) => (o.id === orderId ? { ...o, adminAcknowledgedAt: o.adminAcknowledgedAt ?? nowIso } : o))
-    );
-    try {
-      const resp = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${adminToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ action: 'acknowledge' }),
-      });
-      if (!resp.ok) {
-        const err = (await resp.json()) as { error?: string };
-        setBoardError(err.error ?? 'Could not mark order as seen.');
-        await loadOrdersOnly({ silent: true });
-      }
-    } catch {
-      setBoardError('Network error while marking order seen.');
-      await loadOrdersOnly({ silent: true });
-    } finally {
-      setAcknowledgingId(null);
-    }
-  };
-
-  const handleAcknowledgeAllOrders = async () => {
-    if (!adminToken || unacknowledgedOrders.length === 0) return;
-    setAcknowledgingAll(true);
-    setBoardError(null);
-    const nowIso = new Date().toISOString();
-    setUnacknowledgedOrders([]);
-    setOrders((prev) =>
-      prev.map((o) => (isOrderUnseenByAdmin(o) ? { ...o, adminAcknowledgedAt: nowIso } : o))
-    );
-    try {
-      const resp = await fetch('/api/admin/orders/acknowledge-all', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      if (!resp.ok) {
-        setBoardError('Could not mark all orders as seen.');
-        await loadOrdersOnly({ silent: true });
-      }
-    } catch {
-      setBoardError('Network error while acknowledging orders.');
-      await loadOrdersOnly({ silent: true });
-    } finally {
-      setAcknowledgingAll(false);
-    }
   };
 
   const handleAdvanceStatus = async (orderId: string, nextStatus: FulfillmentStatus) => {
@@ -1086,8 +803,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       const committedProduct = data.product ?? { ...product, isAvailable: nextAvailable };
       setProducts((prev) => applyProductPatch(prev, committedProduct));
 
-      const statusLabel = nextAvailable ? 'Visible on website' : 'Hidden from website';
-      const summary = `${committedProduct.name} is now ${statusLabel}`;
+      const statusLabel = nextAvailable ? 'Available Today' : 'Sold Out Today';
+      const summary = `${committedProduct.name} marked ${statusLabel}`;
       if (typeof data.version === 'number') {
         publishCrossTabCatalogSignal({
           version: data.version,
@@ -1095,7 +812,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           updatedAt: new Date().toISOString(),
         });
       }
-      setBoardNotice(`${summary}.`);
+      setBoardNotice(`${summary} — live on storefront immediately.`);
       onMenuChanged({
         version: data.version,
         product: committedProduct,
@@ -1248,6 +965,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     }
     setNewName('');
     setNewDescription('');
+    setNewImageKey('');
     setShowAddForm(false);
     setBoardNotice(`${summary} — live on storefront immediately.`);
     onMenuChanged({ version: data.version, product: data.product, summary });
@@ -1283,34 +1001,36 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
   if (!adminToken) {
     return (
       <section className="mx-auto max-w-md px-4 py-16 sm:px-6">
-        <div className="rounded-3xl bg-white p-8 shadow-sm ring-1 ring-[#3B1F27]/10">
-          <div className="flex items-center gap-2 text-xs font-bold text-[#B5355D]">
+        <div className="border border-[#2C1E1A]/12 bg-white p-8">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#B85D3B]">
             <Lock className="h-4 w-4" aria-hidden="true" />
-            <span>Shop Admin Login</span>
+            <span>Bakery Admin Access</span>
           </div>
-          <h1 className="mt-2 text-2xl font-extrabold text-[#3B1F27]">
-            {authStatus.needsSetup ? 'Set Admin Password' : 'Gurukrupa Admin'}
+          <h1 className="mt-2 font-serif-editorial text-2xl font-semibold text-[#2C1E1A]">
+            {authStatus.needsSetup ? 'Set Kitchen Admin Password' : 'Kitchen Board Sign In'}
           </h1>
-          <p className="mt-2 text-sm text-[#6E4A55]">
+          <p className="mt-2 text-sm text-[#6A5850]">
             {authStatus.needsSetup
-              ? 'Create a password (at least 8 characters) to manage prices, menu items, orders, and offers.'
-              : 'Enter your admin password to check orders, change prices, hide items, and manage QR offers.'}
+              ? 'First-time setup: create a kitchen admin password (minimum 8 characters) to lock and manage menu prices, stock, and paid orders.'
+              : 'Sign in with your bakehouse admin password to manage live item rates, stock, and incoming orders.'}
           </p>
 
           <form onSubmit={handleAuthSubmit} className="mt-6 space-y-4">
             <div>
-              <label htmlFor="admin-password" className="block text-xs font-semibold text-[#3B1F27]">
-                {authStatus.needsSetup ? 'New Password' : 'Password'}
+              <label htmlFor="admin-password" className="block text-xs font-semibold text-[#2C1E1A]">
+                {authStatus.needsSetup ? 'New Kitchen Admin Password' : 'Admin Password'}
               </label>
               <input
                 id="admin-password"
                 type="password"
                 required
+                autoComplete={authStatus.needsSetup ? 'new-password' : 'current-password'}
                 minLength={authStatus.needsSetup ? 8 : 1}
+                maxLength={authStatus.needsSetup ? MAX.password : undefined}
                 value={passwordInput}
                 onChange={(e) => setPasswordInput(e.target.value)}
                 placeholder="Enter password"
-                className="mt-1.5 h-11 w-full rounded-xl bg-[#FFF5F8] px-3.5 text-sm text-[#3B1F27] ring-1 ring-[#3B1F27]/15 focus:outline-none focus:ring-2 focus:ring-[#D44A74]"
+                className="mt-1.5 h-11 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3.5 text-sm text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
               />
             </div>
 
@@ -1318,25 +1038,27 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               <div>
                 <label
                   htmlFor="admin-password-confirm"
-                  className="block text-xs font-semibold text-[#3B1F27]"
+                  className="block text-xs font-semibold text-[#2C1E1A]"
                 >
                   Confirm Password
                 </label>
                 <input
                   id="admin-password-confirm"
                   type="password"
+                  autoComplete="new-password"
                   required
                   minLength={8}
+                  maxLength={MAX.password}
                   value={confirmPasswordInput}
                   onChange={(e) => setConfirmPasswordInput(e.target.value)}
                   placeholder="Re-enter password"
-                  className="mt-1.5 h-11 w-full rounded-xl bg-[#FFF5F8] px-3.5 text-sm text-[#3B1F27] ring-1 ring-[#3B1F27]/15 focus:outline-none focus:ring-2 focus:ring-[#D44A74]"
+                  className="mt-1.5 h-11 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3.5 text-sm text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
                 />
               </div>
             )}
 
             {authError && (
-              <p role="alert" className="text-xs font-semibold text-[#9B2C2C]">
+              <p role="alert" className="text-xs text-[#A63A24]">
                 {authError}
               </p>
             )}
@@ -1344,13 +1066,13 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
             <button
               type="submit"
               disabled={authSubmitting || !authStatus.loaded}
-              className="h-11 w-full rounded-full bg-[#D44A74] text-sm font-bold text-white transition-colors hover:bg-[#B5355D] cursor-pointer"
+              className="h-11 w-full bg-[#2C1E1A] text-sm font-semibold text-[#FAF7F2] transition-colors hover:bg-[#B85D3B] cursor-pointer"
             >
               {authSubmitting
-                ? 'Checking...'
+                ? 'Verifying...'
                 : authStatus.needsSetup
-                  ? 'Save Password & Sign In'
-                  : 'Sign In'}
+                  ? 'Save Password & Enter Kitchen'
+                  : 'Enter Kitchen Board'}
             </button>
           </form>
         </div>
@@ -1358,33 +1080,34 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
     );
   }
 
-  // Group orders by delivery slot window (safe against malformed timestamps)
+  // Group orders by delivery slot window
   const groupedOrders = orders.reduce<Record<string, OrderRecord[]>>((acc, order) => {
-    const parsedSlot = new Date(order.deliverySlot);
-    const slotKey = Number.isNaN(parsedSlot.getTime())
-      ? 'Pickup Time Pending'
-      : parsedSlot.toLocaleString('en-IN', {
-          weekday: 'short',
-          day: 'numeric',
-          month: 'short',
-          hour: 'numeric',
-          minute: '2-digit',
-        });
+    const slotKey = new Date(order.deliverySlot).toLocaleString('en-IN', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
     if (!acc[slotKey]) acc[slotKey] = [];
     acc[slotKey].push(order);
     return acc;
   }, {});
 
+  const paidRevenuePaise = orders
+    .filter((o) => o.paymentStatus === 'PAID')
+    .reduce((sum, o) => sum + o.totalPaise, 0);
+
   return (
-    <section className="mx-auto max-w-6xl px-3.5 py-6 sm:px-6 sm:py-10 lg:px-8">
+    <section className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#3B1522]/10 pb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#2C1E1A]/10 pb-6">
         <div>
-          <p className="text-xs font-medium text-[#663E4B]">
-            {SHOP_INFO.name} · {SHOP_INFO.shortLocation}
+          <p className="text-xs font-medium text-[#6A5850]">
+            {SHOP_INFO.name} ({SHOP_INFO.shortLocation}) · Live Database & SSE Sync
           </p>
-          <h1 className="mt-0.5 text-2xl font-extrabold tracking-tight text-[#3B1522] sm:text-3xl">
-            Shop Counter
+          <h1 className="mt-1 font-serif-editorial text-3xl font-semibold text-[#2C1E1A]">
+            Kitchen & Rate Card Console
           </h1>
         </div>
 
@@ -1392,250 +1115,176 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => void handleSaveStoreConfig({ ...storeConfig, isOpen: !storeConfig.isOpen })}
-            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer ${
               storeConfig.isOpen
-                ? 'bg-[#1F7A3E] text-white hover:bg-[#176130]'
-                : 'bg-[#9B2C2C] text-white hover:bg-[#7F2222]'
+                ? 'bg-[#4F614C] text-[#FAF7F2] hover:bg-[#3D4C3A]'
+                : 'bg-[#A63A24] text-white hover:bg-[#8A2E1C]'
             }`}
           >
-            <span>{storeConfig.isOpen ? 'Shop Open' : 'Shop Paused'}</span>
+            <span>{storeConfig.isOpen ? 'Store OPEN' : 'Store PAUSED'}</span>
           </button>
           <button
             type="button"
             onClick={handleToggleChime}
-            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold cursor-pointer ring-1 ${
-              !isBellMuted
-                ? 'bg-[#FFF1F5] text-[#B43662] ring-[#B43662]/50'
-                : 'bg-white text-[#663E4B] ring-[#3B1522]/15'
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer ${
+              chimeEnabled
+                ? 'border-[#B85D3B] bg-[#B85D3B]/10 text-[#B85D3B]'
+                : 'border-[#2C1E1A]/20 bg-white text-[#6A5850]'
             }`}
           >
-            {!isBellMuted ? (
+            {chimeEnabled ? (
               <Bell className="h-3.5 w-3.5" aria-hidden="true" />
             ) : (
               <BellOff className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{!isBellMuted ? 'Bell On' : isTemporarilyMuted ? 'Muted 5m' : 'Bell Off'}</span>
+            <span>{chimeEnabled ? 'Chime On' : 'Chime Off'}</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              ringBellOnce();
-              setBoardNotice('Test bell played — new orders ring every 5s until you tap Got It.');
-            }}
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer"
-          >
-            <Volume2 className="h-3.5 w-3.5 text-[#B43662]" aria-hidden="true" />
-            <span>Test Bell</span>
-          </button>
-          {!browserNotifyEnabled && (
-            <button
-              type="button"
-              onClick={() => void handleEnableBrowserNotify()}
-              className="hidden h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer sm:inline-flex"
-            >
-              <span>Phone Popup</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void loadKitchenData()}
-            aria-label="Refresh orders and menu"
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 py-2 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Refresh</span>
+            <span>Refresh</span>
           </button>
           <button
             type="button"
             onClick={() => void handleExportCsv()}
-            aria-label="Download orders CSV"
-            className="hidden h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1522] ring-1 ring-[#3B1522]/15 hover:bg-[#FFF1F5] cursor-pointer sm:inline-flex"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 py-2 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>CSV</span>
+            <span>Export CSV</span>
           </button>
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="inline-flex h-10 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#663E4B] ring-1 ring-[#3B1522]/15 hover:text-[#9B2C2C] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 px-3 py-2 text-xs font-semibold text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Sign out</span>
+            <span>Sign Out</span>
           </button>
         </div>
       </div>
 
-      {/* Persistent Unmissable New Order Alert Banner (visible on EVERY tab until father taps Got It) */}
-      <NewOrderAlertBanner
-        orders={unacknowledgedOrders}
-        soundMuted={isBellMuted}
-        soundBlocked={soundBlocked}
-        onUnlockSound={() => ringBellOnce()}
-        onToggleMute={handleSnoozeBell5m}
-        onAcknowledgeOne={(id) => void handleAcknowledgeOrder(id)}
-        onAcknowledgeAll={() => void handleAcknowledgeAllOrders()}
-        onPrintKot={(order) => setKotOrder(order)}
-        onViewOrderInQueue={(orderNum) => {
-          setActiveTab('queue');
-          setOrderSearch(orderNum);
-          setOrderStatusFilter('ALL');
-          setOrderPage(1);
-        }}
-        acknowledgingId={acknowledgingId}
-        acknowledgingAll={acknowledgingAll}
-      />
-
-      {/* Simple 4-Number Summary Strip */}
-      <div className="mt-5 grid grid-cols-2 gap-3 border-b border-[#3B1522]/10 pb-5 sm:grid-cols-4 sm:gap-4">
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab('queue');
-            setOrderStatusFilter('CONFIRMED');
-            setOrderSearch('');
-            setOrderPage(1);
-          }}
-          className={`rounded-2xl p-3.5 text-left transition-colors cursor-pointer ring-1 ${
-            unacknowledgedOrders.length > 0
-              ? 'bg-[#FFF1F5] ring-[#B43662]/45'
-              : 'bg-white ring-[#3B1522]/10 hover:bg-[#FFF9FB]'
-          }`}
-        >
-          <p className="text-xs font-semibold text-[#663E4B]">New (Unseen)</p>
-          <p
-            className={`mt-1 text-2xl font-extrabold tabular-nums ${
-              unacknowledgedOrders.length > 0 ? 'text-[#B43662]' : 'text-[#3B1522]'
-            }`}
-          >
-            {unacknowledgedOrders.length}
-          </p>
-        </button>
-        <div className="rounded-2xl bg-white p-3.5 ring-1 ring-[#3B1522]/10">
-          <p className="text-xs font-semibold text-[#663E4B]">Active Orders</p>
-          <p className="mt-1 text-2xl font-extrabold text-[#3B1522] tabular-nums">
-            {orderSummary.activePaidCount}
+      {/* Compact Metrics Strip */}
+      <div className="mt-6 grid grid-cols-2 gap-4 border-b border-[#2C1E1A]/10 pb-6 sm:grid-cols-4">
+        <div>
+          <p className="text-xs text-[#6A5850]">Active Paid Orders</p>
+          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#2C1E1A] tabular-nums">
+            {orders.filter((o) => o.paymentStatus === 'PAID' && o.fulfillmentStatus !== 'DELIVERED').length}
           </p>
         </div>
-        <div className="rounded-2xl bg-white p-3.5 ring-1 ring-[#3B1522]/10">
-          <p className="text-xs font-semibold text-[#663E4B]">Paid Revenue</p>
-          <p className="mt-1 text-2xl font-extrabold text-[#3B1522] tabular-nums">
-            {formatINR(orderSummary.paidRevenuePaise)}
+        <div>
+          <p className="text-xs text-[#6A5850]">Paid Revenue</p>
+          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#2C1E1A] tabular-nums">
+            {formatINR(paidRevenuePaise)}
           </p>
         </div>
-        <div className="rounded-2xl bg-white p-3.5 ring-1 ring-[#3B1522]/10">
-          <p className="text-xs font-semibold text-[#663E4B]">Items Shown</p>
-          <p className="mt-1 text-2xl font-extrabold text-[#1F7A3E] tabular-nums">
-            {products.filter((p) => p.isAvailable).length}
-            <span className="text-sm font-semibold text-[#663E4B]">
-              {' '}/ {products.length}
-            </span>
+        <div>
+          <p className="text-xs text-[#6A5850]">Menu Items / Priced SKUs</p>
+          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#4F614C] tabular-nums">
+            {products.length} / {flatVariants.length}
+          </p>
+        </div>
+        <div>
+          <p className="text-xs text-[#6A5850]">Logged Rate Revisions</p>
+          <p className="mt-1 font-serif-editorial text-2xl font-semibold text-[#B85D3B] tabular-nums">
+            {auditLogs.length}
           </p>
         </div>
       </div>
 
-      {/* Simple Big-Tap Navigation Tabs */}
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex max-w-full gap-1 overflow-x-auto rounded-full bg-white p-1.5 shadow-sm ring-1 ring-[#3B1522]/10 no-scrollbar">
+      {/* Workspace Tabs */}
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="inline-flex flex-wrap border border-[#2C1E1A]/15 bg-white p-1">
           <button
             type="button"
             onClick={() => setActiveTab('queue')}
-            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'queue'
-                ? 'bg-[#4A1C2A] text-white'
-                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
+                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                : 'text-[#6A5850] hover:text-[#2C1E1A]'
             }`}
           >
-            <span>Orders</span>
-            <span
-              className={`inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none tabular-nums ${
-                unacknowledgedOrders.length > 0
-                  ? 'bg-[#B43662] text-white'
-                  : activeTab === 'queue'
-                    ? 'bg-white/25 text-white'
-                    : 'bg-[#FFF1F5] text-[#B43662]'
-              }`}
-            >
-              {unacknowledgedOrders.length > 0
-                ? unacknowledgedOrders.length
-                : orderSummary.activePaidCount}
-            </span>
+            Orders Queue
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('pricing')}
-            className={`inline-flex h-10 items-center gap-1 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'pricing'
-                ? 'bg-[#4A1C2A] text-white'
-                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
+                ? 'bg-[#B85D3B] text-[#FAF7F2]'
+                : 'text-[#6A5850] hover:text-[#2C1E1A]'
             }`}
           >
             <IndianRupee className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Prices</span>
+            <span>Pricing & Rate Card</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('menu')}
-            className={`h-10 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'menu'
-                ? 'bg-[#4A1C2A] text-white'
-                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
+                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                : 'text-[#6A5850] hover:text-[#2C1E1A]'
             }`}
           >
-            Show / Hide
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
-              activeTab === 'settings'
-                ? 'bg-[#4A1C2A] text-white'
-                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
-            }`}
-          >
-            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Offers &amp; QR</span>
+            Daily Menu & Stock
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('inquiries')}
-            className={`h-10 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'inquiries'
-                ? 'bg-[#4A1C2A] text-white'
-                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
+                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                : 'text-[#6A5850] hover:text-[#2C1E1A]'
             }`}
           >
-            Bulk Cakes ({inquiries.filter((i) => i.status === 'NEW').length})
+            Bulk Inquiries ({inquiries.filter((i) => i.status === 'NEW').length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('settings')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
+              activeTab === 'settings'
+                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                : 'text-[#6A5850] hover:text-[#2C1E1A]'
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Store & Promos</span>
           </button>
           <button
             type="button"
             onClick={() => setActiveTab('security')}
-            className={`inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
               activeTab === 'security'
-                ? 'bg-[#4A1C2A] text-white'
-                : 'text-[#3B1522] hover:bg-[#FFF1F5]'
+                ? 'bg-[#2C1E1A] text-[#FAF7F2]'
+                : 'text-[#6A5850] hover:text-[#2C1E1A]'
             }`}
           >
             <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Activity</span>
+            <span>Security Log</span>
           </button>
         </div>
 
         {activeTab === 'queue' && (
-          <button
-            type="button"
-            onClick={() => setShowMoreOrderFilters((v) => !v)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#663E4B] ring-1 ring-[#3B1522]/15 hover:text-[#3B1522] cursor-pointer"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{showMoreOrderFilters ? 'Hide Filters' : 'More Filters'}</span>
-          </button>
+          <label className="inline-flex items-center gap-2 text-xs text-[#6A5850] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includeUnpaid}
+              onChange={(e) => setIncludeUnpaid(e.target.checked)}
+              className="accent-[#B85D3B]"
+            />
+            <span>Include unpaid / abandoned carts</span>
+          </label>
         )}
 
         {activeTab === 'pricing' && (
           <button
             type="button"
             onClick={() => setShowBulkPanel((v) => !v)}
-            className="inline-flex items-center gap-1.5 border border-[#3B1F27]/20 bg-white px-4 py-2 text-xs font-semibold text-[#3B1F27] hover:border-[#D44A74] hover:text-[#D44A74] cursor-pointer"
+            className="inline-flex items-center gap-1.5 border border-[#2C1E1A]/20 bg-white px-4 py-2 text-xs font-semibold text-[#2C1E1A] hover:border-[#B85D3B] hover:text-[#B85D3B] cursor-pointer"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{showBulkPanel ? 'Hide Bulk Adjustment' : 'Bulk Category Rate Revision'}</span>
@@ -1646,7 +1295,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           <button
             type="button"
             onClick={() => setShowAddForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 bg-[#D44A74] px-4 py-2 text-xs font-semibold text-[#FFF9FB] hover:bg-[#B5355D] cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-[#B85D3B] px-4 py-2 text-xs font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{showAddForm ? 'Close Form' : 'Add Bake'}</span>
@@ -1657,24 +1306,16 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
       {boardError && (
         <div
           role="alert"
-          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm font-medium text-[#A63A24]"
+          className="mt-4 border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm text-[#A63A24]"
         >
-          <span>{boardError}</span>
-          <button
-            type="button"
-            onClick={() => void loadKitchenData()}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[#A63A24] px-3.5 text-xs font-bold text-white hover:bg-[#8A2E1B] cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Retry</span>
-          </button>
+          {boardError}
         </div>
       )}
 
       {boardNotice && (
         <div
           role="status"
-          className="mt-4 flex items-center justify-between gap-4 border border-[#4F614C]/30 bg-[#4F614C]/10 px-4 py-3 text-xs font-medium text-[#3B1F27]"
+          className="mt-4 flex items-center justify-between gap-4 border border-[#4F614C]/30 bg-[#4F614C]/10 px-4 py-3 text-xs font-medium text-[#2C1E1A]"
         >
           <span>{boardNotice}</span>
           <button
@@ -1687,242 +1328,142 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
         </div>
       )}
 
-      {/* TAB 1: SIMPLE ORDERS QUEUE */}
+      {/* TAB 1: ORDERS QUEUE GROUPED BY DELIVERY SLOT */}
       {activeTab === 'queue' && (
-        <div className="mt-5 space-y-5">
-          {/* Quick Search + Simple Status Filter Pills */}
-          <div className="space-y-3 rounded-2xl border border-[#3B1522]/10 bg-white p-3.5 sm:p-4">
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
-              <div className="relative flex-1">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#663E4B]"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  aria-label="Search orders by order number, customer name, or phone"
-                  value={orderSearch}
-                  onChange={(e) => {
-                    setOrderSearch(e.target.value);
-                    setOrderPage(1);
-                  }}
-                  placeholder="Search order #, name, or mobile"
-                  className="h-11 w-full rounded-full border border-[#3B1522]/15 bg-[#FFF9FB] pl-10 pr-4 text-sm text-[#3B1522] focus:border-[#B43662] focus:outline-none sm:h-10 sm:text-xs"
-                />
-              </div>
-
-              {(orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrderSearch('');
-                    setOrderStatusFilter('ALL');
-                    setOrderDateFrom('');
-                    setOrderDateTo('');
-                    setOrderPage(1);
-                  }}
-                  className="h-9 shrink-0 rounded-full bg-[#FFF1F5] px-4 text-xs font-bold text-[#B43662] hover:bg-[#F7B7C9]/60 cursor-pointer"
-                >
-                  Clear filters
-                </button>
-              )}
+        <div className="mt-6 space-y-6">
+          {/* Search, Status & Date Range Filters */}
+          <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#2C1E1A]/12 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
+            <div className="relative lg:col-span-2">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                maxLength={MAX.search}
+                aria-label="Search orders by order number, customer name, or phone"
+                value={orderSearch}
+                onChange={(e) => {
+                  setOrderSearch(e.target.value);
+                  setOrderPage(1);
+                }}
+                placeholder="Search BAK-..., name, or phone"
+                className="h-9 w-full rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] pl-9 pr-3 text-xs"
+              />
             </div>
-
-            <div className="flex gap-2 overflow-x-auto pb-0.5 no-scrollbar">
-              {(
-                [
-                  { key: 'ALL', label: 'All Orders' },
-                  { key: 'CONFIRMED', label: 'New' },
-                  { key: 'BAKING', label: 'Preparing' },
-                  { key: 'OUT_FOR_DELIVERY', label: 'Ready for Pickup' },
-                  { key: 'DELIVERED', label: 'Picked Up' },
-                ] as const
-              ).map((chip) => {
-                const active = orderStatusFilter === chip.key;
-                return (
-                  <button
-                    key={chip.key}
-                    type="button"
-                    onClick={() => {
-                      setOrderStatusFilter(chip.key);
-                      setOrderPage(1);
-                    }}
-                    className={`h-9 shrink-0 rounded-full px-4 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[#B43662] text-white'
-                        : 'bg-[#FFF5F8] text-[#663E4B] hover:text-[#3B1522]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {showMoreOrderFilters && (
-              <div className="grid grid-cols-1 gap-3 border-t border-[#3B1522]/10 pt-3 sm:grid-cols-3">
-                <label className="text-[11px] font-semibold text-[#663E4B]">
-                  From date
-                  <input
-                    type="date"
-                    aria-label="Filter orders from date"
-                    value={orderDateFrom}
-                    onChange={(e) => {
-                      setOrderDateFrom(e.target.value);
-                      setOrderPage(1);
-                    }}
-                    className="mt-1 h-10 w-full rounded-xl border border-[#3B1522]/15 bg-[#FFF9FB] px-3 text-xs text-[#3B1522]"
-                  />
-                </label>
-                <label className="text-[11px] font-semibold text-[#663E4B]">
-                  To date
-                  <input
-                    type="date"
-                    aria-label="Filter orders to date"
-                    value={orderDateTo}
-                    onChange={(e) => {
-                      setOrderDateTo(e.target.value);
-                      setOrderPage(1);
-                    }}
-                    className="mt-1 h-10 w-full rounded-xl border border-[#3B1522]/15 bg-[#FFF9FB] px-3 text-xs text-[#3B1522]"
-                  />
-                </label>
-                <label className="flex items-center gap-2 self-end pb-2 text-xs text-[#663E4B] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeUnpaid}
-                    onChange={(e) => setIncludeUnpaid(e.target.checked)}
-                    className="h-4 w-4 accent-[#B43662]"
-                  />
-                  <span>Show unpaid online carts</span>
-                </label>
-              </div>
-            )}
+            <select
+              aria-label="Filter orders by fulfillment status"
+              value={orderStatusFilter}
+              onChange={(e) => {
+                setOrderStatusFilter(e.target.value as 'ALL' | FulfillmentStatus);
+                setOrderPage(1);
+              }}
+              className="h-9 rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-2.5 text-xs"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="CONFIRMED">Confirmed</option>
+              <option value="BAKING">Baking</option>
+              <option value="OUT_FOR_DELIVERY">Out for Delivery</option>
+              <option value="DELIVERED">Delivered</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+            <input
+              type="date"
+              aria-label="Filter orders from date"
+              value={orderDateFrom}
+              onChange={(e) => {
+                setOrderDateFrom(e.target.value);
+                setOrderPage(1);
+              }}
+              className="h-9 rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-2.5 text-xs"
+            />
+            <input
+              type="date"
+              aria-label="Filter orders to date"
+              value={orderDateTo}
+              onChange={(e) => {
+                setOrderDateTo(e.target.value);
+                setOrderPage(1);
+              }}
+              className="h-9 rounded-lg border border-[#2C1E1A]/20 bg-[#FAF7F2] px-2.5 text-xs"
+            />
           </div>
 
           {loadingData && orders.length === 0 ? (
-            <p className="text-sm text-[#663E4B]">Loading orders...</p>
-          ) : ordersError && orders.length === 0 ? (
-            <div className="rounded-2xl border border-[#A63A24]/30 bg-white p-8 text-center">
-              <p className="text-lg font-extrabold text-[#A63A24]">Could not load orders</p>
-              <p className="mt-1 text-xs text-[#663E4B]">{ordersError}</p>
-              <button
-                type="button"
-                onClick={() => void loadOrdersOnly()}
-                className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-full bg-[#B43662] px-5 text-xs font-bold text-white hover:bg-[#992B52] cursor-pointer"
-              >
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Try Again</span>
-              </button>
-            </div>
+            <p className="text-sm text-[#6A5850]">Loading kitchen orders...</p>
           ) : Object.keys(groupedOrders).length === 0 ? (
-            <div className="rounded-2xl border border-[#3B1522]/10 bg-white p-10 text-center">
-              <p className="font-serif-editorial text-xl text-[#3B1522]">
-                {orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo
-                  ? 'No orders match this filter'
-                  : 'No orders here yet'}
+            <div className="rounded-xl border border-[#2C1E1A]/10 bg-white p-10 text-center">
+              <p className="font-serif-editorial text-xl text-[#2C1E1A]">
+                No matching orders in queue
               </p>
-              <p className="mt-1 text-xs text-[#663E4B]">
-                {orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo
-                  ? 'Clear your search or status filter to see all placed orders.'
-                  : 'New customer pickup orders will pop up at the top and ring automatically.'}
+              <p className="mt-1 text-xs text-[#6A5850]">
+                Try clearing search/date filters. Confirmed online and Pay at Pickup orders appear here automatically.
               </p>
-              {(orderSearch || orderStatusFilter !== 'ALL' || orderDateFrom || orderDateTo) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOrderSearch('');
-                    setOrderStatusFilter('ALL');
-                    setOrderDateFrom('');
-                    setOrderDateTo('');
-                    setOrderPage(1);
-                  }}
-                  className="mt-4 inline-flex h-10 items-center rounded-full bg-[#4A1C2A] px-5 text-xs font-bold text-white hover:bg-[#3B1522] cursor-pointer"
-                >
-                  Show All Orders
-                </button>
-              )}
             </div>
           ) : (
             Object.entries(groupedOrders).map(([slotLabel, slotOrders]) => (
               <div key={slotLabel}>
-                <h2 className="border-b border-[#3B1522]/12 pb-2 text-sm font-extrabold text-[#3B1522]">
-                  {slotLabel}{' '}
-                  <span className="font-normal text-[#663E4B] tabular-nums">
-                    ({slotOrders.length})
+                <h2 className="border-b border-[#2C1E1A]/12 pb-2 font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
+                  Slot: {slotLabel}{' '}
+                  <span className="font-sans text-xs font-normal text-[#6A5850] tabular-nums">
+                    ({slotOrders.length} {slotOrders.length === 1 ? 'order' : 'orders'})
                   </span>
                 </h2>
 
-                <div className="mt-3 space-y-3">
+                <div className="mt-4 divide-y divide-[#2C1E1A]/10 rounded-xl border border-[#2C1E1A]/10 bg-white">
                   {slotOrders.map((order) => {
-                    const nextAction = getNextOrderAction(
-                      order.fulfillmentStatus,
-                      order.fulfillmentType
-                    );
-                    const statusLabel = getOrderStatusLabel(
-                      order.fulfillmentStatus,
-                      order.fulfillmentType
-                    );
+                    const nextAction = NEXT_STATUS_ACTION[order.fulfillmentStatus];
                     const isPayAtPickupUnpaid =
                       order.paymentMethod === 'PAY_AT_PICKUP' && order.paymentStatus !== 'PAID';
-                    const isUnseen = isOrderUnseenByAdmin(order);
                     const canAdvance =
                       (order.paymentStatus === 'PAID' || order.paymentMethod === 'PAY_AT_PICKUP') &&
                       Boolean(nextAction);
                     return (
                       <div
                         key={order.id}
-                        className={`flex flex-col justify-between gap-4 rounded-2xl border bg-white p-4 transition-colors sm:p-5 lg:flex-row lg:items-center ${
-                          isUnseen
-                            ? 'border-2 border-[#B43662] bg-[#FFF9FB] shadow-[0_8px_22px_rgba(180,54,98,0.12)]'
-                            : 'border-[#3B1522]/10'
-                        }`}
+                        className="flex flex-col justify-between gap-4 p-5 lg:flex-row lg:items-center"
                       >
                         <div className="space-y-1.5">
-                          <div className="flex flex-wrap items-center gap-2 text-xs text-[#663E4B]">
-                            {isUnseen && (
-                              <span className="rounded-full bg-[#B43662] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide text-white">
-                                NEW
-                              </span>
-                            )}
-                            <span className="font-mono font-bold text-[#3B1522]">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#6A5850]">
+                            <span className="font-mono font-semibold text-[#2C1E1A]">
                               {order.orderNumber}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span
                               className={
                                 order.paymentStatus === 'PAID'
-                                  ? 'font-bold text-[#1F7A3E]'
+                                  ? 'font-semibold text-[#4F614C]'
                                   : isPayAtPickupUnpaid
-                                    ? 'font-bold text-[#8A5A1A]'
-                                    : 'font-bold text-[#A63A24]'
+                                    ? 'font-semibold text-[#8A5A1A]'
+                                    : 'font-semibold text-[#A63A24]'
                               }
                             >
-                              {isPayAtPickupUnpaid ? 'Pay at Shop' : order.paymentStatus}
+                              {isPayAtPickupUnpaid ? 'PAY AT PICKUP' : order.paymentStatus}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span className="font-bold text-[#B43662]">{statusLabel}</span>
+                            <span className="font-semibold text-[#B85D3B]">
+                              {STATUS_LABELS[order.fulfillmentStatus]}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span>{order.fulfillmentType}</span>
                           </div>
 
-                          <p className="text-base font-bold text-[#3B1522]">
+                          <p className="text-sm font-semibold text-[#2C1E1A]">
                             {order.customerName}{' '}
-                            <span className="text-sm font-medium text-[#663E4B] tabular-nums">
-                              · {order.customerPhone}
+                            <span className="font-normal text-[#6A5850] tabular-nums">
+                              ({order.customerPhone})
                             </span>
                           </p>
 
-                          <ul className="space-y-0.5 text-sm text-[#3B1522]">
+                          <ul className="space-y-0.5 text-xs text-[#2C1E1A]">
                             {order.items.map((item) => (
                               <li key={item.id}>
-                                <span className="font-extrabold tabular-nums">{item.quantity}×</span>{' '}
-                                {item.productNameSnapshot}{' '}
-                                <span className="text-xs text-[#663E4B]">
-                                  ({item.variantLabelSnapshot}
-                                  {item.isEggless ? ', Eggless' : ''})
-                                </span>
+                                <span className="font-semibold tabular-nums">{item.quantity}×</span>{' '}
+                                {item.productNameSnapshot} ({item.variantLabelSnapshot}
+                                {item.isEggless ? ', Eggless' : ', Classic'})
                                 {item.customMessage && (
-                                  <span className="ml-1.5 text-xs font-semibold italic text-[#B43662]">
-                                    — “{item.customMessage}”
+                                  <span className="ml-1.5 italic text-[#B85D3B]">
+                                    — Plaque: “{item.customMessage}”
                                   </span>
                                 )}
                               </li>
@@ -1930,67 +1471,43 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                           </ul>
 
                           {order.deliveryAddress && (
-                            <p className="text-xs text-[#663E4B]">
+                            <p className="text-xs text-[#6A5850]">
                               Deliver to: {order.deliveryAddress.line1}, {order.deliveryAddress.pinCode}
                             </p>
                           )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <span className="mr-1 text-base font-extrabold text-[#3B1522] tabular-nums">
-                            {formatINR(order.totalPaise)}
+                          <span className="mr-1 font-semibold text-sm text-[#2C1E1A] tabular-nums">
+                            {formatINR(order.totalPaise, { showDecimals: true })}
                           </span>
 
-                          {isUnseen && (
-                            <button
-                              type="button"
-                              disabled={acknowledgingId === order.id}
-                              onClick={() => void handleAcknowledgeOrder(order.id)}
-                              className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1F7A3E] px-4 text-xs font-extrabold text-white hover:bg-[#176130] disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                            >
-                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Got It</span>
-                            </button>
-                          )}
-
-                          <a
-                            href={`tel:${order.customerPhone}`}
-                            aria-label={`Call ${order.customerName}`}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#3B1522]/18 bg-white text-[#3B1522] hover:border-[#4A1C2A]"
+                          <button
+                            type="button"
+                            onClick={() => setKotOrder(order)}
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2C1E1A]/20 bg-white px-2.5 text-xs font-semibold text-[#2C1E1A] hover:border-[#2C1E1A] cursor-pointer whitespace-nowrap"
                           >
-                            <Phone className="h-4 w-4" aria-hidden="true" />
-                          </a>
+                            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>KOT</span>
+                          </button>
 
                           <a
-                            href={buildCustomerWhatsAppUrl(
-                              order.customerPhone,
-                              `Hi ${order.customerName}! Update on ${SHOP_INFO.name} order ${order.orderNumber}: ${statusLabel}.`
+                            href={buildWhatsAppUrl(
+                              `Hi ${order.customerName}! Update on ${SHOP_INFO.name} order ${order.orderNumber}: status is now ${STATUS_LABELS[order.fulfillmentStatus]}.`
                             )}
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={`Message ${order.customerName} on WhatsApp`}
-                            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#1F7A3E]/35 bg-white text-[#1F7A3E] hover:bg-[#1F7A3E]/5"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#256D46]/35 text-[#256D46] hover:bg-[#256D46]/5"
                           >
-                            <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                            <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                           </a>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setKotOrder(order);
-                              if (isUnseen) void handleAcknowledgeOrder(order.id);
-                            }}
-                            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#3B1522]/18 bg-white px-3.5 text-xs font-bold text-[#3B1522] hover:border-[#4A1C2A] cursor-pointer whitespace-nowrap"
-                          >
-                            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Print Slip</span>
-                          </button>
 
                           {isPayAtPickupUnpaid && order.fulfillmentStatus !== 'CANCELLED' && (
                             <button
                               type="button"
                               onClick={() => void handleMarkOrderPaid(order.id)}
-                              className="h-10 rounded-full bg-[#4F614C] px-4 text-xs font-bold text-white hover:bg-[#3D4C3A] cursor-pointer whitespace-nowrap"
+                              className="h-8 rounded-lg bg-[#4F614C] px-3 text-xs font-semibold text-white hover:bg-[#3D4C3A] cursor-pointer whitespace-nowrap"
                             >
                               Mark Paid
                             </button>
@@ -2000,7 +1517,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                             <button
                               type="button"
                               onClick={() => void handleAdvanceStatus(order.id, nextAction.next)}
-                              className="h-10 rounded-full bg-[#4A1C2A] px-4 text-xs font-bold text-[#FFF9FB] transition-colors hover:bg-[#3B1522] cursor-pointer whitespace-nowrap"
+                              className="h-8 rounded-lg bg-[#B85D3B] px-3.5 text-xs font-semibold text-[#FAF7F2] transition-colors hover:bg-[#9B4B2E] cursor-pointer whitespace-nowrap"
                             >
                               {nextAction.label}
                             </button>
@@ -2012,7 +1529,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                               <button
                                 type="button"
                                 onClick={() => void handleRefundOrder(order.id)}
-                                className="h-10 rounded-full border border-[#3B1522]/15 px-3.5 text-xs font-semibold text-[#663E4B] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer whitespace-nowrap"
+                                className="h-8 rounded-lg border border-[#2C1E1A]/20 px-3 text-xs font-semibold text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer whitespace-nowrap"
                               >
                                 Refund
                               </button>
@@ -2028,7 +1545,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
 
           {/* Pagination Controls */}
           {orderTotal > orderPageSize && (
-            <div className="flex items-center justify-between border-t border-[#3B1F27]/10 pt-4 text-xs text-[#6E4A55]">
+            <div className="flex items-center justify-between border-t border-[#2C1E1A]/10 pt-4 text-xs text-[#6A5850]">
               <span className="tabular-nums">
                 Page {orderPage} of {Math.max(1, Math.ceil(orderTotal / orderPageSize))} · {orderTotal} total order(s)
               </span>
@@ -2037,7 +1554,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   type="button"
                   disabled={orderPage <= 1}
                   onClick={() => setOrderPage((p) => Math.max(1, p - 1))}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#3B1F27]/20 bg-white px-3 font-semibold text-[#3B1F27] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 font-semibold text-[#2C1E1A] disabled:opacity-40 cursor-pointer"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Prev</span>
@@ -2046,7 +1563,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   type="button"
                   disabled={orderPage * orderPageSize >= orderTotal}
                   onClick={() => setOrderPage((p) => p + 1)}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#3B1F27]/20 bg-white px-3 font-semibold text-[#3B1F27] disabled:opacity-40 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 font-semibold text-[#2C1E1A] disabled:opacity-40 cursor-pointer"
                 >
                   <span>Next</span>
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -2064,32 +1581,32 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           {showBulkPanel && (
             <form
               onSubmit={handleApplyBulkRevision}
-              className="border border-[#D44A74]/30 bg-[#FDE9EE]/70 p-6"
+              className="border border-[#B85D3B]/30 bg-[#F3EDE3]/70 p-6"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
-                  <h2 className="font-serif-editorial text-xl font-semibold text-[#3B1F27]">
+                  <h2 className="font-serif-editorial text-xl font-semibold text-[#2C1E1A]">
                     Bulk Category Rate Revision
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#663E4B]">
-                    Change prices for an entire category in one tap and update the website right away.
+                  <p className="mt-0.5 text-xs text-[#6A5850]">
+                    Atomically adjust base prices across a category in a single row-locked ACID transaction, log every SKU change, and sync live to the storefront.
                   </p>
                 </div>
-                <span className="text-xs font-semibold text-[#D44A74] tabular-nums">
+                <span className="text-xs font-semibold text-[#B85D3B] tabular-nums">
                   Affects {bulkTargetCount} SKU{bulkTargetCount === 1 ? '' : 's'}
                 </span>
               </div>
 
               <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <div>
-                  <label htmlFor="bulk-cat" className="block text-xs font-semibold text-[#3B1F27]">
+                  <label htmlFor="bulk-cat" className="block text-xs font-semibold text-[#2C1E1A]">
                     Category Scope
                   </label>
                   <select
                     id="bulk-cat"
                     value={bulkCategory}
                     onChange={(e) => setBulkCategory(e.target.value as 'all' | ProductCategory)}
-                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
+                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
                   >
                     <option value="all">All Categories ({flatVariants.length} SKUs)</option>
                     {CATEGORY_ORDER.map((cat) => (
@@ -2101,14 +1618,14 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-mode" className="block text-xs font-semibold text-[#3B1F27]">
+                  <label htmlFor="bulk-mode" className="block text-xs font-semibold text-[#2C1E1A]">
                     Adjustment Type
                   </label>
                   <select
                     id="bulk-mode"
                     value={bulkMode}
                     onChange={(e) => setBulkMode(e.target.value as 'percent' | 'flat_rupees')}
-                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
+                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
                   >
                     <option value="percent">Percentage (%)</option>
                     <option value="flat_rupees">Flat Amount (₹)</option>
@@ -2116,7 +1633,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-amt" className="block text-xs font-semibold text-[#3B1F27]">
+                  <label htmlFor="bulk-amt" className="block text-xs font-semibold text-[#2C1E1A]">
                     {bulkMode === 'percent' ? 'Change (% e.g. 5 or -5)' : 'Change (₹ e.g. 10 or -10)'}
                   </label>
                   <input
@@ -2124,21 +1641,22 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     type="number"
                     step="any"
                     required
+                    {...(bulkMode === 'percent' ? RANGE.bulkPercent : RANGE.bulkRupees)}
                     value={bulkAmount}
                     onChange={(e) => setBulkAmount(e.target.value)}
-                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27] tabular-nums"
+                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A] tabular-nums"
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-round" className="block text-xs font-semibold text-[#3B1F27]">
+                  <label htmlFor="bulk-round" className="block text-xs font-semibold text-[#2C1E1A]">
                     Rounding Rule
                   </label>
                   <select
                     id="bulk-round"
                     value={bulkRound}
                     onChange={(e) => setBulkRound(Number(e.target.value) === 5 ? 5 : 1)}
-                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
+                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
                   >
                     <option value={1}>Nearest ₹1</option>
                     <option value={5}>Nearest ₹5</option>
@@ -2146,16 +1664,17 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="bulk-reason" className="block text-xs font-semibold text-[#3B1F27]">
+                  <label htmlFor="bulk-reason" className="block text-xs font-semibold text-[#2C1E1A]">
                     Audit Reason
                   </label>
                   <input
                     id="bulk-reason"
                     type="text"
+                    maxLength={MAX.reason}
                     value={bulkReason}
                     onChange={(e) => setBulkReason(e.target.value)}
                     placeholder="Reason for revision"
-                    className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-xs text-[#3B1F27]"
+                    className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-xs text-[#2C1E1A]"
                   />
                 </div>
               </div>
@@ -2164,7 +1683,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 <button
                   type="submit"
                   disabled={bulkApplying}
-                  className="bg-[#D44A74] px-5 py-2.5 text-xs font-semibold text-[#FFF9FB] hover:bg-[#B5355D] disabled:opacity-60 cursor-pointer"
+                  className="bg-[#B85D3B] px-5 py-2.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#9B4B2E] disabled:opacity-60 cursor-pointer"
                 >
                   {bulkApplying ? 'Applying Revision...' : `Apply to ${bulkTargetCount} SKUs`}
                 </button>
@@ -2173,20 +1692,21 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           )}
 
           {/* Filter & Reason Toolbar */}
-          <div className="flex flex-col justify-between gap-3 border border-[#3B1F27]/12 bg-white p-4 md:flex-row md:items-center">
+          <div className="flex flex-col justify-between gap-3 border border-[#2C1E1A]/12 bg-white p-4 md:flex-row md:items-center">
             <div className="flex flex-1 flex-wrap items-center gap-2.5">
               <div className="relative w-full sm:w-72">
                 <Search
-                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
                   aria-hidden="true"
                 />
                 <input
                   type="search"
+                  maxLength={MAX.search}
                   aria-label="Search rate card items"
                   value={rateSearch}
                   onChange={(e) => setRateSearch(e.target.value)}
                   placeholder="Search SKU (e.g. Red Velvet, Paneer Puff)..."
-                  className="h-9 w-full border border-[#3B1F27]/20 bg-[#FFF9FB] pl-9 pr-3 text-xs text-[#3B1F27] focus:border-[#D44A74] focus:outline-none"
+                  className="h-9 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] pl-9 pr-3 text-xs text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
                 />
               </div>
 
@@ -2194,7 +1714,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 aria-label="Filter rate card by category"
                 value={rateCategory}
                 onChange={(e) => setRateCategory(e.target.value as 'all' | ProductCategory)}
-                className="h-9 border border-[#3B1F27]/20 bg-[#FFF9FB] px-3 text-xs font-medium text-[#3B1F27]"
+                className="h-9 border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-xs font-medium text-[#2C1E1A]"
               >
                 <option value="all">All Categories ({flatVariants.length} SKUs)</option>
                 {CATEGORY_ORDER.map((cat) => (
@@ -2206,25 +1726,26 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
             </div>
 
             <div className="flex items-center gap-2">
-              <label htmlFor="rate-audit-reason" className="text-xs text-[#6E4A55] whitespace-nowrap">
+              <label htmlFor="rate-audit-reason" className="text-xs text-[#6A5850] whitespace-nowrap">
                 Audit note:
               </label>
               <input
                 id="rate-audit-reason"
                 type="text"
+                maxLength={MAX.reason}
                 value={rateReason}
                 onChange={(e) => setRateReason(e.target.value)}
                 placeholder="Reason logged on save"
-                className="h-9 w-48 border border-[#3B1F27]/20 bg-[#FFF9FB] px-3 text-xs text-[#3B1F27] focus:border-[#D44A74] focus:outline-none"
+                className="h-9 w-48 border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-xs text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
               />
             </div>
           </div>
 
           {/* Live Editable Rate Table (Direct Net INR Counter Rates) */}
-          <div className="overflow-x-auto rounded-xl border border-[#3B1F27]/12 bg-white">
+          <div className="overflow-x-auto rounded-xl border border-[#2C1E1A]/12 bg-white">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-[#3B1F27]/15 bg-[#FDE9EE]/80 font-semibold text-[#3B1F27]">
+                <tr className="border-b border-[#2C1E1A]/15 bg-[#F3EDE3]/80 font-semibold text-[#2C1E1A]">
                   <th className="px-4 py-3">Item & Variant</th>
                   <th className="px-4 py-3">Category</th>
                   <th className="px-4 py-3 text-right">Menu Price (₹)</th>
@@ -2232,7 +1753,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   <th className="px-4 py-3 text-right">Publish</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#3B1F27]/10">
+              <tbody className="divide-y divide-[#2C1E1A]/10">
                 {filteredRateRows.map(({ product, variant }) => {
                   const draft = getVariantDraft(variant);
                   const draftPricePaise = Number.isFinite(Number(draft.priceRupees))
@@ -2246,29 +1767,28 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     <tr
                       key={variant.id}
                       className={`transition-colors ${
-                        dirty ? 'bg-[#D44A74]/[0.05]' : 'hover:bg-[#FFF9FB]'
+                        dirty ? 'bg-[#B85D3B]/[0.05]' : 'hover:bg-[#FAF7F2]'
                       }`}
                     >
                       <td className="px-4 py-3">
-                        <p className="font-serif-editorial text-sm font-semibold text-[#3B1F27]">
+                        <p className="font-serif-editorial text-sm font-semibold text-[#2C1E1A]">
                           {product.name}
                         </p>
-                        <p className="text-[11px] text-[#6E4A55]">
+                        <p className="text-[11px] text-[#6A5850]">
                           {variant.label}
                           {!product.isAvailable && (
                             <span className="ml-2 font-semibold text-[#A63A24]">· Sold Out</span>
                           )}
                         </p>
                       </td>
-                      <td className="px-4 py-3 text-[#6E4A55] whitespace-nowrap">
+                      <td className="px-4 py-3 text-[#6A5850] whitespace-nowrap">
                         {CATEGORY_META[product.category]?.shortLabel}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <input
                           type="number"
                           step="0.5"
-                          min={1}
-                          max={50000}
+                          {...RANGE.priceRupees}
                           aria-label={`Menu price in rupees for ${product.name} ${variant.label}`}
                           value={draft.priceRupees}
                           onChange={(e) =>
@@ -2280,30 +1800,30 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                               void handleSaveVariantRate(product, variant);
                             }
                           }}
-                          className="h-8 w-24 rounded-md border border-[#3B1F27]/20 bg-white px-2 text-right font-semibold text-[#3B1F27] tabular-nums focus:border-[#D44A74] focus:outline-none"
+                          className="h-8 w-24 rounded-md border border-[#2C1E1A]/20 bg-white px-2 text-right font-semibold text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none"
                         />
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold text-[#3B1F27] tabular-nums whitespace-nowrap">
+                      <td className="px-4 py-3 text-right font-semibold text-[#2C1E1A] tabular-nums whitespace-nowrap">
                         {formatINR(Math.max(0, draftPricePaise))}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         {justSaved ? (
-                          <span className="inline-flex items-center gap-1 font-bold text-[#1F7A3E]">
+                          <span className="inline-flex items-center gap-1 font-semibold text-[#4F614C]">
                             <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Saved</span>
+                            <span>Live</span>
                           </span>
                         ) : (
                           <button
                             type="button"
                             disabled={!dirty || isSaving}
                             onClick={() => void handleSaveVariantRate(product, variant)}
-                            className={`rounded-full px-4 py-1.5 font-bold transition-colors ${
+                            className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
                               dirty
-                                ? 'bg-[#D44A74] text-white hover:bg-[#B5355D] cursor-pointer'
-                                : 'bg-[#FFF5F8] text-[#6E4A55]/60 cursor-not-allowed'
+                                ? 'bg-[#B85D3B] text-[#FAF7F2] hover:bg-[#9B4B2E] cursor-pointer'
+                                : 'border border-[#2C1E1A]/15 text-[#6A5850]/60 cursor-not-allowed'
                             }`}
                           >
-                            {isSaving ? 'Saving...' : 'Save'}
+                            {isSaving ? 'Saving...' : 'Save Rate'}
                           </button>
                         )}
                       </td>
@@ -2313,56 +1833,56 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               </tbody>
             </table>
             {filteredRateRows.length === 0 && (
-              <div className="p-8 text-center text-sm text-[#6E4A55]">
+              <div className="p-8 text-center text-sm text-[#6A5850]">
                 No menu SKUs match “{rateSearch}”.
               </div>
             )}
           </div>
 
           {/* Immutable Price Revision Audit Log */}
-          <div className="rounded-xl border border-[#3B1F27]/12 bg-white p-6">
+          <div className="rounded-xl border border-[#2C1E1A]/12 bg-white p-6">
             <div className="flex items-center gap-2">
-              <History className="h-4 w-4 text-[#D44A74]" aria-hidden="true" />
-              <h2 className="font-serif-editorial text-xl font-semibold text-[#3B1F27]">
+              <History className="h-4 w-4 text-[#B85D3B]" aria-hidden="true" />
+              <h2 className="font-serif-editorial text-xl font-semibold text-[#2C1E1A]">
                 Recent Rate Revision Audit Log
               </h2>
             </div>
-            <p className="mt-1 text-xs text-[#663E4B]">
-              Every price change is saved here with the old price, new price, and time.
+            <p className="mt-1 text-xs text-[#6A5850]">
+              Every price update is recorded atomically inside the database transaction alongside the live catalog version bump.
             </p>
 
             {auditLogs.length === 0 ? (
-              <p className="mt-4 text-xs text-[#6E4A55]">
+              <p className="mt-4 text-xs text-[#6A5850]">
                 No rate revisions recorded yet. Edit any item price above to see live audit history here.
               </p>
             ) : (
               <div className="mt-4 overflow-x-auto">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-[#3B1F27]/12 text-[#6E4A55]">
+                    <tr className="border-b border-[#2C1E1A]/12 text-[#6A5850]">
                       <th className="py-2 pr-4 font-semibold">Item & Variant</th>
                       <th className="py-2 pr-4 font-semibold">Rate Change</th>
                       <th className="py-2 pr-4 font-semibold">Reason</th>
                       <th className="py-2 font-semibold text-right">Timestamp</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#3B1F27]/10">
+                  <tbody className="divide-y divide-[#2C1E1A]/10">
                     {auditLogs.slice(0, 15).map((log) => (
                       <tr key={log.id}>
-                        <td className="py-2.5 pr-4 font-medium text-[#3B1F27]">
+                        <td className="py-2.5 pr-4 font-medium text-[#2C1E1A]">
                           {log.productName}{' '}
-                          <span className="text-[#6E4A55]">({log.variantLabel})</span>
+                          <span className="text-[#6A5850]">({log.variantLabel})</span>
                         </td>
                         <td className="py-2.5 pr-4 tabular-nums">
-                          <span className="text-[#6E4A55] line-through">
+                          <span className="text-[#6A5850] line-through">
                             {formatINR(log.oldPricePaise, { showDecimals: true })}
                           </span>{' '}
-                          <span className="font-semibold text-[#D44A74]">
+                          <span className="font-semibold text-[#B85D3B]">
                             → {formatINR(log.newPricePaise, { showDecimals: true })}
                           </span>
                         </td>
-                        <td className="py-2.5 pr-4 text-[#6E4A55]">{log.reason}</td>
-                        <td className="py-2.5 text-right text-[#6E4A55] tabular-nums whitespace-nowrap">
+                        <td className="py-2.5 pr-4 text-[#6A5850]">{log.reason}</td>
+                        <td className="py-2.5 text-right text-[#6A5850] tabular-nums whitespace-nowrap">
                           {new Date(log.changedAt).toLocaleString('en-IN', {
                             day: 'numeric',
                             month: 'short',
@@ -2386,33 +1906,35 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           {showAddForm && (
             <form
               onSubmit={handleCreateProduct}
-              className="grid grid-cols-1 gap-4 border border-[#3B1F27]/15 bg-white p-6 sm:grid-cols-2"
+              className="grid grid-cols-1 gap-4 border border-[#2C1E1A]/15 bg-white p-6 sm:grid-cols-2"
             >
-              <h2 className="sm:col-span-2 font-serif-editorial text-xl font-semibold text-[#3B1F27]">
+              <h2 className="sm:col-span-2 font-serif-editorial text-xl font-semibold text-[#2C1E1A]">
                 Add New Menu Item
               </h2>
               <div>
-                <label htmlFor="new-prod-name" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-name" className="block text-xs font-semibold text-[#2C1E1A]">
                   Bake Name
                 </label>
                 <input
                   id="new-prod-name"
                   required
+                  minLength={3}
+                  maxLength={MAX.productName}
                   value={newName}
                   onChange={(e) => setNewName(e.target.value)}
                   placeholder="Belgian Truffle Cool Cake"
-                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-category" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-category" className="block text-xs font-semibold text-[#2C1E1A]">
                   Category
                 </label>
                 <select
                   id="new-prod-category"
                   value={newCategory}
                   onChange={(e) => setNewCategory(e.target.value as ProductCategory)}
-                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-sm"
                 >
                   {CATEGORY_ORDER.map((cat) => (
                     <option key={cat} value={cat}>
@@ -2422,82 +1944,86 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </select>
               </div>
               <div className="sm:col-span-2">
-                <label htmlFor="new-prod-desc" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-desc" className="block text-xs font-semibold text-[#2C1E1A]">
                   Description
                 </label>
                 <textarea
                   id="new-prod-desc"
                   required
+                  minLength={10}
+                  maxLength={MAX.description}
                   rows={2}
                   value={newDescription}
                   onChange={(e) => setNewDescription(e.target.value)}
                   placeholder="Silky chocolate sponge layered with chilled truffle ganache."
-                  className="mt-1 w-full border border-[#3B1F27]/20 p-3 text-sm"
+                  className="mt-1 w-full border border-[#2C1E1A]/20 p-3 text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-variant" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-variant" className="block text-xs font-semibold text-[#2C1E1A]">
                   Variant Label
                 </label>
                 <input
                   id="new-prod-variant"
                   required
+                  maxLength={MAX.sizeLabel}
                   value={newVariantLabel}
                   onChange={(e) => setNewVariantLabel(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-price" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-price" className="block text-xs font-semibold text-[#2C1E1A]">
                   Menu Price (₹)
                 </label>
                 <input
                   id="new-prod-price"
                   type="number"
                   required
-                  min={5}
+                  {...RANGE.newPriceRupees}
                   value={newPriceRupees}
                   onChange={(e) => setNewPriceRupees(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm tabular-nums"
+                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-stock" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-stock" className="block text-xs font-semibold text-[#2C1E1A]">
                   Daily Stock Limit (blank = unlimited)
                 </label>
                 <input
                   id="new-prod-stock"
                   type="number"
-                  min={0}
+                  {...RANGE.stock}
                   value={newStock}
                   onChange={(e) => setNewStock(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm tabular-nums"
+                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-lead" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-lead" className="block text-xs font-semibold text-[#2C1E1A]">
                   Lead Time (Hours)
                 </label>
                 <input
                   id="new-prod-lead"
                   type="number"
-                  min={1}
-                  max={72}
+                  {...RANGE.leadHours}
                   value={newLeadHours}
                   onChange={(e) => setNewLeadHours(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 px-3 text-sm tabular-nums"
+                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 px-3 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="new-prod-image" className="block text-xs font-semibold text-[#3B1F27]">
+                <label htmlFor="new-prod-image" className="block text-xs font-semibold text-[#2C1E1A]">
                   Studio Photograph
                 </label>
                 <select
                   id="new-prod-image"
+                  required
                   value={newImageKey}
                   onChange={(e) => setNewImageKey(e.target.value)}
-                  className="mt-1 h-10 w-full border border-[#3B1F27]/20 bg-white px-3 text-sm"
+                  className="mt-1 h-10 w-full border border-[#2C1E1A]/20 bg-white px-3 text-sm"
                 >
+                  <option value="">Choose a photo</option>
                   {PRODUCT_IMAGE_CHOICES.map((c) => (
                     <option key={c.key} value={c.key}>
                       {c.label}
@@ -2505,7 +2031,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                   ))}
                 </select>
               </div>
-              <div className="flex flex-wrap items-center gap-4 pt-4 text-xs text-[#3B1F27]">
+              <div className="flex flex-wrap items-center gap-4 pt-4 text-xs text-[#2C1E1A]">
                 <label className="inline-flex items-center gap-1.5">
                   <input
                     type="checkbox"
@@ -2537,7 +2063,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               <div className="sm:col-span-2 pt-2">
                 <button
                   type="submit"
-                  className="bg-[#3B1F27] px-6 py-2.5 text-xs font-semibold text-[#FFF9FB] hover:bg-[#D44A74] cursor-pointer"
+                  className="bg-[#2C1E1A] px-6 py-2.5 text-xs font-semibold text-[#FAF7F2] hover:bg-[#B85D3B] cursor-pointer"
                 >
                   Save to Daily Menu
                 </button>
@@ -2546,26 +2072,27 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
           )}
 
           {/* Filter bar for stock tab */}
-          <div className="flex flex-wrap items-center gap-2.5 border border-[#3B1F27]/12 bg-white p-4">
+          <div className="flex flex-wrap items-center gap-2.5 border border-[#2C1E1A]/12 bg-white p-4">
             <div className="relative w-full sm:w-72">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6A5850]"
                 aria-hidden="true"
               />
               <input
                 type="search"
+                maxLength={MAX.search}
                 aria-label="Filter daily stock items"
                 value={menuSearch}
                 onChange={(e) => setMenuSearch(e.target.value)}
                 placeholder="Search 84 items for stock / sold-out toggle..."
-                className="h-9 w-full border border-[#3B1F27]/20 bg-[#FFF9FB] pl-9 pr-3 text-xs text-[#3B1F27] focus:border-[#D44A74] focus:outline-none"
+                className="h-9 w-full border border-[#2C1E1A]/20 bg-[#FAF7F2] pl-9 pr-3 text-xs text-[#2C1E1A] focus:border-[#B85D3B] focus:outline-none"
               />
             </div>
             <select
               aria-label="Filter stock list by category"
               value={menuCategory}
               onChange={(e) => setMenuCategory(e.target.value as 'all' | ProductCategory)}
-              className="h-9 border border-[#3B1F27]/20 bg-[#FFF9FB] px-3 text-xs font-medium text-[#3B1F27]"
+              className="h-9 border border-[#2C1E1A]/20 bg-[#FAF7F2] px-3 text-xs font-medium text-[#2C1E1A]"
             >
               <option value="all">All Categories ({products.length})</option>
               {CATEGORY_ORDER.map((cat) => (
@@ -2576,7 +2103,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
             </select>
           </div>
 
-          <div className="divide-y divide-[#3B1F27]/10 border border-[#3B1F27]/10 bg-white">
+          <div className="divide-y divide-[#2C1E1A]/10 border border-[#2C1E1A]/10 bg-white">
             {filteredMenuProducts.map((product) => (
               <div
                 key={product.id}
@@ -2584,14 +2111,10 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
               >
                 <div className="flex items-start gap-3.5 min-w-0">
                   <div className="shrink-0">
-                    <img
-                      src={resolveProductImage(product.imageUrl)}
-                      alt={product.name}
-                      className="h-14 w-14 rounded-lg border border-[#3B1F27]/10 bg-[#FDE9EE] object-cover"
-                    />
+                    <MenuPhoto product={product} />
                   </div>
                   <div className="space-y-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#6E4A55]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#6A5850]">
                       <span>{CATEGORY_META[product.category]?.shortLabel}</span>
                       <span aria-hidden="true">·</span>
                       <span>{product.leadTimeHours}h notice</span>
@@ -2599,17 +2122,17 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                       <span
                         className={
                           product.isAvailable
-                            ? 'font-bold text-[#1F7A3E]'
-                            : 'font-bold text-[#9B2C2C]'
+                            ? 'font-semibold text-[#4F614C]'
+                            : 'font-semibold text-[#A63A24]'
                         }
                       >
-                        {product.isAvailable ? 'Visible on site' : 'Hidden from site'}
+                        {product.isAvailable ? 'Available Today' : 'Sold Out Today'}
                       </span>
                     </div>
-                    <h3 className="text-base font-bold text-[#3B1F27]">
+                    <h3 className="font-serif-editorial text-lg font-semibold text-[#2C1E1A]">
                       {product.name}
                     </h3>
-                  <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#6E4A55]">
+                  <div className="flex flex-wrap gap-4 pt-1 text-xs text-[#6A5850]">
                     {product.variants.map((v) => {
                       const stockVal = getStockDraftValue(v);
                       const isSavingStock = savingStockVariantId === v.id;
@@ -2620,8 +2143,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                           </span>
                           <input
                             type="number"
-                            min={0}
-                            max={999}
+                            {...RANGE.stock}
                             placeholder="∞"
                             disabled={isSavingStock}
                             aria-label={`Stock for ${product.name} ${v.label} (blank for unlimited)`}
@@ -2641,7 +2163,7 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                                 void handleStockCommit(product, v, stockVal);
                               }
                             }}
-                            className="h-8 w-16 rounded-lg bg-[#FFF5F8] px-2 text-xs text-[#3B1F27] tabular-nums ring-1 ring-[#3B1F27]/15 focus:outline-none focus:ring-2 focus:ring-[#D44A74]"
+                            className="h-8 w-16 rounded border border-[#2C1E1A]/20 bg-white px-2 text-xs text-[#2C1E1A] tabular-nums focus:border-[#B85D3B] focus:outline-none"
                           />
                         </div>
                       );
@@ -2651,8 +2173,8 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <label className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white px-3.5 text-xs font-semibold text-[#3B1F27] ring-1 ring-[#3B1F27]/15 hover:bg-[#FDE9EE] cursor-pointer whitespace-nowrap">
-                    <ImagePlus className="h-3.5 w-3.5 text-[#D44A74]" aria-hidden="true" />
+                  <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#2C1E1A]/20 bg-white px-3 text-xs font-semibold text-[#2C1E1A] hover:border-[#B85D3B] cursor-pointer whitespace-nowrap">
+                    <ImagePlus className="h-3.5 w-3.5 text-[#B85D3B]" aria-hidden="true" />
                     <span>{uploadingProductId === product.id ? 'Uploading...' : 'Photo'}</span>
                     <input
                       type="file"
@@ -2672,23 +2194,23 @@ export function KitchenAdminView({ onMenuChanged }: KitchenAdminViewProps) {
                     type="button"
                     disabled={togglingProductId === product.id}
                     onClick={() => void handleToggleAvailability(product)}
-                    className={`rounded-full px-4 py-2 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                    className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
                       product.isAvailable
-                        ? 'bg-[#FDE9EE] text-[#9B2C2C] ring-1 ring-[#9B2C2C]/25 hover:bg-[#9B2C2C] hover:text-white'
-                        : 'bg-[#1F7A3E] text-white hover:bg-[#176130]'
+                        ? 'border border-[#A63A24]/40 text-[#A63A24] hover:bg-[#A63A24] hover:text-white'
+                        : 'bg-[#4F614C] text-[#FAF7F2] hover:bg-[#3D4C3A]'
                     }`}
                   >
                     {togglingProductId === product.id
-                      ? 'Saving...'
+                      ? 'Updating...'
                       : product.isAvailable
-                        ? 'Hide on site'
-                        : 'Show on site'}
+                        ? 'Mark Sold Out Today'
+                        : 'Restock for Today'}
                   </button>
                   <button
                     type="button"
                     aria-label={`Delete ${product.name}`}
                     onClick={() => void handleDeleteProduct(product)}
-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#3B1F27]/15 text-[#6E4A55] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2C1E1A]/15 text-[#6A5850] hover:border-[#A63A24] hover:text-[#A63A24] cursor-pointer"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>

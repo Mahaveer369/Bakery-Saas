@@ -1,183 +1,98 @@
-import { useEffect, useState } from 'react';
-import { Minus, Plus } from 'lucide-react';
-import { formatINR } from '../lib/pricing';
-import { resolveProductImage } from '../lib/productImages';
+import { useRef, useState } from 'react';
+import { AddMark } from './AddMark';
+import { bakePhoto } from '../lib/counterImages';
+import { dietOf, displayName, firstInStock, type Lang, sizesLine } from '../lib/display';
+import { formatINR, MAX_LINE_QUANTITY } from '../lib/pricing';
 import type { Product, ProductVariant } from '../lib/types';
 import { buildCartLineKey, useCartStore } from '../store/useCartStore';
+import { Stepper } from './Stepper';
 
-interface ProductCardProps {
+export interface BakeHandlers {
+  onSelect: (product: Product, picture: HTMLImageElement | null) => void;
+  onQuickAdd: (product: Product, variant: ProductVariant, picture: HTMLImageElement | null) => void;
+}
+
+interface ProductCardProps extends BakeHandlers {
   product: Product;
-  onSelect: (product: Product) => void;
-  onQuickAdd: (product: Product, variant: ProductVariant) => void;
+  lang: Lang;
+  /** Tiles on the first screen load their picture straight away. */
+  eager?: boolean;
+  sizes?: string;
+  /** One step below the heading above the tiles. */
+  heading?: 'h2' | 'h3';
 }
 
-function summarizeWeights(variants: ProductVariant[]): string {
-  if (variants.length === 0) return '';
-  if (variants.length === 1) {
-    const label = variants[0].label;
-    return label === 'Standard' ? '' : label.replace(/Grams/i, 'g').replace(/Kg/i, 'kg');
-  }
-  const labels = variants
-    .slice(0, 2)
-    .map((v) =>
-      v.label
-        .replace(/500\s*Grams/i, '500 g')
-        .replace(/250\s*Grams/i, '250 g')
-        .replace(/1\s*Kg/i, '1 kg')
-        .replace(/Grams/i, 'g')
-    );
-  return labels.join(' or ');
-}
-
-export function ProductCard({ product, onSelect, onQuickAdd }: ProductCardProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const [activeVariantId, setActiveVariantId] = useState<string>(
-    () =>
-      product.variants.find((v) => v.stockRemaining === null || v.stockRemaining > 0)?.id ??
-      product.variants[0]?.id ??
-      ''
-  );
-
-  const items = useCartStore((s) => s.items);
+export function ProductCard({ product, lang, eager, sizes = '(min-width: 64rem) 250px, 40vw', heading: Heading = 'h3', onSelect, onQuickAdd }: ProductCardProps) {
+  const [failedSrc, setFailedSrc] = useState('');
+  const picture = useRef<HTMLImageElement>(null);
   const updateQuantity = useCartStore((s) => s.updateQuantity);
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
 
-  useEffect(() => {
-    if (!product.variants.some((v) => v.id === activeVariantId)) {
-      setActiveVariantId(product.variants[0]?.id ?? '');
-    }
-  }, [product.variants, activeVariantId]);
-
-  const activeVariant =
-    product.variants.find((v) => v.id === activeVariantId) ?? product.variants[0];
-
-  const activeVariantOut =
-    !product.isAvailable ||
-    !activeVariant ||
-    (activeVariant.stockRemaining !== null && activeVariant.stockRemaining <= 0);
-
-  const defaultEggless = product.isVegan || product.isEgglessAvailable;
-  const quickCartKey = activeVariant
-    ? buildCartLineKey(activeVariant.id, defaultEggless, '')
-    : '';
-  const cartLine = quickCartKey ? items.find((i) => i.key === quickCartKey) : undefined;
-  const qtyInCart = cartLine?.quantity ?? 0;
-
-  const isVeg = product.isVegan || product.isEgglessAvailable;
-  const netPricePaise = activeVariant?.pricePaise ?? 0;
-  const weightSummary = summarizeWeights(product.variants);
+  const photo = bakePhoto(product);
+  const name = displayName(product.name, lang);
+  const diet = dietOf(product);
+  const variant = firstInStock(product);
+  const severalSizes = product.variants.length > 1;
+  const priced = variant ?? product.variants[0];
+  const key = variant ? buildCartLineKey(variant.id, product.isVegan || product.isEgglessAvailable, '') : '';
+  const quantity = useCartStore((s) => (severalSizes ? 0 : (s.items.find((i) => i.key === key)?.quantity ?? 0)));
 
   return (
-    <article className="product-card-perf group flex flex-col">
-      {/* Clean rounded photo with floating Add / Stepper */}
-      <div className="relative aspect-[4/3.6] w-full overflow-hidden rounded-2xl bg-[#FDE9EE] ring-1 ring-[#3B1F27]/6">
-        <button
-          type="button"
-          onClick={() => onSelect(product)}
-          aria-label={`View ${product.name}`}
-          className="block h-full w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D44A74] cursor-pointer"
-        >
-          {!imgFailed ? (
-            <img
-              src={resolveProductImage(product.imageUrl)}
-              alt={product.name}
-              loading="lazy"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center bg-[#FDE9EE] p-4 text-center">
-              <span className="text-sm font-semibold text-[#3B1F27]">{product.name}</span>
-            </div>
-          )}
-        </button>
-
-        {/* Floating Add button or Berry stepper */}
-        <div className="absolute right-2.5 bottom-2.5 z-10">
-          {activeVariantOut || !activeVariant ? (
-            <span className="inline-flex h-8 items-center rounded-full bg-white/95 px-3 text-[11px] font-semibold text-[#6E4A55] shadow-sm ring-1 ring-[#3B1F27]/10">
-              Sold out
-            </span>
-          ) : qtyInCart > 0 && cartLine ? (
-            <div
-              className="inline-flex h-9 items-center overflow-hidden rounded-full bg-[#D44A74] text-white shadow-[0_6px_16px_rgba(212,74,116,0.35)]"
-              role="group"
-              aria-label={`Quantity for ${product.name}`}
-            >
-              <button
-                type="button"
-                aria-label={`Decrease quantity for ${product.name}`}
-                onClick={() => updateQuantity(cartLine.key, -1)}
-                className="flex h-full w-8 items-center justify-center hover:bg-[#B5355D] cursor-pointer"
-              >
-                <Minus className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-              <span className="min-w-[1.25rem] text-center text-xs font-bold tabular-nums">
-                {qtyInCart}
-              </span>
-              <button
-                type="button"
-                aria-label={`Increase quantity for ${product.name}`}
-                onClick={() => updateQuantity(cartLine.key, 1)}
-                className="flex h-full w-8 items-center justify-center hover:bg-[#B5355D] cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onQuickAdd(product, activeVariant)}
-              aria-label={`Add ${product.name} (${activeVariant.label}) to bag`}
-              className="inline-flex h-9 items-center justify-center rounded-full bg-white px-4 text-xs font-bold text-[#3B1F27] shadow-[0_4px_14px_rgba(59,31,39,0.16)] ring-1 ring-[#3B1F27]/8 transition-colors hover:bg-[#D44A74] hover:text-white active:scale-[0.97] cursor-pointer whitespace-nowrap"
-            >
-              Add
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Minimal, crisp text below photo matching attached mockup */}
-      <div className="pt-2.5 flex flex-col gap-0.5">
-        <h3 className="text-[14px] font-semibold leading-snug text-[#3B1F27] sm:text-[15px]">
+    <article className="tile" data-out={!variant || undefined}>
+      <div className="tile-pic">
+        {photo && failedSrc !== photo.src ? (
+          <img
+            ref={picture}
+            {...photo}
+            sizes={photo.srcSet ? sizes : undefined}
+            alt=""
+            width="320"
+            height="320"
+            loading={eager ? 'eager' : 'lazy'}
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => setFailedSrc(photo.src)}
+          />
+        ) : (
+          <span className="tile-blank" aria-hidden="true">
+            {name.split(' ')[0]}
+          </span>
+        )}
+        {!variant ? (
+          <span className="tile-gone">{t('Sold out today', 'ఈరోజు అయిపోయింది')}</span>
+        ) : quantity > 0 ? (
+          <Stepper
+            className="tile-add"
+            name={name}
+            quantity={quantity}
+            lang={lang}
+            removes={quantity === 1}
+            canAdd={quantity < Math.min(MAX_LINE_QUANTITY, variant.stockRemaining ?? MAX_LINE_QUANTITY)}
+            onLess={() => updateQuantity(key, -1)}
+            onMore={() => updateQuantity(key, 1)}
+          />
+        ) : (
           <button
             type="button"
-            onClick={() => onSelect(product)}
-            className="text-left transition-colors hover:text-[#B5355D] cursor-pointer line-clamp-2"
+            className="tile-add add"
+            aria-label={severalSizes ? t(`Add ${name}, choose a size`, `${name}, సైజు ఎంచుకోండి`) : t(`Add ${name} to bag`, `${name} బ్యాగ్‌లో వేయండి`)}
+            aria-haspopup={severalSizes ? 'dialog' : undefined}
+            onClick={() => (severalSizes ? onSelect(product, picture.current) : onQuickAdd(product, variant, picture.current))}
           >
-            {product.name}
+            <AddMark />
           </button>
-        </h3>
-
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <div className="flex items-baseline gap-1.5 min-w-0">
-            <span className="text-[14px] font-bold text-[#3B1F27] tabular-nums sm:text-[15px]">
-              {formatINR(netPricePaise)}
-            </span>
-            {weightSummary && (
-              <span className="truncate text-[11px] font-medium text-[#6E4A55] sm:text-xs">
-                {weightSummary}
-              </span>
-            )}
-          </div>
-
-          {/* Standard Indian Veg / Non-Veg square indicator */}
-          <span
-            title={isVeg ? 'Eggless / Vegetarian' : 'Contains egg or non-veg'}
-            aria-label={isVeg ? 'Vegetarian / Eggless' : 'Non-Veg / With Egg'}
-            className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[3px] border ${
-              isVeg ? 'border-[#1F7A3E]' : 'border-[#9B2C2C]'
-            }`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                isVeg ? 'bg-[#1F7A3E]' : 'bg-[#9B2C2C]'
-              }`}
-            />
-          </span>
-        </div>
+        )}
       </div>
+      <Heading className="tile-name">
+        <button type="button" aria-haspopup="dialog" onClick={() => onSelect(product, picture.current)}>
+          {name}
+        </button>
+      </Heading>
+      <p className="tile-line">
+        <strong className="nums">{priced ? formatINR(priced.pricePaise) : ''}</strong>
+        <span className="tile-size">{sizesLine(product, lang)}</span>
+        <span className="mark" data-veg={diet.veg} role="img" aria-label={t(diet.label, diet.te)} />
+      </p>
     </article>
   );
 }

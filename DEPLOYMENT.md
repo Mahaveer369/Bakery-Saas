@@ -4,6 +4,19 @@ This app runs out-of-the-box on **Vercel** with any managed **PostgreSQL 14+** d
 
 ---
 
+## Local development
+
+Use a checkout outside cloud-synced folders. Install Node.js 24 and run
+`npm ci` using the committed `package-lock.json`. Install Gitleaks 8.30.1
+or later, then run `git config --local core.hooksPath .githooks` once per
+clone. Run `git hook run pre-commit` to check staged changes.
+
+Copy `.env.example` to `.env` for local values. Keep registry tokens in
+`~/.npmrc`, not the repository. Keep database exports outside the checkout;
+`/backups/` is ignored by Git but not by cloud sync. Keep DDL in `db/`.
+Never put secrets in `public/` or `VITE_` variables. Stop the server before
+switching branches that tracked SQLite files, and back up local data first.
+
 ## 1. Architecture Summary
 
 - **Frontend (Static SPA)**: Built with `vite build` into `dist/`. `vercel.json` rewrites SPA routes (`/adminmama`, etc.) to `/index.html`.

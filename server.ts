@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
@@ -22,6 +23,17 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    // The headers Vercel puts on every page, so that a local production run is held to the same page policy.
+    const { headers: rules } = JSON.parse(fs.readFileSync('vercel.json', 'utf8')) as {
+      headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+    };
+    app.use((req, res, next) => {
+      for (const rule of rules) {
+        if (!new RegExp(`^${rule.source}$`).test(req.path)) continue;
+        for (const { key, value } of rule.headers) res.setHeader(key, value);
+      }
+      next();
+    });
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

@@ -37,7 +37,7 @@ export const CATEGORY_META: Record<
     slug: 'cakes',
     label: 'Classic & Eggless Cakes',
     shortLabel: 'Cakes',
-    teLabel: 'సాధారణ & ఎగ్‌లెస్ కేక్స్',
+    teLabel: 'కేక్స్, ఎగ్‌లెస్ కేక్స్',
     teShortLabel: 'కేక్స్',
     description: 'Everyday cream cakes, eggless celebration sponges, and heritage tea loaves.',
   },
@@ -45,7 +45,7 @@ export const CATEGORY_META: Record<
     slug: 'pastries',
     label: 'Pastries, Slices & Rolls',
     shortLabel: 'Pastries',
-    teLabel: 'పేస్ట్రీస్ & రోల్స్',
+    teLabel: 'పేస్ట్రీస్, రోల్స్',
     teShortLabel: 'పేస్ట్రీస్',
     description: 'Chilled pastry slices, cake pieces, jam & vanilla rolls, cupcakes, and doughnuts.',
   },
@@ -53,7 +53,7 @@ export const CATEGORY_META: Record<
     slug: 'puffs',
     label: 'Hot Oven Puffs',
     shortLabel: 'Hot Puffs',
-    teLabel: 'హాట్ ఓవెన్ పఫ్స్',
+    teLabel: 'వేడి వేడి పఫ్స్',
     teShortLabel: 'పఫ్స్',
     description: 'Golden flaky puffs baked hot in batches — paneer, curry, egg, chicken & sweet.',
   },
@@ -61,7 +61,7 @@ export const CATEGORY_META: Record<
     slug: 'breads',
     label: 'Breads, Buns & Rusks',
     shortLabel: 'Breads & Rusks',
-    teLabel: 'బ్రెడ్స్, బన్స్ & రస్క్స్',
+    teLabel: 'బ్రెడ్స్, బన్స్, రస్క్స్',
     teShortLabel: 'బ్రెడ్స్',
     description: 'Fresh milk bread, butter buns, dilkush, dilpasand, and crisp vamu & fruit rusks.',
   },
@@ -69,7 +69,7 @@ export const CATEGORY_META: Record<
     slug: 'biscuits',
     label: 'Cookies & Biscuits',
     shortLabel: 'Biscuits',
-    teLabel: 'కుకీస్ & బిస్కెట్లు',
+    teLabel: 'కుకీస్, బిస్కెట్లు',
     teShortLabel: 'బిస్కెట్లు',
     description: 'Osmania, Karachi, ragi, vamu, groundnut, coconut, and pure butter biscuits.',
   },
@@ -77,7 +77,7 @@ export const CATEGORY_META: Record<
     slug: 'snacks',
     label: 'Crispy Bakery Snacks',
     shortLabel: 'Snacks',
-    teLabel: 'క్రిస్పీ బేకరీ స్నాక్స్',
+    teLabel: 'కరకరలాడే స్నాక్స్',
     teShortLabel: 'స్నాక్స్',
     description: 'Freshly packed savoury chips and crunchy finger papad (gottalu).',
   },
@@ -94,15 +94,6 @@ export const CATEGORY_ORDER: ProductCategory[] = [
 ];
 
 export const PROMO_CODES: Record<string, PromoRule> = {
-  QR10: {
-    code: 'QR10',
-    type: 'PERCENT',
-    value: 10,
-    maxDiscountPaise: 25000,
-    minSubtotalPaise: 0,
-    label: '10% off welcome QR offer',
-    active: true,
-  },
   FRESH10: {
     code: 'FRESH10',
     type: 'PERCENT',
@@ -128,7 +119,6 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   deliveryFeePaise: DELIVERY_FEE_PAISE,
   freeDeliveryThresholdPaise: FREE_DELIVERY_THRESHOLD_PAISE,
   promoCodes: Object.values(PROMO_CODES),
-  defaultQrPromoCode: 'QR10',
 };
 
 export const SERVICEABLE_PIN_ZONES: Record<string, { area: string; distanceKm: number }> = {
@@ -203,7 +193,8 @@ export function sanitizeInscription(raw: string | undefined | null): string {
   if (!raw) return '';
   return raw
     .replace(/[\r\n\t]+/g, ' ')
-    .replace(/[^\p{L}\p{N}\s.,!?&'’\-heart♥★]/gu, '')
+    // \p{M} and the joiners keep Telugu vowel signs, so a name typed in Telugu survives whole.
+    .replace(/[^\p{L}\p{M}\p{N}\u200C\u200D\s.,!?&'’\-♥★]/gu, '')
     .trim()
     .slice(0, MAX_INSCRIPTION_LENGTH);
 }
@@ -235,88 +226,6 @@ export interface PricedLineInput {
   unitPricePaise: number;
   quantity: number;
   taxRateBps?: number;
-  productId?: string;
-  category?: ProductCategory;
-  variantLabel?: string;
-}
-
-export const WEIGHT_SCOPE_OPTIONS: Array<{ token: string; label: string }> = [
-  { token: '500g', label: 'Half Kg / 500g' },
-  { token: '1kg', label: '1 Kg' },
-  { token: '250g', label: '250g' },
-];
-
-export function matchesWeightToken(variantLabel: string | undefined, token: string): boolean {
-  if (!variantLabel) return false;
-  const compact = variantLabel.toLowerCase().replace(/\s+/g, '');
-  const t = token.toLowerCase().replace(/\s+/g, '');
-  if (t === '500g' || t === 'halfkg') {
-    return (
-      compact.includes('500g') ||
-      compact.includes('500gr') ||
-      compact.includes('halfkg') ||
-      compact.includes('1/2kg') ||
-      compact.includes('0.5kg')
-    );
-  }
-  if (t === '1kg' || t === 'onekg' || t === 'fullkg') {
-    return (
-      compact.includes('1kg') ||
-      compact.includes('1.0kg') ||
-      compact.includes('1000g') ||
-      compact.includes('onekg') ||
-      compact.includes('fullkg')
-    );
-  }
-  if (t === '250g') {
-    return compact.includes('250g') || compact.includes('250gr');
-  }
-  return compact.includes(t);
-}
-
-export function doesItemMatchPromoScope(item: PricedLineInput, rule: PromoRule): boolean {
-  const hasCategories = Array.isArray(rule.applicableCategories) && rule.applicableCategories.length > 0;
-  const hasWeights = Array.isArray(rule.applicableWeightTokens) && rule.applicableWeightTokens.length > 0;
-  const hasProducts = Array.isArray(rule.applicableProductIds) && rule.applicableProductIds.length > 0;
-
-  if (!hasCategories && !hasWeights && !hasProducts) {
-    return true;
-  }
-
-  if (hasProducts) {
-    if (!item.productId || !rule.applicableProductIds!.includes(item.productId)) {
-      return false;
-    }
-  }
-  if (hasCategories) {
-    if (!item.category || !rule.applicableCategories!.includes(item.category)) {
-      return false;
-    }
-  }
-  if (hasWeights) {
-    const matched = rule.applicableWeightTokens!.some((tok) => matchesWeightToken(item.variantLabel, tok));
-    if (!matched) return false;
-  }
-  return true;
-}
-
-export function describePromoScope(rule: PromoRule): string {
-  const parts: string[] = [];
-  if (rule.applicableCategories && rule.applicableCategories.length > 0) {
-    parts.push(
-      rule.applicableCategories.map((c) => CATEGORY_META[c]?.shortLabel ?? c).join(', ')
-    );
-  }
-  if (rule.applicableWeightTokens && rule.applicableWeightTokens.length > 0) {
-    const labels = rule.applicableWeightTokens.map(
-      (t) => WEIGHT_SCOPE_OPTIONS.find((w) => w.token === t)?.label ?? t
-    );
-    parts.push(labels.join(' & '));
-  }
-  if (rule.applicableProductIds && rule.applicableProductIds.length > 0) {
-    parts.push(`${rule.applicableProductIds.length} selected item(s)`);
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'All menu items';
 }
 
 export function calculateOrderPricing(params: {
@@ -350,7 +259,6 @@ export function calculateOrderPricing(params: {
     params.storeConfig?.freeDeliveryThresholdPaise ?? FREE_DELIVERY_THRESHOLD_PAISE;
 
   let discountPaise = 0;
-  let eligibleSubtotalPaise = subtotalPaise;
   let appliedPromo: string | null = null;
   let promoError: string | null = null;
 
@@ -363,29 +271,18 @@ export function calculateOrderPricing(params: {
         suggestions.length > 0
           ? `Promo code "${normalizedPromo}" is not valid. Try ${suggestions.join(' or ')}.`
           : `Promo code "${normalizedPromo}" is not valid.`;
+    } else if (subtotalPaise < rule.minSubtotalPaise) {
+      promoError = `${rule.code} requires a minimum subtotal of ${formatINR(rule.minSubtotalPaise)}.`;
     } else {
-      eligibleSubtotalPaise = params.items.reduce(
-        (sum, item) =>
-          doesItemMatchPromoScope(item, rule)
-            ? sum + item.unitPricePaise * item.quantity
-            : sum,
-        0
-      );
-      if (eligibleSubtotalPaise === 0) {
-        promoError = `${rule.code} applies only to: ${describePromoScope(rule)}.`;
-      } else if (subtotalPaise < rule.minSubtotalPaise) {
-        promoError = `${rule.code} requires a minimum subtotal of ${formatINR(rule.minSubtotalPaise)}.`;
+      appliedPromo = rule.code;
+      if (rule.type === 'PERCENT') {
+        const rawDiscount = Math.round((subtotalPaise * rule.value) / 100);
+        discountPaise =
+          rule.maxDiscountPaise !== undefined
+            ? Math.min(rawDiscount, rule.maxDiscountPaise)
+            : rawDiscount;
       } else {
-        appliedPromo = rule.code;
-        if (rule.type === 'PERCENT') {
-          const rawDiscount = Math.round((eligibleSubtotalPaise * rule.value) / 100);
-          discountPaise =
-            rule.maxDiscountPaise !== undefined
-              ? Math.min(rawDiscount, rule.maxDiscountPaise)
-              : rawDiscount;
-        } else {
-          discountPaise = Math.min(rule.value, eligibleSubtotalPaise);
-        }
+        discountPaise = Math.min(rule.value, subtotalPaise);
       }
     }
   }
@@ -413,7 +310,6 @@ export function calculateOrderPricing(params: {
 
   return {
     subtotalPaise,
-    eligibleSubtotalPaise,
     discountPaise,
     taxablePaise,
     taxPaise,
@@ -429,41 +325,25 @@ export function buildWhatsAppUrl(message: string): string {
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
 
-export function buildCustomerWhatsAppUrl(customerPhone: string, message: string): string {
-  const digits = customerPhone.replace(/\D/g, '').replace(/^0+/, '');
-  const normalizedPhone =
-    digits.length === 10
-      ? `91${digits}`
-      : digits.length >= 11
-        ? digits
-        : `91${SHOP_INFO.phoneRaw}`;
-  return `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(message)}`;
-}
-
 const SLOT_WINDOWS = [
-  { startHour: 9, startMinute: 0, endHour: 11, endMinute: 0, label: '9:00 AM – 11:00 AM' },
-  { startHour: 11, startMinute: 0, endHour: 13, endMinute: 0, label: '11:00 AM – 1:00 PM' },
-  { startHour: 13, startMinute: 0, endHour: 15, endMinute: 0, label: '1:00 PM – 3:00 PM' },
-  { startHour: 15, startMinute: 0, endHour: 17, endMinute: 0, label: '3:00 PM – 5:00 PM' },
-  { startHour: 17, startMinute: 0, endHour: 19, endMinute: 0, label: '5:00 PM – 7:00 PM' },
-  { startHour: 19, startMinute: 0, endHour: 20, endMinute: 30, label: '7:00 PM – 8:30 PM' },
-  { startHour: 20, startMinute: 30, endHour: 21, endMinute: 45, label: '8:30 PM – 9:45 PM' },
+  { startHour: 10, label: '10:00 AM – 12:00 PM' },
+  { startHour: 13, label: '1:00 PM – 3:00 PM' },
+  { startHour: 16, label: '4:00 PM – 6:00 PM' },
+  { startHour: 19, label: '7:00 PM – 9:00 PM' },
 ];
 
-export const LAST_PICKUP_SLOT_END_LABEL = '9:45 PM';
+/** Latest hour (24h clock) an order can be placed and still get the last slot of the same day. */
+export function lastSameDayOrderHour(leadTimeHours: number): number {
+  return SLOT_WINDOWS[SLOT_WINDOWS.length - 1].startHour - Math.max(2, Math.ceil(leadTimeHours));
+}
 
 export function getAvailableDeliverySlots(
   maxLeadTimeHours: number,
   now: Date = new Date(),
-  daysAhead = 5,
-  options?: { minNoticeMinutes?: number; allowActiveWindow?: boolean }
+  daysAhead = 5
 ): DeliverySlotOption[] {
   const safeLeadHours = Math.max(2, Math.floor(maxLeadTimeHours || 2));
-  const useQuickPickup =
-    typeof options?.minNoticeMinutes === 'number' && maxLeadTimeHours < 24;
-  const earliestAllowedMs = useQuickPickup
-    ? now.getTime() + Math.max(0, options!.minNoticeMinutes!) * 60 * 1000
-    : now.getTime() + safeLeadHours * 60 * 60 * 1000;
+  const earliestAllowedMs = now.getTime() + safeLeadHours * 60 * 60 * 1000;
   const slots: DeliverySlotOption[] = [];
 
   const todayMidnight = new Date(now);
@@ -487,17 +367,11 @@ export function getAvailableDeliverySlots(
     }
 
     for (const win of SLOT_WINDOWS) {
-      const slotStartDate = new Date(slotDay);
-      slotStartDate.setHours(win.startHour, win.startMinute, 0, 0);
-      const slotEndDate = new Date(slotDay);
-      slotEndDate.setHours(win.endHour, win.endMinute, 0, 0);
-      const compareMs =
-        useQuickPickup && options?.allowActiveWindow
-          ? slotEndDate.getTime()
-          : slotStartDate.getTime();
-      if (compareMs >= earliestAllowedMs) {
+      const slotDate = new Date(slotDay);
+      slotDate.setHours(win.startHour, 0, 0, 0);
+      if (slotDate.getTime() >= earliestAllowedMs) {
         slots.push({
-          iso: slotStartDate.toISOString(),
+          iso: slotDate.toISOString(),
           dayLabel,
           windowLabel: win.label,
           fullLabel: `${dayLabel} · ${win.label}`,
@@ -512,39 +386,12 @@ export function getAvailableDeliverySlots(
 export function isDeliverySlotValid(
   slotIso: string,
   maxLeadTimeHours: number,
-  now: Date = new Date(),
-  options?: { minNoticeMinutes?: number; allowActiveWindow?: boolean }
+  now: Date = new Date()
 ): boolean {
   const parsed = new Date(slotIso);
   if (Number.isNaN(parsed.getTime())) return false;
-  const useQuickPickup =
-    typeof options?.minNoticeMinutes === 'number' && maxLeadTimeHours < 24;
-  const latestMs = now.getTime() + 14 * 24 * 60 * 60 * 1000;
-  if (parsed.getTime() > latestMs) return false;
-
-  if (useQuickPickup && options?.allowActiveWindow) {
-    // Allow currently open pickup windows (up to 9:45 PM) as long as end of window meets min notice
-    const matchingWin = SLOT_WINDOWS.find(
-      (w) => w.startHour === parsed.getHours() && w.startMinute === parsed.getMinutes()
-    );
-    const windowEndMs = matchingWin
-      ? new Date(
-          parsed.getFullYear(),
-          parsed.getMonth(),
-          parsed.getDate(),
-          matchingWin.endHour,
-          matchingWin.endMinute,
-          0,
-          0
-        ).getTime()
-      : parsed.getTime();
-    const earliestEndMs = now.getTime() + Math.max(0, options.minNoticeMinutes!) * 60 * 1000 - 10 * 60 * 1000;
-    return windowEndMs >= earliestEndMs;
-  }
-
   const safeLeadHours = Math.max(2, Math.floor(maxLeadTimeHours || 2));
-  const earliestMs = useQuickPickup
-    ? now.getTime() + Math.max(0, options!.minNoticeMinutes!) * 60 * 1000 - 10 * 60 * 1000
-    : now.getTime() + safeLeadHours * 60 * 60 * 1000 - 10 * 60 * 1000;
-  return parsed.getTime() >= earliestMs;
+  const earliestMs = now.getTime() + safeLeadHours * 60 * 60 * 1000 - 10 * 60 * 1000;
+  const latestMs = now.getTime() + 14 * 24 * 60 * 60 * 1000;
+  return parsed.getTime() >= earliestMs && parsed.getTime() <= latestMs;
 }

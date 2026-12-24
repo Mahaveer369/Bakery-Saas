@@ -1,856 +1,443 @@
-import { useCallback, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  CakeSlice,
-  ChevronDown,
-  Clock,
-  MapPin,
-  MessageCircle,
-  Minus,
-  Phone,
-  Plus,
-  QrCode,
-  RotateCcw,
-  Search,
-  Tag,
-  X,
-} from 'lucide-react';
-import {
-  buildWhatsAppUrl,
-  CATEGORY_META,
-  CATEGORY_ORDER,
-  DEFAULT_STORE_CONFIG,
-  describePromoScope,
-  formatINR,
-  LAST_PICKUP_SLOT_END_LABEL,
-  SHOP_INFO,
-} from '../lib/pricing';
-import { resolveProductImage } from '../lib/productImages';
-import type {
-  Product,
-  ProductCategory,
-  ProductVariant,
-  PromoRule,
-  RecentOrderSummary,
-  StoreConfig,
-} from '../lib/types';
-import { buildCartLineKey, useCartStore } from '../store/useCartStore';
-import { EditorialHero } from './EditorialHero';
-import { HeroCakeBuilder } from './HeroCakeBuilder';
-import { ProductCard } from './ProductCard';
+import { type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BakeryDetails } from './BakeryDetails';
+import type { BakeryHeroProps } from './BakeryHero';
+import { HeroSlider } from './HeroSlider';
+import { type BakeHandlers, ProductCard } from './ProductCard';
+import { RateCard } from './RateCard';
+import { clockHour, displayName, type Lang, lowestPrice, searchProducts } from '../lib/display';
+import { CATEGORY_META, CATEGORY_ORDER, formatINR, lastSameDayOrderHour } from '../lib/pricing';
+import { getCategoryPath } from '../lib/seoSchema';
+import { PAUSED, say, shopInfo } from '../lib/telugu';
+import type { Product, ProductCategory, RecentOrderSummary, StoreConfig } from '../lib/types';
+import { useCartStore } from '../store/useCartStore';
 
-interface StorefrontViewProps {
+type Diet = 'all' | 'eggless' | 'vegan';
+type Sort = 'menu' | 'low' | 'high';
+
+interface StorefrontViewProps extends BakeHandlers {
   products: Product[];
   loading: boolean;
   error: string | null;
-  storeConfig?: StoreConfig;
-  activeCategory?: 'all' | ProductCategory;
-  onCategoryChange?: (category: 'all' | ProductCategory) => void;
-  searchQuery?: string;
-  onSearchQueryChange?: (q: string) => void;
-  lang?: 'en' | 'te';
-  activePromoRule?: PromoRule | null;
-  onClearPromo?: () => void;
-  recentOrders?: RecentOrderSummary[];
-  onReorder?: (summary: RecentOrderSummary) => void;
-  onTrackRecentOrder?: (orderNumber: string, trackingToken: string) => void;
-  onOpenBulkInquiry?: () => void;
+  storeConfig: StoreConfig;
+  category: ProductCategory | null;
+  query: string;
+  lang: Lang;
+  builtAt: number;
+  recentOrders: RecentOrderSummary[];
+  onQueryChange: (query: string) => void;
+  onCategoryChange: (category: 'all' | ProductCategory) => void;
+  onReorder: (summary: RecentOrderSummary) => void;
+  onTrackOrder: (orderNumber: string, trackingToken: string) => void;
+  onOpenBulkInquiry: () => void;
   onRetryLoad: () => void;
-  onSelectProduct: (product: Product) => void;
-  onQuickAdd: (product: Product, variant: ProductVariant) => void;
-  onHeroAddToBag: (payload: {
-    product: Product;
-    variant: ProductVariant;
-    quantity: number;
-    isEggless: boolean;
-    customMessage: string;
-  }) => void;
-  onGoToTrack: () => void;
-  onOpenQrPage?: () => void;
+  onHeroAdd: BakeryHeroProps['onAdd'];
 }
 
-type SortMode = 'menu' | 'price_asc' | 'price_desc';
-type DisplayMode = 'pictures' | 'list';
+const CATEGORY_PHOTO: Record<ProductCategory, string> = {
+  cool_cakes: 'cc_strawberry',
+  cakes: 'ck_chocolate',
+  pastries: 'ps_red_velvet',
+  puffs: 'puff_curry',
+  breads: 'br_butter_bun',
+  biscuits: 'bi_butter',
+  snacks: 'sn_wheels',
+};
 
-const INITIAL_ALL_LIMIT = 18;
+const POCKET_MONEY_PAISE = 5000;
+
+/** Pick by slug first, then fill up from the same list, so a renamed or removed bake never leaves a hole. */
+function pick(list: Product[], slugs: string[], count: number): Product[] {
+  const first = slugs.flatMap((slug) => list.find((p) => p.slug === slug) ?? []);
+  return [...first, ...list.filter((p) => !first.includes(p))].slice(0, count);
+}
+
+function byDiet(list: Product[], diet: Diet): Product[] {
+  if (diet === 'eggless') return list.filter((p) => p.isEgglessAvailable || p.isVegan);
+  if (diet === 'vegan') return list.filter((p) => p.isVegan);
+  return list;
+}
 
 export function StorefrontView({
   products,
   loading,
   error,
-  storeConfig = DEFAULT_STORE_CONFIG,
-  activeCategory,
+  storeConfig,
+  category,
+  query,
+  lang,
+  builtAt,
+  recentOrders,
+  onQueryChange,
   onCategoryChange,
-  searchQuery: externalSearch,
-  onSearchQueryChange,
-  lang = 'en',
-  activePromoRule = null,
-  onClearPromo,
-  recentOrders = [],
   onReorder,
-  onTrackRecentOrder,
+  onTrackOrder,
   onOpenBulkInquiry,
   onRetryLoad,
-  onSelectProduct,
+  onHeroAdd,
+  onSelect,
   onQuickAdd,
-  onHeroAddToBag,
-  onGoToTrack,
-  onOpenQrPage,
 }: StorefrontViewProps) {
-  const [internalCategory, setInternalCategory] = useState<'all' | ProductCategory>('cool_cakes');
-  const category = activeCategory ?? internalCategory;
-  const setCategory = useCallback(
-    (next: 'all' | ProductCategory) => {
-      if (onCategoryChange) {
-        onCategoryChange(next);
-      } else {
-        setInternalCategory(next);
-      }
-    },
-    [onCategoryChange]
-  );
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const [diet, setDiet] = useState<Diet>('all');
+  const [sort, setSort] = useState<Sort>('menu');
+  const [asList, setAsList] = useState(false);
+  const [ratesOpen, setRatesOpen] = useState(false);
+  const promoCode = useCartStore((s) => s.promoCode);
+  const setPromoCode = useCartStore((s) => s.setPromoCode);
 
-  const [internalSearch, setInternalSearch] = useState('');
-  const searchQuery = externalSearch ?? internalSearch;
-  const setSearchQuery = onSearchQueryChange ?? setInternalSearch;
+  useEffect(() => {
+    if (category === null) setDiet('all');
+    setSort('menu');
+  }, [category]);
 
-  const [egglessOnly, setEgglessOnly] = useState(false);
-  const [sortMode, setSortMode] = useState<SortMode>('menu');
-  const [displayMode, setDisplayMode] = useState<DisplayMode>('pictures');
-  const [showAllInAllTab, setShowAllInAllTab] = useState(false);
+  // On phones the row of categories scrolls sideways; keep the chosen one in sight.
+  const strip = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    const chosen = strip.current?.querySelector<HTMLElement>('[aria-current]')?.parentElement;
+    if (strip.current && chosen) strip.current.scrollLeft = chosen.offsetLeft - (strip.current.clientWidth - chosen.offsetWidth) / 2;
+  }, [category]);
 
-  const cartItems = useCartStore((s) => s.items);
-  const updateCartQty = useCartStore((s) => s.updateQuantity);
+  const groups = useMemo(() => {
+    const map = Object.fromEntries(CATEGORY_ORDER.map((c) => [c, [] as Product[]])) as Record<ProductCategory, Product[]>;
+    for (const product of products) map[product.category]?.push(product);
+    return map;
+  }, [products]);
 
-  // Strictly hide items that father switched OFF in /adminmama
-  const availableProducts = useMemo(
-    () => products.filter((p) => p.isAvailable),
-    [products]
-  );
-
-  // Category circles using live real product thumbnails (only show categories with visible items)
-  const visibleCategories = useMemo(() => {
-    return CATEGORY_ORDER.map((cat) => {
-      const catItems = availableProducts.filter((p) => p.category === cat);
-      return {
-        category: cat,
-        items: catItems,
-        thumb: catItems[0] ? resolveProductImage(catItems[0].imageUrl) : '',
-      };
-    }).filter((entry) => entry.items.length > 0);
-  }, [availableProducts]);
-
-  // If the currently selected category becomes empty after father hides items, fall back gracefully
-  const effectiveCategory: 'all' | ProductCategory = useMemo(() => {
-    if (searchQuery.trim()) return 'all';
-    if (category === 'all') return 'all';
-    if (visibleCategories.some((c) => c.category === category)) return category;
-    return visibleCategories[0]?.category ?? 'all';
-  }, [category, searchQuery, visibleCategories]);
-
-  const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const list = availableProducts.filter((p) => {
-      if (effectiveCategory !== 'all' && p.category !== effectiveCategory) return false;
-      if (egglessOnly && !(p.isVegan || p.isEgglessAvailable)) return false;
-      if (q) {
-        const hay = `${p.name} ${p.description} ${CATEGORY_META[p.category]?.label ?? ''} ${p.tastingNotes}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    if (sortMode === 'price_asc') {
-      return [...list].sort(
-        (a, b) =>
-          Math.min(...a.variants.map((v) => v.pricePaise)) -
-          Math.min(...b.variants.map((v) => v.pricePaise))
-      );
-    }
-    if (sortMode === 'price_desc') {
-      return [...list].sort(
-        (a, b) =>
-          Math.min(...b.variants.map((v) => v.pricePaise)) -
-          Math.min(...a.variants.map((v) => v.pricePaise))
-      );
-    }
-    return list;
-  }, [availableProducts, effectiveCategory, egglessOnly, searchQuery, sortMode]);
-
-  const displayedProducts = useMemo(() => {
-    if (
-      effectiveCategory === 'all' &&
-      !searchQuery.trim() &&
-      !egglessOnly &&
-      !showAllInAllTab
-    ) {
-      return filteredProducts.slice(0, INITIAL_ALL_LIMIT);
-    }
-    return filteredProducts;
-  }, [effectiveCategory, searchQuery, egglessOnly, showAllInAllTab, filteredProducts]);
-
-  const minPricePaise = useMemo(() => {
-    const prices = filteredProducts.flatMap((p) => p.variants.map((v) => v.pricePaise));
-    return prices.length > 0 ? Math.min(...prices) : 0;
-  }, [filteredProducts]);
-
-  const scrollToMenu = () => {
-    document.getElementById('menu')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const open = (next: 'all' | ProductCategory, nextDiet: Diet = 'all') => {
+    setDiet(nextDiet);
+    onCategoryChange(next);
   };
+  /** Real links, so they can be opened in a new tab; a plain tap stays in the app. */
+  const link = (next: ProductCategory, nextDiet: Diet = 'all') => ({
+    href: getCategoryPath(next),
+    onClick: (event: MouseEvent) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+      event.preventDefault();
+      open(next, nextDiet);
+    },
+  });
 
-  const sectionTitle = searchQuery.trim()
-    ? lang === 'te'
-      ? `"${searchQuery.trim()}" ఫలితాలు`
-      : `Results for "${searchQuery.trim()}"`
-    : effectiveCategory === 'all'
-      ? lang === 'te'
-        ? 'చిరాలలో మా పూర్తి మెనూ'
-        : 'Full Menu in Chirala'
-      : lang === 'te'
-        ? `${CATEGORY_META[effectiveCategory].teShortLabel} — చిరాల`
-        : `${CATEGORY_META[effectiveCategory].shortLabel} in Chirala`;
-
-  const sectionDesc = searchQuery.trim()
-    ? `${filteredProducts.length} fresh item${filteredProducts.length === 1 ? '' : 's'} found`
-    : effectiveCategory === 'all'
-      ? lang === 'te'
-        ? 'తాజా కేక్స్, పఫ్స్, బ్రెడ్స్ మరియు బిస్కెట్లు.'
-        : 'Freshly baked cakes, hot puffs, breads and biscuits daily.'
-      : CATEGORY_META[effectiveCategory].description;
-
-  return (
-    <div className="bg-[#FFF9FB] min-h-screen">
-      {/* Store paused notice (only when father pauses orders in admin) */}
-      {!storeConfig.isOpen && (
-        <div
-          role="alert"
-          className="relative z-30 mx-auto max-w-[1200px] px-4 pt-3 sm:px-6"
-        >
-          <div className="flex items-start gap-2.5 rounded-2xl bg-[#3B1F27] px-4 py-3 text-sm text-white shadow-sm">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F7B7C9]" aria-hidden="true" />
-            <p className="leading-snug">{storeConfig.closedMessage}</p>
-          </div>
-        </div>
-      )}
-
-      {/* WOW Editorial Patisserie Hero */}
-      <EditorialHero
-        availableProducts={availableProducts}
-        storeConfig={storeConfig}
+  const label = (c: ProductCategory) => (lang === 'te' ? CATEGORY_META[c].teShortLabel : CATEGORY_META[c].shortLabel);
+  const from = (list: Product[]) => formatINR(list.length ? Math.min(...list.map(lowestPrice)) : 0);
+  const tiles = (list: Product[], options?: { eager?: number; sizes?: string; heading?: 'h2' | 'h3' }) =>
+    list.map((product, i) => (
+      <ProductCard
+        key={product.id}
+        product={product}
         lang={lang}
-        onExploreMenu={scrollToMenu}
-        onViewRateCard={() => {
-          setDisplayMode('list');
-          scrollToMenu();
-        }}
-        onSelectFeaturedCake={onSelectProduct}
+        eager={i < (options?.eager ?? 0)}
+        sizes={options?.sizes}
+        heading={options?.heading}
+        onSelect={onSelect}
+        onQuickAdd={onQuickAdd}
       />
+    ));
 
-      {/* Slim active QR Offer confirmation bar (shown only when a promo code is active) */}
-      {activePromoRule && (
-        <div className="mx-auto max-w-[1200px] px-4 pt-4 sm:px-6 lg:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#FDE9EE] px-4 py-2.5 ring-1 ring-[#F7B7C9]">
-            <div className="flex items-center gap-2.5 text-sm text-[#3B1F27]">
-              <Tag className="h-4 w-4 shrink-0 text-[#B5355D]" aria-hidden="true" />
-              <span>
-                <strong className="font-bold text-[#B5355D]">{activePromoRule.code}</strong>{' '}
-                applied — {activePromoRule.label}{' '}
-                <span className="text-[#6E4A55]">
-                  ({describePromoScope(activePromoRule)})
-                </span>
-              </span>
-            </div>
-            {onClearPromo && (
-              <button
-                type="button"
-                onClick={onClearPromo}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-[#6E4A55] hover:bg-white cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                Remove
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Circular Category Strip matching attached mockup */}
-      <section
-        id="menu"
-        aria-label="Menu categories"
-        className="scroll-mt-[58px] sm:scroll-mt-[72px] border-b border-[#3B1522]/8 bg-[#FFF9FB] pt-6 pb-5"
-      >
-        <div className="mx-auto max-w-[1200px] px-4 sm:px-6 lg:px-8">
-          <div className="no-scrollbar flex items-start gap-4 overflow-x-auto pb-1 sm:justify-center sm:gap-7">
-            {visibleCategories.map(({ category: cat, thumb }) => {
-              const active = effectiveCategory === cat && !searchQuery.trim();
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setCategory(cat);
-                    setShowAllInAllTab(false);
-                  }}
-                  className="group flex shrink-0 flex-col items-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D44A74]"
-                >
-                  <span
-                    className={`h-[66px] w-[66px] overflow-hidden rounded-full bg-[#FDE9EE] p-0.5 transition-all sm:h-[76px] sm:w-[76px] ${
-                      active
-                        ? 'ring-[2.5px] ring-[#D44A74] ring-offset-2 ring-offset-white'
-                        : 'ring-1 ring-[#3B1F27]/12 group-hover:ring-[#EB6B8F]'
-                    }`}
-                  >
-                    <img
-                      src={thumb}
-                      alt=""
-                      loading="eager"
-                      className="h-full w-full rounded-full object-cover"
-                    />
-                  </span>
-                  <span
-                    className={`whitespace-nowrap text-[12px] leading-none sm:text-[13px] ${
-                      active ? 'font-bold text-[#B5355D]' : 'font-medium text-[#3B1F27]'
-                    }`}
-                  >
-                    {lang === 'te'
-                      ? CATEGORY_META[cat].teShortLabel
-                      : CATEGORY_META[cat].shortLabel}
-                  </span>
-                </button>
-              );
-            })}
-
-            {visibleCategories.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery('');
-                  setCategory('all');
-                }}
-                className="group flex shrink-0 flex-col items-center gap-2 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D44A74]"
-              >
-                <span
-                  className={`flex h-[66px] w-[66px] items-center justify-center rounded-full bg-[#FFF5F8] text-xs font-bold text-[#B5355D] transition-all sm:h-[76px] sm:w-[76px] sm:text-sm ${
-                    effectiveCategory === 'all' && !searchQuery.trim()
-                      ? 'ring-[2.5px] ring-[#D44A74] ring-offset-2 ring-offset-white'
-                      : 'ring-1 ring-[#3B1F27]/12 group-hover:ring-[#EB6B8F]'
-                  }`}
-                >
-                  {availableProducts.length}
-                </span>
-                <span
-                  className={`whitespace-nowrap text-[12px] leading-none sm:text-[13px] ${
-                    effectiveCategory === 'all' && !searchQuery.trim()
-                      ? 'font-bold text-[#B5355D]'
-                      : 'font-medium text-[#3B1F27]'
-                  }`}
-                >
-                  {lang === 'te' ? 'అన్నీ' : 'All items'}
-                </span>
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Main Category Catalog Section */}
-      <section className="mx-auto max-w-[1200px] px-4 py-8 sm:px-6 sm:py-11 lg:px-8">
-        <div className="flex flex-col gap-2">
-          <h2 className="text-[28px] font-extrabold tracking-tight text-[#3B1F27] sm:text-[36px]">
-            {sectionTitle}
-          </h2>
-          <p className="max-w-2xl text-[14px] leading-relaxed text-[#6E4A55] sm:text-[15px]">
-            {sectionDesc}
-            {minPricePaise > 0 && !searchQuery.trim() && (
-              <> From <strong className="font-semibold text-[#3B1F27] tabular-nums">{formatINR(minPricePaise)}</strong>.</>
-            )}
-          </p>
-        </div>
-
-        {/* Clean Filter, Search & View Bar */}
-        <div className="mt-5 flex flex-wrap items-center gap-2 sm:gap-2.5">
-          {/* Compact inline search */}
-          <div className="relative w-full sm:w-[230px]">
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6E4A55]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={lang === 'te' ? 'మెనూలో వెతకండి' : 'Search cakes, puffs…'}
-              aria-label="Search menu items"
-              className="min-h-[42px] w-full rounded-full bg-white pl-9 pr-8 text-xs font-medium text-[#3B1522] placeholder:text-[#6E4A55]/75 shadow-[0_2px_10px_rgba(59,21,34,0.05)] ring-1 ring-[#3B1522]/10 focus:outline-none focus:ring-2 focus:ring-[#B43662]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[#6E4A55] hover:bg-[#FDE9EE] cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-
-          {/* Everything / Eggless */}
-          <div
-            className="inline-flex rounded-full bg-white p-1 shadow-[0_2px_10px_rgba(59,31,39,0.05)] ring-1 ring-[#3B1F27]/10"
-            role="group"
-            aria-label="Filter eggless items"
-          >
-            <button
-              type="button"
-              onClick={() => setEgglessOnly(false)}
-              className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                !egglessOnly
-                  ? 'bg-[#FDE9EE] text-[#B5355D]'
-                  : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
-              }`}
-            >
-              {lang === 'te' ? 'అన్నీ' : 'Everything'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setEgglessOnly(true)}
-              className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                egglessOnly
-                  ? 'bg-[#FDE9EE] text-[#B5355D]'
-                  : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
-              }`}
-            >
-              {lang === 'te' ? 'ఎగ్‌లెస్' : 'Eggless'}
-            </button>
-          </div>
-
-          {/* Sort select with balanced chevron spacing */}
-          <div className="relative">
-            <select
-              aria-label="Sort menu items"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="min-h-[42px] appearance-none rounded-full bg-white pl-4 pr-9 text-xs font-semibold text-[#3B1F27] shadow-[0_2px_10px_rgba(59,31,39,0.05)] ring-1 ring-[#3B1F27]/10 focus:outline-none focus:ring-2 focus:ring-[#D44A74] cursor-pointer"
-            >
-              <option value="menu">{lang === 'te' ? 'మెనూ వరుస' : 'Menu order'}</option>
-              <option value="price_asc">{lang === 'te' ? 'తక్కువ ధర ముందు' : 'Price: Low to high'}</option>
-              <option value="price_desc">{lang === 'te' ? 'ఎక్కువ ధర ముందు' : 'Price: High to low'}</option>
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E4A55]"
-              aria-hidden="true"
-            />
-          </div>
-
-          {/* Pictures / Price list */}
-          <div
-            className="inline-flex rounded-full bg-white p-1 shadow-[0_2px_10px_rgba(59,31,39,0.05)] ring-1 ring-[#3B1F27]/10"
-            role="group"
-            aria-label="Toggle display mode"
-          >
-            <button
-              type="button"
-              onClick={() => setDisplayMode('pictures')}
-              className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                displayMode === 'pictures'
-                  ? 'bg-[#FDE9EE] text-[#B5355D]'
-                  : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
-              }`}
-            >
-              {lang === 'te' ? 'ఫోటోలు' : 'Pictures'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setDisplayMode('list')}
-              className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                displayMode === 'list'
-                  ? 'bg-[#FDE9EE] text-[#B5355D]'
-                  : 'text-[#3B1F27] hover:bg-[#FFF5F8]'
-              }`}
-            >
-              {lang === 'te' ? 'ధరల పట్టిక' : 'Price list'}
-            </button>
-          </div>
-
-          {searchQuery.trim() && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-[#FDE9EE] px-3.5 text-xs font-semibold text-[#B5355D] hover:bg-[#F7B7C9]/60 cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              Clear search
-            </button>
-          )}
-        </div>
-
-        {/* Content states */}
-        {loading ? (
-          <div className="mt-7 grid grid-cols-2 gap-4 sm:gap-6 md:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, idx) => (
-              <div key={idx} className="animate-pulse">
-                <div className="aspect-[4/3.6] w-full rounded-2xl bg-[#FDE9EE]" />
-                <div className="mt-2.5 h-4 w-3/4 rounded bg-[#FDE9EE]" />
-                <div className="mt-1.5 h-3.5 w-1/3 rounded bg-[#FDE9EE]" />
-              </div>
-            ))}
-          </div>
-        ) : error ? (
-          <div className="mt-8 rounded-2xl bg-white p-8 text-center ring-1 ring-[#3B1F27]/10">
-            <p className="text-base font-bold text-[#3B1F27]">Could not load today’s menu</p>
-            <p className="mt-1 text-sm text-[#6E4A55]">{error}</p>
-            <button
-              type="button"
-              onClick={onRetryLoad}
-              className="mt-4 inline-flex h-10 items-center rounded-full bg-[#D44A74] px-5 text-sm font-semibold text-white hover:bg-[#B5355D] cursor-pointer"
-            >
-              Try again
-            </button>
-          </div>
-        ) : displayedProducts.length === 0 ? (
-          <div className="mt-8 rounded-2xl bg-white p-10 text-center ring-1 ring-[#3B1F27]/10">
-            <p className="text-lg font-bold text-[#3B1F27]">No items match right now</p>
-            <p className="mt-1 text-sm text-[#6E4A55]">
-              {searchQuery.trim()
-                ? 'Try another search word or clear filters.'
-                : 'Check back soon or pick another category above.'}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery('');
-                setEgglessOnly(false);
-                setCategory('all');
-              }}
-              className="mt-4 inline-flex h-10 items-center rounded-full bg-[#FDE9EE] px-5 text-sm font-semibold text-[#B5355D] hover:bg-[#F7B7C9]/70 cursor-pointer"
-            >
-              Show full menu
-            </button>
-          </div>
-        ) : displayMode === 'pictures' ? (
-          <div className="mt-7 grid grid-cols-2 gap-x-3.5 gap-y-6 sm:gap-x-6 sm:gap-y-8 md:grid-cols-3">
-            {displayedProducts.map((product) => (
-              <ProductCard
-                key={product.id}
-                product={product}
-                onSelect={onSelectProduct}
-                onQuickAdd={onQuickAdd}
+  const paused = !storeConfig.isOpen && (
+    <p role="status" className="wrap paused">
+      <span className="alert">{say(storeConfig.closedMessage, lang, PAUSED)}</span>
+    </p>
+  );
+  const rail = (
+    <nav className="cats" aria-label={t('Shop by category', 'కేటగిరీలు')}>
+      <ul ref={strip}>
+        {CATEGORY_ORDER.map((c) => (
+          <li key={c}>
+            <a {...link(c)} aria-current={c === category ? 'page' : undefined}>
+              <img
+                src={`/bake/${CATEGORY_PHOTO[c]}-320.webp`}
+                srcSet={`/bake/${CATEGORY_PHOTO[c]}-176.webp 176w, /bake/${CATEGORY_PHOTO[c]}-320.webp 320w`}
+                sizes="(min-width: 64rem) 9.6vw, 88px"
+                alt=""
+                width="132"
+                height="132"
+                fetchPriority="low"
+                decoding="async"
               />
-            ))}
-          </div>
-        ) : (
-          /* Clean tabular Price List view */
-          <div className="mt-7 overflow-hidden rounded-2xl bg-white shadow-[0_6px_24px_rgba(59,31,39,0.06)] ring-1 ring-[#3B1F27]/8">
-            <div className="divide-y divide-[#3B1F27]/8">
-              {displayedProducts.map((product) => {
-                const isVeg = product.isVegan || product.isEgglessAvailable;
-                return (
-                  <div
-                    key={product.id}
-                    className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <img
-                        src={resolveProductImage(product.imageUrl)}
-                        alt=""
-                        loading="lazy"
-                        className="h-12 w-12 shrink-0 rounded-xl object-cover bg-[#FDE9EE]"
-                      />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex h-3 w-3 shrink-0 items-center justify-center rounded-[2px] border ${
-                              isVeg ? 'border-[#1F7A3E]' : 'border-[#9B2C2C]'
-                            }`}
-                          >
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                isVeg ? 'bg-[#1F7A3E]' : 'bg-[#9B2C2C]'
-                              }`}
-                            />
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onSelectProduct(product)}
-                            className="truncate text-left text-sm font-bold text-[#3B1F27] hover:text-[#B5355D] cursor-pointer"
-                          >
-                            {product.name}
-                          </button>
-                        </div>
-                        <p className="mt-0.5 truncate text-xs text-[#6E4A55]">
-                          {CATEGORY_META[product.category].shortLabel}
-                        </p>
-                      </div>
-                    </div>
+              <span>{label(c)}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
 
-                    <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                      {product.variants.map((variant) => {
-                        const out = variant.stockRemaining !== null && variant.stockRemaining <= 0;
-                        const defaultEggless = product.isVegan || product.isEgglessAvailable;
-                        const lineKey = buildCartLineKey(variant.id, defaultEggless, '');
-                        const line = cartItems.find((i) => i.key === lineKey);
-                        return (
-                          <div
-                            key={variant.id}
-                            className="flex items-center gap-2 rounded-full bg-[#FFF5F8] py-1 pl-3 pr-1 ring-1 ring-[#3B1F27]/8"
-                          >
-                            <span className="text-xs font-medium text-[#6E4A55]">
-                              {variant.label}
-                            </span>
-                            <span className="text-xs font-bold text-[#3B1F27] tabular-nums">
-                              {formatINR(variant.pricePaise)}
-                            </span>
-                            {out ? (
-                              <span className="px-2 text-[11px] font-medium text-[#6E4A55]">Out</span>
-                            ) : line ? (
-                              <div className="inline-flex h-7 items-center rounded-full bg-[#D44A74] text-white">
-                                <button
-                                  type="button"
-                                  aria-label={`Remove one ${product.name} ${variant.label}`}
-                                  onClick={() => updateCartQty(line.key, -1)}
-                                  className="flex h-7 w-7 items-center justify-center rounded-l-full hover:bg-[#B5355D] cursor-pointer"
-                                >
-                                  <Minus className="h-3 w-3" aria-hidden="true" />
-                                </button>
-                                <span className="min-w-[1rem] text-center text-xs font-bold tabular-nums">
-                                  {line.quantity}
-                                </span>
-                                <button
-                                  type="button"
-                                  aria-label={`Add one ${product.name} ${variant.label}`}
-                                  onClick={() => updateCartQty(line.key, 1)}
-                                  className="flex h-7 w-7 items-center justify-center rounded-r-full hover:bg-[#B5355D] cursor-pointer"
-                                >
-                                  <Plus className="h-3 w-3" aria-hidden="true" />
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => onQuickAdd(product, variant)}
-                                className="inline-flex h-7 items-center rounded-full bg-white px-3 text-[11px] font-bold text-[#3B1F27] ring-1 ring-[#3B1F27]/10 hover:bg-[#D44A74] hover:text-white cursor-pointer"
-                              >
-                                Add
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+  if (loading || error) {
+    return (
+      <div className="page wrap state">
+        <h1>{error ? t('The menu did not load', 'మెనూ లోడ్ కాలేదు') : t('Getting today’s menu', 'ఈరోజు మెనూ వస్తోంది')}</h1>
+        {error && (
+          <>
+            <p className="lead">{t('Check your connection, then try again.', 'కనెక్షన్ చూసి మళ్లీ ప్రయత్నించండి.')}</p>
+            <button type="button" className="buy" onClick={onRetryLoad}>
+              {t('Try again', 'మళ్లీ ప్రయత్నించండి')}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------------------------------------------------------------- Search */
+  const q = query.trim();
+  if (q) {
+    const found = searchProducts(products, q);
+    return (
+      <div className="page wrap" id="menu">
+        <h1 className="page-title" role="status">
+          {found.length > 0
+            ? t(`${found.length} ${found.length === 1 ? 'bake' : 'bakes'} for “${q}”`, `“${q}” కోసం ${found.length === 1 ? 'ఒకటి దొరికింది' : `${found.length} దొరికాయి`}`)
+            : t(`Nothing called “${q}” today`, `“${q}” ఈరోజు లేదు`)}
+        </h1>
+        {found.length > 0 ? (
+          <div className="tiles">{tiles(found, { eager: 6, heading: 'h2' })}</div>
+        ) : (
+          <div className="page-tools">
+            {[t('Chocolate', 'చాక్లెట్'), t('Eggless', 'ఎగ్‌లెస్'), t('Puff', 'పఫ్'), t('Osmania', 'ఉస్మానియా')].map((word) => (
+              <button key={word} type="button" className="soft" onClick={() => onQueryChange(word)}>
+                {word}
+              </button>
+            ))}
           </div>
         )}
+      </div>
+    );
+  }
 
-        {/* Load remaining items button for All tab */}
-        {effectiveCategory === 'all' &&
-          !searchQuery.trim() &&
-          !egglessOnly &&
-          !showAllInAllTab &&
-          filteredProducts.length > INITIAL_ALL_LIMIT && (
-            <div className="mt-8 text-center">
-              <button
-                type="button"
-                onClick={() => setShowAllInAllTab(true)}
-                className="inline-flex h-11 items-center rounded-full bg-white px-6 text-sm font-bold text-[#3B1F27] shadow-sm ring-1 ring-[#3B1F27]/15 transition-colors hover:bg-[#FDE9EE] hover:text-[#B5355D] cursor-pointer"
-              >
-                Show all {filteredProducts.length} items
-              </button>
-            </div>
-          )}
-      </section>
-
-      {/* Interactive Birthday Cake Name Builder (sleek below-menu feature) */}
-      <HeroCakeBuilder
-        availableProducts={availableProducts}
-        lang={lang}
-        storeOpen={storeConfig.isOpen}
-        onAddToBag={onHeroAddToBag}
-        onScrollToMenu={scrollToMenu}
-      />
-
-      {/* Recent orders quick reorder */}
-      {recentOrders.length > 0 && onReorder && (
-        <section className="mx-auto max-w-[1200px] px-4 pb-10 sm:px-6 lg:px-8">
-          <div className="rounded-3xl bg-[#FDE9EE]/70 p-5 ring-1 ring-[#F7B7C9] sm:p-6">
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-lg font-extrabold text-[#3B1F27]">Order again</h2>
-              <button
-                type="button"
-                onClick={onGoToTrack}
-                className="text-xs font-semibold text-[#B5355D] hover:underline cursor-pointer"
-              >
-                Track order
-              </button>
-            </div>
-            <div className="no-scrollbar mt-4 flex gap-3 overflow-x-auto pb-1">
-              {recentOrders.slice(0, 4).map((ro) => (
-                <div
-                  key={ro.orderNumber}
-                  className="flex min-w-[240px] flex-col justify-between rounded-2xl bg-white p-4 ring-1 ring-[#3B1F27]/8"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-xs font-semibold text-[#3B1F27]">
-                        {ro.orderNumber}
-                      </span>
-                      <span className="text-xs font-bold text-[#3B1F27] tabular-nums">
-                        {formatINR(ro.totalPaise)}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 line-clamp-2 text-xs text-[#6E4A55]">
-                      {ro.items.map((i) => `${i.quantity}× ${i.productName}`).join(', ')}
-                    </p>
-                  </div>
-                  <div className="mt-3 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onReorder(ro)}
-                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-full bg-[#D44A74] text-xs font-semibold text-white hover:bg-[#B5355D] cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                      Reorder
-                    </button>
-                    {onTrackRecentOrder && (
-                      <button
-                        type="button"
-                        onClick={() => onTrackRecentOrder(ro.orderNumber, ro.trackingToken)}
-                        className="inline-flex h-8 items-center rounded-full bg-[#FFF5F8] px-3 text-xs font-semibold text-[#3B1F27] ring-1 ring-[#3B1F27]/10 hover:bg-[#FDE9EE] cursor-pointer"
-                      >
-                        Status
-                      </button>
-                    )}
-                  </div>
-                </div>
+  /* -------------------------------------------------------------- Category */
+  if (category) {
+    const all = groups[category];
+    const diets: Array<[Diet, string]> = [
+      ['all', t('Everything', 'అన్నీ')],
+      ['eggless', t('Eggless', 'ఎగ్‌లెస్')],
+      ['vegan', t('Vegan', 'వీగన్')],
+    ];
+    const useful = diets.filter(([key]) => {
+      const count = byDiet(all, key).length;
+      return key === 'all' || (count > 0 && count < all.length);
+    });
+    const shown = byDiet(all, diet);
+    const sorted = sort === 'menu' ? shown : [...shown].sort((a, b) => (sort === 'low' ? 1 : -1) * (lowestPrice(a) - lowestPrice(b)));
+    const line: Record<ProductCategory, [string, string]> = {
+      cool_cakes: ['Cold cream on soft sponge, with your words on top.', 'చల్లని క్రీమ్, మెత్తని కేక్, పైన మీ మాట.'],
+      cakes: ['Cream cakes for the table, tea cakes for the tin.', 'పార్టీకి క్రీమ్ కేక్స్, టీకి టీ కేక్స్.'],
+      pastries: ['One slice, one roll, one doughnut. No sharing needed.', 'ఒక స్లైస్, ఒక రోల్, ఒక డోనట్. మీ కోసమే.'],
+      puffs: ['Flaky, filled and baked through the day.', 'క్రిస్పీగా, రోజంతా వేడిగా.'],
+      breads: ['Milk bread for breakfast, buns for school, rusks for chai.', 'టిఫిన్‌కి బ్రెడ్, స్కూల్‌కి బన్స్, టీకి రస్క్స్.'],
+      biscuits: ['Osmania, Karachi, coconut and butter, weighed and packed.', 'ఉస్మానియా, కరాచీ, కొబ్బరి, బటర్ బిస్కెట్లు.'],
+      snacks: ['Crunchy chips and gottalu for the evening.', 'సాయంత్రానికి కరకరలాడే చిప్స్, గొట్టాలు.'],
+    };
+    return (
+      <div className="page wrap" id="menu">
+        {paused}
+        {rail}
+        <h1 className="page-title">{t(`${CATEGORY_META[category].shortLabel} in Chirala`, `చీరాలలో ${CATEGORY_META[category].teShortLabel}`)}</h1>
+        <p className="lead">
+          {t(...line[category])} <span className="nums">{t(`From ${from(all)}.`, `${from(all)} నుంచి.`)}</span>
+        </p>
+        <div className="page-tools">
+          {useful.length > 1 && (
+            <div className="choice" role="group" aria-label={t('Diet', 'ఆహారం')}>
+              {useful.map(([key, text]) => (
+                <button key={key} type="button" aria-pressed={diet === key} onClick={() => setDiet(key)}>
+                  {text}
+                </button>
               ))}
             </div>
+          )}
+          <div className="field sorter">
+            <select aria-label={t('Sort by', 'క్రమం')} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+              <option value="menu">{t('Menu order', 'మెనూ క్రమం')}</option>
+              <option value="low">{t('Lowest price', 'తక్కువ ధర')}</option>
+              <option value="high">{t('Highest price', 'ఎక్కువ ధర')}</option>
+            </select>
           </div>
+          <div className="choice" role="group" aria-label={t('View', 'చూపు')}>
+            <button type="button" aria-pressed={!asList} onClick={() => setAsList(false)}>
+              {t('Pictures', 'ఫోటోలు')}
+            </button>
+            <button type="button" aria-pressed={asList} onClick={() => setAsList(true)}>
+              {t('Price list', 'ధరలు')}
+            </button>
+          </div>
+        </div>
+        {sorted.length === 0 ? (
+          <div className="state">
+            <p className="lead">{t('Nothing here matches that.', 'అలాంటివి ఇక్కడ లేవు.')}</p>
+            <button type="button" className="soft" onClick={() => setDiet('all')}>
+              {t('Show everything', 'అన్నీ చూపించండి')}
+            </button>
+          </div>
+        ) : asList ? (
+          <RateCard products={sorted} lang={lang} onSelect={onSelect} onQuickAdd={onQuickAdd} />
+        ) : (
+          <div className="tiles">{tiles(sorted, { eager: 4, heading: 'h2' })}</div>
+        )}
+        <p className="quiet disclaimer">{shopInfo(lang).imageDisclaimer}</p>
+      </div>
+    );
+  }
+
+  /* ------------------------------------------------------------------ Home */
+  const cool = groups.cool_cakes;
+  const eggless = byDiet([...cool, ...groups.cakes], 'eggless').filter((p) => /eggless/i.test(p.name));
+  const wholeCakes = groups.cakes.filter((p) => p.variants.length > 1);
+  const cheapest = lowestPrice([...wholeCakes].sort((a, b) => lowestPrice(a) - lowestPrice(b))[0] ?? wholeCakes[0] ?? products[0]);
+  const treats = products.filter((p) => p.category !== 'puffs' && p.category !== 'snacks' && p.variants.length === 1 && lowestPrice(p) <= POCKET_MONEY_PAISE);
+  const chai = [...groups.biscuits, ...groups.breads, ...groups.snacks];
+  const promos = storeConfig.promoCodes.filter((p) => p.active !== false).slice(0, 3);
+  const lead = Math.max(2, ...cool.map((p) => p.leadTimeHours));
+
+  const shelf = (id: string, title: string, line: string | null, more: ReactNode, body: ReactNode, className = '') => (
+    <section className={`shelf ${className}`} aria-labelledby={`${id}-title`}>
+      <div className="wrap">
+        <div className="shelf-head">
+          <h2 id={`${id}-title`}>{title}</h2>
+          {line && <p className="lead">{line}</p>}
+          {more}
+        </div>
+        {body}
+      </div>
+    </section>
+  );
+  const seeAll = (c: ProductCategory, en: string, te: string, nextDiet: Diet = 'all') => (
+    <a {...link(c, nextDiet)} className="link shelf-more">
+      {t(en, te)}
+    </a>
+  );
+
+  return (
+    <>
+      <HeroSlider products={products} isOpen={storeConfig.isOpen} lang={lang} builtAt={builtAt} onAdd={onHeroAdd} onQuickAdd={onQuickAdd} onMoreCakes={() => open('cool_cakes')} />
+      {paused}
+      <div className="wrap">{rail}</div>
+
+      {recentOrders.length > 0 && (
+        <section className="again wrap" aria-labelledby="again-title">
+          <h2 id="again-title">{t('Same again?', 'మళ్లీ అదేనా?')}</h2>
+          <ul>
+            {recentOrders.slice(0, 4).map((order) => (
+              <li key={order.orderNumber}>
+                <p className="again-items">{order.items.map((i) => `${i.quantity} × ${displayName(i.productName, lang)}`).join(', ')}</p>
+                <p className="quiet nums">
+                  {order.orderNumber}, {formatINR(order.totalPaise)}
+                </p>
+                <div>
+                  <button type="button" className="soft on-petal" onClick={() => onReorder(order)}>
+                    {t('Order again', 'మళ్లీ ఆర్డర్')}
+                  </button>
+                  <button type="button" className="link" onClick={() => onTrackOrder(order.orderNumber, order.trackingToken)}>
+                    {t('Track', 'ట్రాక్')}
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 
-      {/* Visit us & Local Delivery Check */}
-      <section
-        id="visit-us"
-        className="scroll-mt-20 border-t border-[#3B1F27]/8 bg-white py-12 sm:py-16"
-      >
-        <div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-8 px-4 sm:px-6 md:grid-cols-12 lg:px-8">
-          <div className="md:col-span-7">
-            <h2 className="text-2xl font-extrabold tracking-tight text-[#3B1F27] sm:text-3xl">
-              {lang === 'te' ? 'చిరాలలో మా బేకరీని సందర్శించండి' : 'Visit Gurukrupa Bakery'}
-            </h2>
-            <p className="mt-2.5 flex items-start gap-2 text-sm leading-relaxed text-[#6E4A55] sm:text-base">
-              <MapPin className="mt-1 h-4 w-4 shrink-0 text-[#D44A74]" aria-hidden="true" />
-              <span>{SHOP_INFO.fullAddress}</span>
-            </p>
-            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm text-[#3B1F27]">
-              <span className="inline-flex items-center gap-1.5">
-                <Clock className="h-4 w-4 text-[#D44A74]" aria-hidden="true" />
-                Open daily {SHOP_INFO.hours}
-              </span>
-              <a
-                href={`tel:+91${SHOP_INFO.phoneRaw}`}
-                className="inline-flex items-center gap-1.5 font-semibold hover:text-[#B5355D]"
-              >
-                <Phone className="h-4 w-4 text-[#D44A74]" aria-hidden="true" />
-                <span className="tabular-nums">{SHOP_INFO.phone}</span>
-              </a>
-            </div>
+      <div id="menu">
+        {shelf(
+          'cool',
+          t('Cut the cake tonight', 'ఈ రాత్రికే కేక్ కట్ చేద్దాం'),
+          t(`Order by ${clockHour(lastSameDayOrderHour(lead))} and it is ready this evening.`, `${clockHour(lastSameDayOrderHour(lead), lang)} లోపు ఆర్డర్ చేస్తే సాయంత్రానికి రెడీ.`),
+          seeAll('cool_cakes', `See all ${cool.length} cool cakes`, `అన్ని ${cool.length} కూల్ కేక్స్`),
+          <div className="tiles">
+            {tiles(pick(cool, ['black-forest-cool-cake', 'red-velvet-cool-cake', 'chocolate-eggless-cool-cake', 'blueberry-cool-cake', 'mango-cool-cake', 'vanilla-cool-cake', 'strawberry-cool-cake', 'butterscotch-eggless-cool-cake'], 8))}
+          </div>,
+          'cool'
+        )}
 
-            <div className="mt-6 flex flex-wrap gap-3">
-              <a
-                href="https://www.google.com/maps/search/?api=1&query=Gurukrupa+Bakery+Opp+HDFC+Bank+Muntha+Vari+Centre+Chirala+523155"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#3B1F27] px-5 text-sm font-semibold text-white hover:bg-[#522C37]"
-              >
-                <MapPin className="h-4 w-4" aria-hidden="true" />
-                Get directions
-              </a>
-              <a
-                href={buildWhatsAppUrl(`Hi ${SHOP_INFO.name}! I'd like to place an order.`)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#1F7A3E] px-5 text-sm font-semibold text-white hover:bg-[#176130]"
-              >
-                <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                WhatsApp us
-              </a>
-              {onOpenBulkInquiry && (
-                <button
-                  type="button"
-                  onClick={onOpenBulkInquiry}
-                  className="inline-flex h-11 items-center gap-2 rounded-full bg-[#FDE9EE] px-5 text-sm font-semibold text-[#B5355D] hover:bg-[#F7B7C9]/70 cursor-pointer"
-                >
-                  <CakeSlice className="h-4 w-4" aria-hidden="true" />
-                  Bulk / wedding cakes
-                </button>
-              )}
-            </div>
-          </div>
+        {shelf(
+          'puffs',
+          t(`Hot puffs from ${from(groups.puffs)}`, `వేడి పఫ్స్ ${from(groups.puffs)} నుంచి`),
+          t('Crisp outside, steaming inside. One for now, one for the way home.', 'బయట క్రిస్పీ, లోపల వేడి వేడి. ఇప్పుడొకటి, దారిలో ఇంకోటి.'),
+          seeAll('puffs', 'See the puffs', 'పఫ్స్ చూడండి'),
+          <div className="tiles small">{tiles(groups.puffs.slice(0, 6), { sizes: '(min-width: 64rem) 240px, 30vw' })}</div>,
+          'band'
+        )}
 
-          {/* Pickup & Delivery Info + Direct Website QR */}
-          <div className="space-y-4 md:col-span-5">
-            <div className="rounded-3xl bg-[#FFF5F8] p-5 ring-1 ring-[#F7B7C9] sm:p-6">
-              <h3 className="text-base font-bold text-[#3B1522]">Shop Pickup &amp; Delivery</h3>
-              <p className="mt-1.5 text-xs leading-relaxed text-[#663E4B]">
-                <strong className="font-bold text-[#3B1522]">Shop Pickup:</strong> 9:00 AM – {LAST_PICKUP_SLOT_END_LABEL} daily · ₹0 fee at Muntha Vari Centre. Pay cash or UPI at the counter.
-              </p>
-              <p className="mt-2 text-xs leading-relaxed text-[#663E4B]">
-                <strong className="font-bold text-[#3B1522]">Home delivery:</strong> Contact us on WhatsApp or call <span className="tabular-nums font-semibold text-[#3B1522]">{SHOP_INFO.phone}</span> to arrange delivery in Chirala.
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <a
-                  href={buildWhatsAppUrl(`Hi ${SHOP_INFO.name}! I'd like to ask about home delivery in Chirala.`)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#1F7A3E] px-4 text-xs font-bold text-white hover:bg-[#176130]"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  WhatsApp for delivery
-                </a>
-                <a
-                  href={`tel:+91${SHOP_INFO.phoneRaw}`}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[#4A1C2A] px-4 text-xs font-bold text-white hover:bg-[#3B1522]"
-                >
-                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                  Call {SHOP_INFO.phone}
-                </a>
-              </div>
-            </div>
+        {treats.length > 3 &&
+          shelf(
+            'treats',
+            t('Pocket money treats', 'పాకెట్ మనీ ట్రీట్స్'),
+            t(`Everything here is ${formatINR(POCKET_MONEY_PAISE)} or less.`, `ఇక్కడ అన్నీ ${formatINR(POCKET_MONEY_PAISE)} లోపే.`),
+            seeAll('pastries', 'See all pastries', 'అన్ని పేస్ట్రీస్'),
+            <div className="tiles round">
+              {tiles(pick(treats, ['dark-chocolate-doughnut', 'cupcake-4-pieces', 'cream-bun-1-piece', 'jam-roll', 'strawberry-cake-1-piece', 'chocolate-cake-1-piece', 'vanilla-roll', 'pineapple-cake-1-piece', 'vanilla-cake-1-piece', 'dilkush-1-piece'], 10), { sizes: '(min-width: 64rem) 220px, 38vw' })}
+            </div>,
+            'treats'
+          )}
 
-            {/* Scannable Website QR Card */}
-            <div className="flex items-center gap-4 rounded-3xl bg-white p-4 shadow-sm ring-1 ring-[#3B1522]/10">
-              <img
-                src="/gurukrupa-website-qr.png"
-                alt="QR code to open gurukrupabakery.in"
-                loading="lazy"
-                className="h-20 w-20 shrink-0 rounded-xl bg-[#FFF6F9] p-1 ring-1 ring-[#3B1522]/10"
-              />
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-extrabold text-[#3B1522]">Shop QR Code</p>
-                <p className="mt-0.5 text-xs text-[#6E4A55]">
-                  Scan to open gurukrupabakery.in on any phone.
-                </p>
-                {onOpenQrPage && (
-                  <button
-                    type="button"
-                    onClick={onOpenQrPage}
-                    className="mt-2 inline-flex items-center gap-1.5 text-xs font-bold text-[#B43662] hover:underline cursor-pointer"
-                  >
-                    <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
-                    Download or print poster →
+        {promos.length > 0 && (
+          <section className="offers wrap" aria-label={t('Coupons', 'కూపన్లు')}>
+            {promos.map((promo) => {
+              const on = promoCode.toUpperCase() === promo.code.toUpperCase();
+              const amount = promo.type === 'PERCENT' ? `${promo.value}%` : formatINR(promo.value);
+              return (
+                <div key={promo.code} className="ticket">
+                  <p>
+                    <strong className="nums">{t(`${amount} off`, `${amount} తగ్గింపు`)}</strong>
+                    <span className="nums">
+                      {t(`on orders of ${formatINR(promo.minSubtotalPaise)} or more`, `${formatINR(promo.minSubtotalPaise)} పైన ఆర్డర్లకు`)}
+                      {promo.maxDiscountPaise ? t(`, up to ${formatINR(promo.maxDiscountPaise)}`, `, ${formatINR(promo.maxDiscountPaise)} వరకు`) : ''}
+                    </span>
+                  </p>
+                  <button type="button" className="soft" aria-pressed={on} onClick={() => setPromoCode(on ? '' : promo.code)}>
+                    {on ? t('In your bag', 'బ్యాగ్‌లో ఉంది') : t(`Use ${promo.code}`, `${promo.code} వాడండి`)}
                   </button>
-                )}
-              </div>
+                </div>
+              );
+            })}
+          </section>
+        )}
+
+        {eggless.length > 3 &&
+          shelf(
+            'eggless',
+            t('No egg, all cake', 'ఎగ్ లేదు, రుచి ఫుల్'),
+            t('Every cake here is made without egg.', 'ఇక్కడి కేక్స్ అన్నీ ఎగ్ లేకుండా చేసినవే.'),
+            seeAll('cakes', 'See all eggless cakes', 'అన్ని ఎగ్‌లెస్ కేక్స్', 'eggless'),
+            <div className="tiles">
+              {tiles(pick(eggless, ['strawberry-eggless-cool-cake', 'eggless-chocolate-cake', 'green-apple-eggless-cool-cake', 'eggless-vanilla-cake'], 4))}
             </div>
+          )}
+
+        {wholeCakes.length > 3 &&
+          shelf(
+            'cakes',
+            t(`A whole cake for ${formatINR(cheapest)}`, `${formatINR(cheapest)}కే ఫుల్ కేక్`),
+            t('Small birthdays and big cravings, sorted.', 'చిన్న పుట్టినరోజుకైనా, పెద్ద కోరికకైనా.'),
+            seeAll('cakes', `See all ${groups.cakes.length} cakes`, `అన్ని ${groups.cakes.length} కేక్స్`),
+            <div className="tiles">
+              {tiles(pick(wholeCakes.filter((p) => lowestPrice(p) === cheapest), ['mango-cake', 'chocolate-cake', 'kiwi-cake', 'orange-cake'], 4))}
+            </div>,
+            'cream'
+          )}
+
+        {shelf(
+          'chai',
+          t('Something for the chai', 'చాయ్‌తో ఏదైనా కావాలా?'),
+          null,
+          <p className="shelf-more links">
+            {seeAll('biscuits', 'Biscuits', 'బిస్కెట్లు')}
+            {seeAll('breads', 'Breads and rusks', 'బ్రెడ్స్, రస్క్స్')}
+            {seeAll('snacks', 'Snacks', 'స్నాక్స్')}
+          </p>,
+          <div className="tiles bento">
+            {tiles(pick(chai, ['osmania-biscuits-250-grams', 'karachi-biscuits-250-grams', 'fruit-rusk-200-g', 'butter-biscuits-200-grams', 'samosa-chips-75-g', 'coconut-cookie-250-grams', 'vamu-rusk-200-grams'], 7), { sizes: '(min-width: 64rem) 420px, 92vw' })}
           </div>
+        )}
+
+        <div className="wrap">
+          <details className="rates" onToggle={(event) => setRatesOpen(event.currentTarget.open)}>
+            <summary>{t(`Full price list, all ${products.length} bakes`, `పూర్తి ధరల పట్టిక, మొత్తం ${products.length}`)}</summary>
+            {ratesOpen && <RateCard products={products} lang={lang} grouped onSelect={onSelect} onQuickAdd={onQuickAdd} />}
+          </details>
         </div>
-      </section>
-    </div>
+      </div>
+
+      <BakeryDetails storeConfig={storeConfig} lang={lang} onOpenBulkInquiry={onOpenBulkInquiry} />
+    </>
   );
 }

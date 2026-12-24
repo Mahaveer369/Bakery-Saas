@@ -1,4 +1,6 @@
+import type { Lang } from './display';
 import { CATEGORY_META, CATEGORY_ORDER, SERVICEABLE_PIN_ZONES, SHOP_INFO, formatINR } from './pricing';
+import { AREAS, shopInfo } from './telugu';
 import type { Product, ProductCategory } from './types';
 
 export const PRIMARY_ORIGIN = 'https://gurukrupabakery.in';
@@ -72,6 +74,13 @@ export function buildPageMeta(category: ProductCategory | null, adminRoute: bool
   };
 }
 
+/** What the browser tab reads after switching to Telugu. Search engines keep the English title above. */
+export function teluguTitle(category: ProductCategory | null): string {
+  return category
+    ? `${CATEGORY_META[category].teLabel}, చీరాల — గురుకృప బేకరీ`
+    : 'గురుకృప బేకరీ, చీరాల — కేక్స్, పఫ్స్, బిస్కెట్లు';
+}
+
 function buildAreaServedEntities(): Array<Record<string, unknown>> {
   return Object.entries(SERVICEABLE_PIN_ZONES).map(([pin, zone]) => ({
     '@type': 'Place',
@@ -86,56 +95,74 @@ function buildAreaServedEntities(): Array<Record<string, unknown>> {
   }));
 }
 
-function buildHomepageFaqEntity(): Record<string, unknown> {
+/** The questions people ask before ordering. Shown on the home page and, in English, repeated in its structured data. */
+export function homepageFaq(lang: Lang = 'en'): Array<{ question: string; answer: string }> {
+  if (lang === 'te') {
+    const shop = shopInfo(lang);
+    const pins = Object.keys(SERVICEABLE_PIN_ZONES).map((pin) => `${pin} (${AREAS[pin]})`).join(', ');
+    return [
+      { question: 'గురుకృప బేకరీ ఎక్కడ ఉంది?', answer: `${shop.fullAddress}. కాల్ లేదా వాట్సాప్ చేయండి: ${shop.phone}.` },
+      {
+        question: 'ఎగ్‌లెస్ కూల్ కేక్స్, బర్త్‌డే కేక్స్ దొరుకుతాయా?',
+        answer: 'దొరుకుతాయి. ఎగ్ అసలు లేని కూల్ కేక్స్, బర్త్‌డే కేక్స్ 500 గ్రా, 1 కిలో సైజుల్లో చేస్తాం. కేక్ మీద పేరు కూడా రాసిస్తాం.',
+      },
+      {
+        question: 'ఏ పిన్ కోడ్‌లకి హోమ్ డెలివరీ ఉంది?',
+        answer: `${pins}. ₹499 పైన ఆర్డర్లకు డెలివరీ ఉచితం. షాప్‌కి వచ్చి తీసుకుంటే ఎప్పుడూ ఉచితమే.`,
+      },
+      {
+        question: 'పికప్ అప్పుడు డబ్బులు ఇవ్వొచ్చా? వాట్సాప్‌లో ఆర్డర్ చేయొచ్చా?',
+        answer: `రెండూ చేయొచ్చు. ఆన్‌లైన్‌లో పే చేయండి, లేదా కౌంటర్‌లో తీసుకునేటప్పుడు ఇవ్వండి. ఆర్డర్ వివరాలు, పెద్ద కేక్ ఆర్డర్లు వాట్సాప్‌లో కూడా పంపొచ్చు: ${shop.phone}.`,
+      },
+      {
+        question: 'షాప్ ఏ టైమ్‌లో తెరిచి ఉంటుంది? జీఎస్టీ అదనంగా వేస్తారా?',
+        answer: `రోజూ ${shop.hours} తెరిచే ఉంటుంది. మెనూలో ఉన్న ధరే ఫైనల్, జీఎస్టీ అదనంగా వేయం.`,
+      },
+    ];
+  }
+
   const pinSummary = Object.entries(SERVICEABLE_PIN_ZONES)
     .map(([pin, zone]) => `${pin} (${zone.area})`)
     .join(', ');
 
+  return [
+    {
+      question: 'Where is Gurukrupa Bakery located in Chirala?',
+      answer:
+        `Gurukrupa Bakery is located at ${SHOP_INFO.fullAddress}. Call or WhatsApp ${SHOP_INFO.phone}.`,
+    },
+    {
+      question: 'Does Gurukrupa Bakery offer 100% eggless cool cakes and birthday cakes?',
+      answer:
+        'Yes. Gurukrupa Bakery bakes dedicated 100% eggless cool cakes and celebration sponge cakes in 500g and 1 Kg sizes, with optional custom cake inscriptions.',
+    },
+    {
+      question: 'Which Chirala PIN codes are eligible for home delivery?',
+      answer:
+        `Local delivery covers ${pinSummary}. Delivery is free on orders above ₹499, and store pickup at Muntha Vari Centre is always free.`,
+    },
+    {
+      question: 'Can I pay at pickup or order via WhatsApp?',
+      answer:
+        `Yes. Customers can pay online or choose Pay at Pickup at our Muntha Vari Centre counter, and can send order summaries or bulk cake inquiries directly on WhatsApp (${SHOP_INFO.phone}).`,
+    },
+    {
+      question: 'What are Gurukrupa Bakery opening hours and GST policy?',
+      answer:
+        `Gurukrupa Bakery is open daily from ${SHOP_INFO.hours}. All menu items are listed at direct counter INR prices with no extra GST added at checkout.`,
+    },
+  ];
+}
+
+function buildHomepageFaqEntity(): Record<string, unknown> {
   return {
     '@type': 'FAQPage',
     '@id': `${PRIMARY_ORIGIN}/#faq`,
-    mainEntity: [
-      {
-        '@type': 'Question',
-        name: 'Where is Gurukrupa Bakery located in Chirala?',
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: `Gurukrupa Bakery is located at ${SHOP_INFO.fullAddress}. Call or WhatsApp ${SHOP_INFO.phone}.`,
-        },
-      },
-      {
-        '@type': 'Question',
-        name: 'Does Gurukrupa Bakery offer 100% eggless cool cakes and birthday cakes?',
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: 'Yes. Gurukrupa Bakery bakes dedicated 100% eggless cool cakes and celebration sponge cakes in 500g and 1 Kg sizes, with optional custom cake inscriptions.',
-        },
-      },
-      {
-        '@type': 'Question',
-        name: 'Which Chirala PIN codes are eligible for home delivery?',
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: `Local delivery covers ${pinSummary}. Delivery is free on orders above ₹499, and store pickup at Muntha Vari Centre is always free.`,
-        },
-      },
-      {
-        '@type': 'Question',
-        name: 'Can I pay at pickup or order via WhatsApp?',
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: `Yes. Customers can pay online or choose Pay at Pickup at our Muntha Vari Centre counter, and can send order summaries or bulk cake inquiries directly on WhatsApp (${SHOP_INFO.phone}).`,
-        },
-      },
-      {
-        '@type': 'Question',
-        name: 'What are Gurukrupa Bakery opening hours and GST policy?',
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: `Gurukrupa Bakery is open daily from ${SHOP_INFO.hours}. All menu items are listed at direct counter INR prices with no extra GST added at checkout.`,
-        },
-      },
-    ],
+    mainEntity: homepageFaq().map(({ question, answer }) => ({
+      '@type': 'Question',
+      name: question,
+      acceptedAnswer: { '@type': 'Answer', text: answer },
+    })),
   };
 }
 

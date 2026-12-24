@@ -1,18 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildCustomerWhatsAppUrl,
   calculateOrderPricing,
   computeAdjustedPricePaise,
   computeVariantFinalPricePaise,
   computeVariantTaxPaise,
-  DEFAULT_STORE_CONFIG,
   DELIVERY_FEE_PAISE,
-  describePromoScope,
   formatINR,
   getAvailableDeliverySlots,
   isDeliverySlotValid,
-  matchesWeightToken,
+  lastSameDayOrderHour,
   sanitizeInscription,
   validatePinCode,
 } from './pricing';
@@ -147,150 +144,19 @@ test('lead time enforcement blocks same-day slots for 24h custom cakes while all
   assert.equal(isDeliverySlotValid(cakeSlots[0].iso, 24, morningNow), true);
 });
 
-test('QR10 initial welcome offer gives 10% off on any subtotal with zero minimum', () => {
-  assert.equal(DEFAULT_STORE_CONFIG.defaultQrPromoCode, 'QR10');
-  const res = calculateOrderPricing({
-    items: [
-      {
-        productId: 'p1',
-        category: 'cool_cakes',
-        variantLabel: '500 Grams',
-        unitPricePaise: 37500,
-        quantity: 1,
-      },
-    ],
-    fulfillmentType: 'PICKUP',
-    promoCode: 'qr10',
-  });
-  assert.equal(res.appliedPromo, 'QR10');
-  assert.equal(res.eligibleSubtotalPaise, 37500);
-  assert.equal(res.discountPaise, 3750);
-  assert.equal(res.totalPaise, 33750);
+test('sanitizeInscription keeps Telugu vowel signs and joiners, so the name reaches the kitchen as typed', () => {
+  assert.equal(sanitizeInscription('మీరా'), 'మీరా');
+  assert.equal(sanitizeInscription('శ్రీనివాస్'), 'శ్రీనివాస్');
+  assert.equal(sanitizeInscription('Happy Birthday లక్ష్మి'), 'Happy Birthday లక్ష్మి');
+  assert.equal(sanitizeInscription('<b>Meera</b> 🎂'), 'bMeerab');
 });
 
-test('matchesWeightToken normalizes common bakery weight spellings', () => {
-  assert.equal(matchesWeightToken('500 Grams', '500g'), true);
-  assert.equal(matchesWeightToken('Half Kg Cool', '500g'), true);
-  assert.equal(matchesWeightToken('1/2 kg', '500g'), true);
-  assert.equal(matchesWeightToken('1 Kg', '1kg'), true);
-  assert.equal(matchesWeightToken('1000g', '1kg'), true);
-  assert.equal(matchesWeightToken('250 g Pack', '250g'), true);
-  assert.equal(matchesWeightToken('1 Kg', '500g'), false);
-  assert.equal(matchesWeightToken('Single Piece', '1kg'), false);
-});
-
-test('scoped promo discounts only eligible cake categories and weights while excluding puffs', () => {
-  const cakeRule = {
-    code: 'CAKE10',
-    type: 'PERCENT' as const,
-    value: 10,
-    minSubtotalPaise: 0,
-    label: '10% off cakes (500g & 1kg)',
-    active: true,
-    applicableCategories: ['cool_cakes' as const, 'cakes' as const],
-    applicableWeightTokens: ['500g', '1kg'],
-  };
-  assert.equal(
-    describePromoScope(cakeRule),
-    'Cool Cakes, Cakes · Half Kg / 500g & 1 Kg'
-  );
-
-  // Mixed bag: ₹450 Cool Cake (500g) + ₹50 Egg Puff -> 10% applies ONLY to ₹450 cake (₹45 off)
-  const mixed = calculateOrderPricing({
-    items: [
-      {
-        productId: 'cake-1',
-        category: 'cool_cakes',
-        variantLabel: '500 Grams',
-        unitPricePaise: 45000,
-        quantity: 1,
-      },
-      {
-        productId: 'puff-1',
-        category: 'puffs',
-        variantLabel: '1 Piece',
-        unitPricePaise: 5000,
-        quantity: 1,
-      },
-    ],
-    fulfillmentType: 'PICKUP',
-    promoCode: 'CAKE10',
-    storeConfig: { promoCodes: [cakeRule] },
-  });
-  assert.equal(mixed.appliedPromo, 'CAKE10');
-  assert.equal(mixed.subtotalPaise, 50000);
-  assert.equal(mixed.eligibleSubtotalPaise, 45000);
-  assert.equal(mixed.discountPaise, 4500);
-  assert.equal(mixed.totalPaise, 45500);
-
-  // Non-matching bag: only Egg Puff -> rejected with scope message
-  const puffsOnly = calculateOrderPricing({
-    items: [
-      {
-        productId: 'puff-1',
-        category: 'puffs',
-        variantLabel: '1 Piece',
-        unitPricePaise: 5000,
-        quantity: 2,
-      },
-    ],
-    fulfillmentType: 'PICKUP',
-    promoCode: 'CAKE10',
-    storeConfig: { promoCodes: [cakeRule] },
-  });
-  assert.equal(puffsOnly.appliedPromo, null);
-  assert.equal(puffsOnly.eligibleSubtotalPaise, 0);
-  assert.equal(puffsOnly.discountPaise, 0);
-  assert.match(puffsOnly.promoError ?? '', /Cool Cakes, Cakes/);
-});
-
-test('daily pickup slots run through 8:30 PM – 9:45 PM every day', () => {
-  const morning = new Date(2026, 11, 12, 8, 0, 0, 0);
-  const slots = getAvailableDeliverySlots(2, morning, 3, {
-    minNoticeMinutes: 30,
-    allowActiveWindow: true,
-  });
-
-  for (const day of ['Today', 'Tomorrow']) {
-    const daySlots = slots.filter((s) => s.dayLabel === day);
-    assert.ok(daySlots.length > 0, `Expected slots for ${day}`);
-    assert.equal(daySlots[daySlots.length - 1].windowLabel, '8:30 PM – 9:45 PM');
+test('lastSameDayOrderHour is the last hour at which today still has a slot', () => {
+  for (const lead of [2, 4, 6]) {
+    const hour = lastSameDayOrderHour(lead);
+    const at = (h: number, m: number) => new Date(2026, 11, 23, h, m, 0);
+    const today = (now: Date) => getAvailableDeliverySlots(lead, now).some((s) => new Date(s.iso).getDate() === 23);
+    assert.equal(today(at(hour, 0)), true, `lead ${lead}: an order at ${hour}:00 still makes today`);
+    assert.equal(today(at(hour, 1)), false, `lead ${lead}: an order a minute later does not`);
   }
-});
-
-test('quick walk-in pickup allows active 8:30 PM – 9:45 PM window at 8:45 PM and blocks it at 9:25 PM', () => {
-  const quickOpts = { minNoticeMinutes: 30, allowActiveWindow: true };
-
-  // 8:45 PM: 60 minutes left before 9:45 PM -> allowed
-  const eveningOpen = new Date(2026, 11, 12, 20, 45, 0, 0);
-  const openSlots = getAvailableDeliverySlots(2, eveningOpen, 2, quickOpts);
-  const tonightLast = openSlots.find(
-    (s) => s.dayLabel === 'Today' && s.windowLabel === '8:30 PM – 9:45 PM'
-  );
-  assert.ok(tonightLast, 'Expected 8:30 PM – 9:45 PM to remain open at 8:45 PM');
-  assert.equal(isDeliverySlotValid(tonightLast.iso, 2, eveningOpen, quickOpts), true);
-
-  // 9:25 PM: only 20 minutes left before 9:45 PM (below 30m notice - 10m grace boundary check at 9:26) -> closed
-  const lateClosed = new Date(2026, 11, 12, 21, 26, 0, 0);
-  assert.equal(isDeliverySlotValid(tonightLast.iso, 2, lateClosed, quickOpts), false);
-  const lateSlots = getAvailableDeliverySlots(2, lateClosed, 2, quickOpts);
-  assert.equal(
-    lateSlots.some((s) => s.dayLabel === 'Today'),
-    false,
-    'No same-day pickup slot should remain open past notice cutoff'
-  );
-});
-
-test('buildCustomerWhatsAppUrl targets normalized customer number instead of shop number', () => {
-  const tenDigit = buildCustomerWhatsAppUrl('9848055123', 'Hello!');
-  assert.equal(tenDigit, 'https://wa.me/919848055123?text=Hello!');
-
-  const plusFormatted = buildCustomerWhatsAppUrl('+91 98480 77412', 'Order ready');
-  assert.equal(plusFormatted, 'https://wa.me/919848077412?text=Order%20ready');
-
-  const leadingZero = buildCustomerWhatsAppUrl('09876543210', 'Hi');
-  assert.equal(leadingZero, 'https://wa.me/919876543210?text=Hi');
-
-  const emptyFallback = buildCustomerWhatsAppUrl('', 'Hi');
-  assert.equal(emptyFallback, 'https://wa.me/919290088397?text=Hi');
 });

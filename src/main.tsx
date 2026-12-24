@@ -1,10 +1,21 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
 import './index.css';
+import { StrictMode } from 'react';
+import { createRoot, hydrateRoot } from 'react-dom/client';
 import { App } from './App';
 
-createRoot(document.getElementById('root')!).render(
+const root = document.getElementById('root')!;
+const path = window.location.pathname.replace(/\/+$/, '') || '/';
+const app = (
   <StrictMode>
-    <App />
+    <App initialPath={path} builtAt={Number(root.dataset.now) || Date.now()} />
   </StrictMode>
 );
+
+// The build writes finished HTML for the home page and each category. Any other address, and
+// local development, starts from an empty root.
+if (root.dataset.route === path) {
+  hydrateRoot(root, app);
+} else {
+  root.replaceChildren();
+  createRoot(root).render(app);
+}

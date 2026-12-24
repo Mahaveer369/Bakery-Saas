@@ -1,0 +1,12 @@
+{
+  "scanned": "2026-12-22",
+  "findings": {
+    "fonts": "Local Anybody and Familjen Grotesk in public/fonts/font.css, linked in index.html; src/index.css defines --font-bake.",
+    "palette": "src/index.css @theme: Strawberry Whip #FDE9EE, #F7B7C9, #EB6B8F, #D44A74 with darker derived inks.",
+    "motion": "CSS fade and short button transitions; native dialog and popover. No JS animation library.",
+    "spacing": "Tailwind 4, custom fluid gutters, 1320px cap in src/storefront.css.",
+    "framework": "React 19, Vite 6, Express. One storefront template in src/components/StorefrontView.tsx serves /, /cool-cakes, /cakes, /pastries, /puffs, /breads, /biscuits, /snacks. Checkout and tracking are app views, not separate URLs. Kitchen console is separate."
+  },
+  "preserve": ["Gurukrupa Bakery, the cake mark and the four Strawberry Whip colours", "Every number, rate, variant and link", "English and Telugu, product, bag, custom inquiry, checkout and tracking flows"],
+  "introduce": ["The First Cut: a product-led editorial composition and original illustrative bakery stills", "Fraunces, Hanken Grotesk and a Telugu fallback, per request for new typography", "A shared transition language for the public storefront", "A shorter path to the menu and rates"]
+}

@@ -2,6 +2,18 @@ import crypto from 'node:crypto';
 import express, { type Request, type Response } from 'express';
 import { isValidImageDataUrl } from '../lib/imageUpload.js';
 import {
+  cleanName,
+  cleanText,
+  inRange,
+  isCalendarDay,
+  isEmail,
+  isName,
+  isPhone,
+  MAX,
+  RANGE,
+  toNumber,
+} from '../lib/inputRules.js';
+import {
   calculateOrderPricing,
   CATEGORY_ORDER,
   GST_RATE_BPS,
@@ -32,10 +44,9 @@ import {
   loginAdmin,
   requireAdminAuth,
   revokeAdminSession,
+  sameSecret,
 } from './adminAuth.js';
 import {
-  acknowledgeAllOrdersForAdmin,
-  acknowledgeOrderForAdmin,
   bulkAdjustCategoryPricing,
   checkDatabaseHealth,
   ConcurrencyConflictError,
@@ -48,8 +59,8 @@ import {
   getAdminSetting,
   getCatalogMeta,
   getCatalogVersion,
+  getOrderAccess,
   getOrderById,
-  getOrderByOrderNumber,
   getOrderByRazorpayOrderId,
   getStoreConfig,
   getVariantsWithProductsByIds,
@@ -73,6 +84,7 @@ import {
   updateVariantStock,
 } from './db.js';
 import { isAuthorizedKeepaliveRequest, KeepaliveThrottle } from './keepalive.js';
+import { apiErrors, isRealPhoto, jsonBody, jsonOnly, refuseOtherSites } from './requestGuards.js';
 
 const SANDBOX_KEY_ID = 'rzp_test_gurukrupa';
 const IS_SERVERLESS = Boolean(process.env.VERCEL);
@@ -145,31 +157,33 @@ function broadcastMenuUpdate(version: number, summary: string): void {
   }
 }
 
-// Emits a PII-free wake-up signal so signed-in admin dashboards fetch immediately via auth API.
-function broadcastOrderAlert(_orderNumber: string | null): void {
-  if (!IS_SERVERLESS && sseClients.size > 0) {
-    const payload = JSON.stringify({
-      type: 'order_alert',
-      updatedAt: new Date().toISOString(),
-    });
-    for (const client of sseClients) {
-      try {
-        client.write(`event: order_alert\ndata: ${payload}\n\n`);
-      } catch {
-        sseClients.delete(client);
-      }
-    }
-  }
-}
-
 function parseOptionalExpectedVersion(raw: unknown): number | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined;
-  const parsed = Number(raw);
+  const parsed = toNumber(raw);
   if (!Number.isInteger(parsed) || parsed < 1) return undefined;
   return parsed;
 }
 
-function sendRouteError(res: Response, error: unknown, fallbackMessage: string): void {
+/** Counts this caller's tries in the shared database, so a limit holds across serverless instances. Answers 429 once it is used up. */
+async function tooManyTries(
+  req: Request,
+  res: Response,
+  limit: { bucket: string; max: number; minutes: number; error: string; requiresContactVerification?: boolean }
+): Promise<boolean> {
+  const { bucket, max, minutes, ...answer } = limit;
+  const rl = await consumeRateLimit({
+    bucketKey: `${bucket}:${hashClientIp(req.ip ?? 'unknown')}`,
+    maxRequests: max,
+    windowMs: minutes * 60 * 1000,
+  });
+  if (rl.allowed) return false;
+  res.setHeader('Retry-After', String(rl.retryAfterSec));
+  res.status(429).json(answer);
+  return true;
+}
+
+/** `setupHints` names the database setting that is wrong. Only the health and keep-alive checks ask for it; customers get the plain message. */
+function sendRouteError(res: Response, error: unknown, fallbackMessage: string, setupHints = false): void {
   if (error instanceof ConcurrencyConflictError) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(409).json({
@@ -205,7 +219,17 @@ function sendRouteError(res: Response, error: unknown, fallbackMessage: string):
     code === '08006' ||
     code === '08001';
 
-  console.error(fallbackMessage, { code: code || undefined, message });
+  // Postgres repeats the offending value in "data exception" messages (class 22), and that value can be a customer's.
+  console.error(fallbackMessage, {
+    code: code || undefined,
+    message: code.startsWith('22') ? undefined : message.slice(0, 300),
+  });
+
+  if (!setupHints) {
+    const databaseDown = isMissingEnv || isSslError || isAuthError || isConnUnavailable;
+    res.status(databaseDown ? 503 : 500).json({ ok: false, error: fallbackMessage });
+    return;
+  }
 
   if (isMissingEnv) {
     res.status(503).json({
@@ -248,21 +272,51 @@ function sendRouteError(res: Response, error: unknown, fallbackMessage: string):
   res.status(500).json({ ok: false, error: fallbackMessage });
 }
 
+/** A built-in picture key, a real photo, a file of this site, or an https picture elsewhere. Never SVG, never another scheme. */
 function isSafeImageUrl(url: string): boolean {
   const trimmed = url.trim();
-  if (!trimmed) return false;
   if (trimmed.startsWith('data:image/')) {
-    return isValidImageDataUrl(trimmed);
+    return isValidImageDataUrl(trimmed) && isRealPhoto(trimmed);
   }
-  if (trimmed.length > 500) return false;
+  if (trimmed.length > MAX.imageUrl || /\.svgz?(?:[?#]|$)/i.test(trimmed)) return false;
   if (/^[a-z0-9_]+$/i.test(trimmed)) return true;
-  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  // Browsers read "/\host" and "//host" as another website, so a path is spelled out here.
+  if (/^(?:\/[\w.-]+)+$/.test(trimmed)) return true;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:';
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password && !/[\s\\<>"]/.test(trimmed);
   } catch {
     return false;
   }
+}
+
+/**
+ * What is wrong with new store settings, or null. The settings code quietly swaps a value it cannot use for the
+ * default, so a mistyped amount has to be stopped here.
+ */
+function storeConfigProblem(body: Record<string, unknown>): string | null {
+  const badPaise = (paise: unknown, range: { min: number; max: number }) =>
+    paise !== undefined && !(typeof paise === 'number' && inRange(paise / 100, range));
+
+  if (body.isOpen !== undefined && typeof body.isOpen !== 'boolean') return 'Choose open or paused.';
+  if (badPaise(body.deliveryFeePaise, RANGE.deliveryFeeRupees)) return 'Delivery fee must be between ₹0 and ₹500.';
+  if (badPaise(body.freeDeliveryThresholdPaise, RANGE.freeDeliveryRupees)) {
+    return 'Free delivery must start between ₹0 and ₹10,000.';
+  }
+  if (body.promoCodes === undefined) return null;
+  if (!Array.isArray(body.promoCodes) || body.promoCodes.length > 12) return 'Keep at most 12 promo codes.';
+  for (const promo of body.promoCodes as Array<Record<string, unknown> | null>) {
+    if (typeof promo?.code !== 'string' || !/^[A-Z0-9_-]{3,20}$/i.test(promo.code)) {
+      return 'A promo code needs 3 to 20 letters, digits, "-" or "_".';
+    }
+    const percent = promo.type === 'PERCENT' && typeof promo.value === 'number' && inRange(promo.value, RANGE.promoPercent);
+    const flat = promo.type === 'FLAT' && promo.value !== undefined && !badPaise(promo.value, RANGE.promoRupees);
+    if (!percent && !flat) return `${promo.code}: take off 1 to 80 percent, or ₹1 to ₹2,000.`;
+    if (promo.minSubtotalPaise === undefined || badPaise(promo.minSubtotalPaise, RANGE.promoMinRupees)) {
+      return `${promo.code}: the smallest order must be between ₹0 and ₹10,000.`;
+    }
+  }
+  return null;
 }
 
 async function createRazorpayOrderUpstream(params: {
@@ -302,10 +356,21 @@ async function createRazorpayOrderUpstream(params: {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
+  app.set('query parser', 'simple'); // ?a[b]=c stays text and never becomes an object
+  app.disable('x-powered-by');
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // The API answers with data only: never kept by default, never shown in a frame, never run as a page.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     next();
   });
 
@@ -324,7 +389,7 @@ export function createApiApp(): express.Express {
         runtime: IS_SERVERLESS ? 'vercel-serverless' : 'node',
       });
     } catch (error) {
-      sendRouteError(res, error, 'Health check failed.');
+      sendRouteError(res, error, 'Health check failed.', true);
     }
   });
 
@@ -359,7 +424,7 @@ export function createApiApp(): express.Express {
       }
       res.status(200).json(result);
     } catch (error) {
-      sendRouteError(res, error, 'Database keepalive ping failed.');
+      sendRouteError(res, error, 'Database keepalive ping failed.', true);
     }
   };
 
@@ -440,7 +505,6 @@ export function createApiApp(): express.Express {
 
         if (eventType === 'order.paid' && !result.deduplicated && result.catalogVersion !== null) {
           broadcastMenuUpdate(result.catalogVersion, 'Stock updated after confirmed order');
-          broadcastOrderAlert(result.updatedOrderNumber);
         }
 
         res.status(200).json({
@@ -455,10 +519,18 @@ export function createApiApp(): express.Express {
     }
   );
 
-  // Allow larger JSON bodies strictly on authenticated photo-upload routes while keeping public routes tight at 100kb
-  app.use('/api/admin/products/:id/image', express.json({ limit: '700kb' }));
-  app.use('/api/admin/products', express.json({ limit: '700kb' }));
-  app.use(express.json({ limit: '100kb' }));
+  // From here on only our own pages may send anything, and only as JSON. Each limit sits just above the largest
+  // genuine request, and a photo-sized body is read only once the kitchen login has been checked.
+  app.use('/api', refuseOtherSites, jsonOnly);
+  app.use('/api/admin/auth', jsonBody('4kb'));
+  app.use('/api/admin/products', requireAdminAuth, jsonBody('700kb'));
+  app.use('/api', jsonBody('32kb'));
+
+  // Every id is made by this server, from letters, digits, "-" and "_".
+  app.param('id', (_req, res, next, id: string) => {
+    if (/^[\w-]{1,80}$/.test(id)) return next();
+    res.status(404).json({ error: 'Not found.' });
+  });
 
   // ---------------------------------------------------------------------------
   // 2. LIVE MENU VERSION, SSE STREAM & VERSION-ADDRESSED PUBLIC CATALOG
@@ -542,7 +614,11 @@ export function createApiApp(): express.Express {
     try {
       const category = typeof req.query.category === 'string' ? req.query.category : undefined;
       const dietary = typeof req.query.dietary === 'string' ? req.query.dietary : undefined;
-      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const search = cleanText(req.query.search, { max: MAX.search });
+      if (category && category !== 'all' && !CATEGORY_ORDER.includes(category as ProductCategory)) {
+        res.status(400).json({ error: 'There is no such category.' });
+        return;
+      }
       const bypassCache = req.query.fresh === '1';
       const rawRequestedVersion = typeof req.query.v === 'string' ? Number(req.query.v) : NaN;
       const requestedVersion =
@@ -551,7 +627,7 @@ export function createApiApp(): express.Express {
           : null;
 
       const meta = await getCatalogMeta();
-      const filterKey = `${category ?? 'all'}:${dietary ?? 'all'}:${(search ?? '').trim().toLowerCase()}`;
+      const filterKey = `${category ?? 'all'}:${dietary ?? 'all'}:${search.toLowerCase()}`;
       const etag = `"catalog-v${meta.version}-${crypto.createHash('sha1').update(filterKey).digest('hex').slice(0, 8)}"`;
 
       // Version-addressed requests (/api/products?v=<current>) are immutable at the Edge CDN
@@ -612,19 +688,8 @@ export function createApiApp(): express.Express {
   // ---------------------------------------------------------------------------
   app.post('/api/checkout/create-order', async (req: Request, res: Response) => {
     try {
-      const clientIp = req.ip ?? 'unknown';
-      const rl = await consumeRateLimit({
-        bucketKey: `checkout_rl:${hashClientIp(clientIp)}`,
-        maxRequests: 20,
-        windowMs: 10 * 60 * 1000,
-      });
-      if (!rl.allowed) {
-        res.setHeader('Retry-After', String(rl.retryAfterSec));
-        res.status(429).json({
-          error: 'Too many order attempts. Please wait a few minutes and try again.',
-        });
-        return;
-      }
+      const error = 'Too many order attempts. Please wait a few minutes and try again.';
+      if (await tooManyTries(req, res, { bucket: 'checkout_rl', max: 20, minutes: 10, error })) return;
 
       const storeConfig = await getStoreConfig();
       if (!storeConfig.isOpen) {
@@ -635,6 +700,7 @@ export function createApiApp(): express.Express {
         return;
       }
 
+      // Only the fields named below are read. A price, discount or total sent along is ignored: they are worked out here.
       const body = req.body as Record<string, unknown>;
       const rawItems = Array.isArray(body.items) ? body.items : [];
       if (rawItems.length === 0 || rawItems.length > 25) {
@@ -642,55 +708,49 @@ export function createApiApp(): express.Express {
         return;
       }
 
-      const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
-      const customerEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim() : '';
-      const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
-      const paymentMethod: PaymentMethod =
-        body.paymentMethod === 'PAY_AT_PICKUP' ? 'PAY_AT_PICKUP' : 'ONLINE';
+      const customerName = cleanName(body.customerName);
+      const customerEmail = cleanText(body.customerEmail);
+      const customerPhone = cleanText(body.customerPhone);
+      const paymentMethod = (body.paymentMethod ?? 'ONLINE') as PaymentMethod;
+      const requestedType = (body.fulfillmentType ?? 'DELIVERY') as FulfillmentType;
       const fulfillmentType: FulfillmentType =
-        paymentMethod === 'PAY_AT_PICKUP'
-          ? 'PICKUP'
-          : body.fulfillmentType === 'PICKUP'
-            ? 'PICKUP'
-            : 'DELIVERY';
-      const deliverySlot = typeof body.deliverySlot === 'string' ? body.deliverySlot.trim() : '';
-      const promoCode = typeof body.promoCode === 'string' ? body.promoCode.trim() : '';
+        paymentMethod === 'PAY_AT_PICKUP' ? 'PICKUP' : requestedType;
+      // The pages send toISOString(). Date() alone would also take "2026 (anything at all)".
+      const deliverySlot =
+        typeof body.deliverySlot === 'string' && /^\d{4}(?:-\d{2}){2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(body.deliverySlot)
+          ? body.deliverySlot
+          : '';
+      const promoCode = cleanText(body.promoCode, { max: MAX.promo });
 
-      if (customerName.length < 2 || customerName.length > 100) {
+      if (!isName(customerName)) {
         res.status(400).json({ error: 'Please enter your full name.' });
         return;
       }
-      if (paymentMethod === 'PAY_AT_PICKUP') {
-        if (
-          customerEmail.length > 0 &&
-          (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || customerEmail.length > 120)
-        ) {
-          res.status(400).json({ error: 'Please enter a valid email address or leave it blank.' });
-          return;
-        }
-      } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || customerEmail.length > 120) {
+      if (!isEmail(customerEmail)) {
         res.status(400).json({ error: 'Please enter a valid email address.' });
         return;
       }
-      const phoneDigits = customerPhone.replace(/\D/g, '');
-      if (!/^[+\d\s()-]{10,18}$/.test(customerPhone) || phoneDigits.length < 10) {
+      if (!isPhone(customerPhone)) {
         res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+        return;
+      }
+      if (
+        !['ONLINE', 'PAY_AT_PICKUP'].includes(paymentMethod) ||
+        !['DELIVERY', 'PICKUP'].includes(requestedType)
+      ) {
+        res.status(400).json({ error: 'Please choose delivery or pickup, and how you will pay.' });
         return;
       }
 
       let deliveryAddress = null;
       if (fulfillmentType === 'DELIVERY') {
         const addr = (body.deliveryAddress ?? {}) as Record<string, unknown>;
-        const line1 = typeof addr.line1 === 'string' ? addr.line1.trim() : '';
-        const landmark =
-          typeof addr.landmark === 'string' ? addr.landmark.trim().slice(0, 120) : '';
-        const city =
-          typeof addr.city === 'string' && addr.city.trim()
-            ? addr.city.trim().slice(0, 60)
-            : 'Chirala';
-        const pinCode = typeof addr.pinCode === 'string' ? addr.pinCode.trim() : '';
+        const line1 = cleanText(addr.line1);
+        const landmark = cleanText(addr.landmark, { max: MAX.landmark });
+        const city = cleanText(addr.city, { max: MAX.city }) || 'Chirala';
+        const pinCode = cleanText(addr.pinCode);
 
-        if (line1.length < 5 || line1.length > 220) {
+        if (line1.length < 5 || line1.length > MAX.address || !/[\p{L}\p{N}]/u.test(line1)) {
           res.status(400).json({ error: 'Please enter a complete street address for delivery.' });
           return;
         }
@@ -722,14 +782,16 @@ export function createApiApp(): express.Express {
       }> = [];
 
       for (const rawItem of rawItems) {
-        const entry = rawItem as Record<string, unknown>;
-        const variantId = typeof entry.variantId === 'string' ? entry.variantId.trim() : '';
-        const quantity = Number(entry.quantity);
+        const { variantId, quantity, isEggless = false, customMessage } = (rawItem ?? {}) as Record<string, unknown>;
         if (
-          !variantId ||
+          typeof variantId !== 'string' ||
+          !/^[\w-]{1,80}$/.test(variantId) ||
+          typeof quantity !== 'number' ||
           !Number.isInteger(quantity) ||
           quantity <= 0 ||
-          quantity > MAX_LINE_QUANTITY
+          quantity > MAX_LINE_QUANTITY ||
+          typeof isEggless !== 'boolean' ||
+          (customMessage != null && typeof customMessage !== 'string')
         ) {
           res.status(400).json({ error: 'Invalid item or quantity in bag.' });
           return;
@@ -737,8 +799,8 @@ export function createApiApp(): express.Express {
         parsedRequestedItems.push({
           variantId,
           quantity,
-          isEggless: Boolean(entry.isEggless),
-          customMessage: typeof entry.customMessage === 'string' ? entry.customMessage : '',
+          isEggless,
+          customMessage: cleanText(customMessage),
         });
       }
 
@@ -796,25 +858,15 @@ export function createApiApp(): express.Express {
         });
       }
 
-      const slotOptions =
-        paymentMethod === 'PAY_AT_PICKUP' && maxLeadTimeHours < 24
-          ? { minNoticeMinutes: 30, allowActiveWindow: true }
-          : undefined;
-      if (!isDeliverySlotValid(deliverySlot, maxLeadTimeHours, new Date(), slotOptions)) {
+      if (!isDeliverySlotValid(deliverySlot, maxLeadTimeHours)) {
         res.status(400).json({
-          error:
-            maxLeadTimeHours >= 24
-              ? `Selected slot does not meet the minimum ${maxLeadTimeHours}-hour bakehouse notice required for your order.`
-              : 'Selected pickup slot has already closed. Please pick an upcoming time slot (open till 9:45 PM daily).',
+          error: `Selected slot does not meet the minimum ${maxLeadTimeHours}-hour bakehouse notice required for your order.`,
         });
         return;
       }
 
       const pricing = calculateOrderPricing({
         items: resolvedItems.map((item) => ({
-          productId: item.productId,
-          category: variantLookup.get(item.variantId)?.product.category,
-          variantLabel: item.variantLabelSnapshot,
           unitPricePaise: item.unitPricePaise,
           quantity: item.quantity,
           taxRateBps: item.taxRateBps,
@@ -824,6 +876,7 @@ export function createApiApp(): express.Express {
         storeConfig,
       });
 
+      const deliverySlotIso = new Date(deliverySlot).toISOString();
       const orderNumber = await generateNextOrderNumber();
       const trackingToken = crypto.randomBytes(16).toString('hex');
 
@@ -837,7 +890,7 @@ export function createApiApp(): express.Express {
           fulfillmentType: 'PICKUP',
           paymentMethod: 'PAY_AT_PICKUP',
           deliveryAddress: null,
-          deliverySlot,
+          deliverySlot: deliverySlotIso,
           promoCode: pricing.appliedPromo,
           discountPaise: pricing.discountPaise,
           subtotalPaise: pricing.subtotalPaise,
@@ -849,13 +902,11 @@ export function createApiApp(): express.Express {
         });
         const nextVersion = await getCatalogVersion();
         broadcastMenuUpdate(nextVersion, `Counter pickup order ${orderNumber} placed`);
-        broadcastOrderAlert(orderNumber);
         res.status(201).json({
           orderId: order.id,
           orderNumber: order.orderNumber,
           trackingToken,
           paymentMethod: 'PAY_AT_PICKUP',
-          mode: 'pay_at_pickup',
           amountPaise: order.totalPaise,
           currency: 'INR',
           pricing,
@@ -887,7 +938,7 @@ export function createApiApp(): express.Express {
         fulfillmentType,
         paymentMethod: 'ONLINE',
         deliveryAddress,
-        deliverySlot,
+        deliverySlot: deliverySlotIso,
         promoCode: pricing.appliedPromo,
         discountPaise: pricing.discountPaise,
         subtotalPaise: pricing.subtotalPaise,
@@ -917,46 +968,47 @@ export function createApiApp(): express.Express {
 
   app.post('/api/inquiries/bulk-cake', async (req: Request, res: Response) => {
     try {
-      const clientIp = req.ip ?? 'unknown';
-      const rl = await consumeRateLimit({
-        bucketKey: `inquiry_rl:${hashClientIp(clientIp)}`,
-        maxRequests: 5,
-        windowMs: 15 * 60 * 1000,
-      });
-      if (!rl.allowed) {
-        res.setHeader('Retry-After', String(rl.retryAfterSec));
-        res.status(429).json({ error: 'Too many requests submitted. Please call us directly or retry shortly.' });
-        return;
-      }
+      const error = 'Too many requests submitted. Please call us directly or retry shortly.';
+      if (await tooManyTries(req, res, { bucket: 'inquiry_rl', max: 5, minutes: 15, error })) return;
 
       const body = req.body as Record<string, unknown>;
-      const customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';
-      const customerPhone = typeof body.customerPhone === 'string' ? body.customerPhone.trim() : '';
-      const occasion = typeof body.occasion === 'string' ? body.occasion.trim() : 'Birthday';
-      const eventDate = typeof body.eventDate === 'string' ? body.eventDate.trim() : '';
-      const weightKg = typeof body.weightKg === 'string' ? body.weightKg.trim() : '2 Kg';
-      const egglessRequired = Boolean(body.egglessRequired);
-      const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
+      const customerName = cleanName(body.customerName);
+      const customerPhone = cleanText(body.customerPhone);
+      const occasion = cleanText(body.occasion, { max: MAX.occasion }) || 'Birthday';
+      const eventDate = cleanText(body.eventDate);
+      const kg = Number(/^(\d{1,2}(?:\.\d{1,2})?) ?kg$/i.exec(cleanText(body.weightKg ?? '2 Kg'))?.[1]);
+      const { egglessRequired = false } = body;
+      const notes = cleanText(body.notes, { lines: true, max: MAX.notes });
 
-      if (customerName.length < 2 || customerName.length > 100) {
+      if (!isName(customerName)) {
         res.status(400).json({ error: 'Please enter your name.' });
         return;
       }
-      if (!/^[+\d\s()-]{10,18}$/.test(customerPhone)) {
+      if (!isPhone(customerPhone)) {
         res.status(400).json({ error: 'Please enter a valid phone / WhatsApp number.' });
         return;
       }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+      // From yesterday, because the day changes at another hour elsewhere, up to two years ahead.
+      const daysAhead = (Date.parse(eventDate) - Date.now()) / (24 * 60 * 60 * 1000);
+      if (!isCalendarDay(eventDate) || !inRange(daysAhead, { min: -2, max: 731 })) {
         res.status(400).json({ error: 'Please select a valid event date.' });
+        return;
+      }
+      if (!inRange(kg, RANGE.cakeKg)) {
+        res.status(400).json({ error: 'Please enter a cake weight between 0.5 and 50 kg.' });
+        return;
+      }
+      if (typeof egglessRequired !== 'boolean') {
+        res.status(400).json({ error: 'Please choose egg or eggless.' });
         return;
       }
 
       const inquiry = await createBulkInquiry({
         customerName,
         customerPhone,
-        occasion: occasion.slice(0, 60),
+        occasion,
         eventDate,
-        weightKg: weightKg.slice(0, 30),
+        weightKg: `${kg} Kg`,
         egglessRequired,
         notes,
       });
@@ -966,8 +1018,11 @@ export function createApiApp(): express.Express {
     }
   });
 
+  const payLimit = { bucket: 'pay_rl', max: 30, minutes: 10, error: 'Too many tries. Please wait a few minutes.' };
+
   app.post('/api/checkout/verify', async (req: Request, res: Response) => {
     try {
+      if (await tooManyTries(req, res, payLimit)) return;
       const body = req.body as Record<string, unknown>;
       const razorpayOrderId =
         typeof body.razorpay_order_id === 'string' ? body.razorpay_order_id : '';
@@ -1009,10 +1064,11 @@ export function createApiApp(): express.Express {
           .json({ error: 'Sandbox payment simulation is disabled in live Razorpay mode.' });
         return;
       }
+      if (await tooManyTries(req, res, payLimit)) return;
 
       const body = req.body as Record<string, unknown>;
       const razorpayOrderId =
-        typeof body.razorpayOrderId === 'string' ? body.razorpayOrderId.trim() : '';
+        typeof body.razorpayOrderId === 'string' && /^\w{1,60}$/.test(body.razorpayOrderId) ? body.razorpayOrderId : '';
       const outcome = body.outcome === 'failed' ? 'failed' : 'paid';
 
       const order = await getOrderByRazorpayOrderId(razorpayOrderId);
@@ -1059,7 +1115,6 @@ export function createApiApp(): express.Express {
 
       if (outcome === 'paid' && webhookResult.catalogVersion !== null) {
         broadcastMenuUpdate(webhookResult.catalogVersion, 'Stock updated after confirmed order');
-        broadcastOrderAlert(webhookResult.updatedOrderNumber);
       }
 
       const checkoutSignature = computeHmacSha256(
@@ -1084,44 +1139,49 @@ export function createApiApp(): express.Express {
   // ---------------------------------------------------------------------------
   app.get('/api/orders/:orderNumber', async (req: Request, res: Response) => {
     try {
-      const orderNumber = String(req.params.orderNumber ?? '').trim();
-      const record = await getOrderByOrderNumber(orderNumber);
-      if (!record) {
-        res.status(404).json({ error: `Order ${orderNumber} was not found.` });
-        return;
-      }
-
-      const tokenParam = typeof req.query.token === 'string' ? req.query.token.trim() : '';
-      const contactParam =
-        typeof req.query.contact === 'string' ? req.query.contact.trim().toLowerCase() : '';
+      const orderNumber = cleanText(req.params.orderNumber);
+      const access = /^[a-z0-9-]{4,30}$/i.test(orderNumber) ? await getOrderAccess(orderNumber) : null;
+      const token = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+      const contact = cleanText(req.query.contact).toLowerCase();
       const isAdmin = await isValidAdminBearer(req.headers.authorization);
-
-      const tokenMatches =
-        tokenParam.length > 0 &&
-        tokenParam.length === record.trackingToken.length &&
-        crypto.timingSafeEqual(Buffer.from(tokenParam), Buffer.from(record.trackingToken));
-
-      const normalizedOrderPhone = record.order.customerPhone.replace(/\D/g, '').slice(-10);
-      const normalizedContactPhone = contactParam.replace(/\D/g, '').slice(-10);
-      const contactMatches =
-        contactParam.length > 0 &&
-        (contactParam === record.order.customerEmail.toLowerCase() ||
-          (normalizedContactPhone.length === 10 && normalizedContactPhone === normalizedOrderPhone));
 
       // Only seeded local demo orders (with explicit demo-track- token prefix) skip contact check.
       // Real production orders with any orderNumber always require token, contact, or admin session.
-      const isSeededDemoOrder = record.trackingToken.startsWith('demo-track-');
+      const isSeededDemoOrder = access?.trackingToken.startsWith('demo-track-');
 
-      if (!isAdmin && !tokenMatches && !contactMatches && !isSeededDemoOrder) {
-        res.status(403).json({
-          error: 'Enter the email or phone number used at checkout to view this order.',
-          requiresContactVerification: true,
-        });
-        return;
+      if (!isAdmin && !isSeededDemoOrder && !sameSecret(token, access?.trackingToken ?? crypto.randomUUID())) {
+        // Order numbers run in sequence, so from here on the answer is the same whether or not this one exists.
+        if (!contact) {
+          res.status(403).json({
+            error: 'Enter the email or phone number used at checkout to view this order.',
+            requiresContactVerification: true,
+          });
+          return;
+        }
+        const error = 'Too many tries. Please wait a few minutes.';
+        const limit = { bucket: 'track_rl', max: 30, minutes: 10, error, requiresContactVerification: true };
+        if (await tooManyTries(req, res, limit)) return;
+
+        const lastTen = (phone: string) => phone.replace(/\D/g, '').slice(-10);
+        const contactMatches =
+          access !== null &&
+          (sameSecret(contact, access.customerEmail.toLowerCase()) ||
+            (isPhone(contact) && sameSecret(lastTen(contact), lastTen(access.customerPhone))));
+        if (!contactMatches) {
+          res.status(404).json({
+            error: 'We could not find an order with that number and that phone or email.',
+            requiresContactVerification: true,
+          });
+          return;
+        }
       }
 
-      res.setHeader('Cache-Control', 'no-store');
-      res.json({ order: record.order });
+      const order = access && (await getOrderById(access.id));
+      if (!order) {
+        res.status(404).json({ error: 'Order not found.' });
+        return;
+      }
+      res.json({ order });
     } catch (error) {
       sendRouteError(res, error, 'Unable to look up order status.');
     }
@@ -1141,6 +1201,8 @@ export function createApiApp(): express.Express {
 
   app.post('/api/admin/auth/claim', async (req: Request, res: Response) => {
     try {
+      const error = 'Too many tries. Please wait a few minutes.';
+      if (await tooManyTries(req, res, { bucket: 'claim_rl', max: 5, minutes: 15, error })) return;
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
       const result = await claimInitialAdminPassword(password, req.ip ?? 'unknown');
       if (!result.ok) {
@@ -1185,12 +1247,16 @@ export function createApiApp(): express.Express {
   app.get('/api/admin/orders', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const includeUnpaid = req.query.includeUnpaid === 'true';
-      const search = typeof req.query.search === 'string' ? req.query.search : '';
+      const search = cleanText(req.query.search, { max: MAX.search });
       const status = typeof req.query.status === 'string' ? req.query.status : '';
-      const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : '';
-      const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : '';
-      const page = Number(req.query.page ?? 1);
-      const pageSize = Number(req.query.pageSize ?? 20);
+      const dateFrom = cleanText(req.query.dateFrom);
+      const dateTo = cleanText(req.query.dateTo);
+      if ([dateFrom, dateTo].some((day) => day && !isCalendarDay(day))) {
+        res.status(400).json({ error: 'Choose a day that exists.' });
+        return;
+      }
+      const page = toNumber(req.query.page ?? 1);
+      const pageSize = toNumber(req.query.pageSize ?? 20);
       const result = await listAdminOrdersPaginated({
         includeUnpaid,
         search,
@@ -1218,18 +1284,6 @@ export function createApiApp(): express.Express {
 
       const action = typeof req.body?.action === 'string' ? req.body.action : 'status';
       const ipHash = hashClientIp(req.ip ?? 'unknown');
-
-      if (action === 'acknowledge') {
-        const updated = await acknowledgeOrderForAdmin(order.id);
-        await logAdminAudit({
-          action: 'ORDER_ACKNOWLEDGED',
-          target: order.orderNumber,
-          actorIpHash: ipHash,
-          details: 'Admin acknowledged new order alert.',
-        });
-        res.json({ order: updated });
-        return;
-      }
 
       if (action === 'mark_paid') {
         const updated = await markOrderPaidAtCounter(order.id);
@@ -1275,9 +1329,7 @@ export function createApiApp(): express.Express {
 
       const nextStatus = req.body?.fulfillmentStatus as FulfillmentStatus | undefined;
       if (!nextStatus || !isValidAdminTransition(order.fulfillmentStatus, nextStatus)) {
-        res.status(400).json({
-          error: `Cannot transition order from ${order.fulfillmentStatus} to ${String(nextStatus)}.`,
-        });
+        res.status(400).json({ error: `This order is ${order.fulfillmentStatus} and cannot be changed to that.` });
         return;
       }
 
@@ -1291,21 +1343,6 @@ export function createApiApp(): express.Express {
       res.json({ order: updated });
     } catch (error) {
       sendRouteError(res, error, 'Unable to update order status.');
-    }
-  });
-
-  app.post('/api/admin/orders/acknowledge-all', requireAdminAuth, async (req: Request, res: Response) => {
-    try {
-      const updatedCount = await acknowledgeAllOrdersForAdmin();
-      await logAdminAudit({
-        action: 'ORDERS_ACKNOWLEDGED_ALL',
-        target: `${updatedCount} order(s)`,
-        actorIpHash: hashClientIp(req.ip ?? 'unknown'),
-        details: 'Admin acknowledged all waiting new order alerts.',
-      });
-      res.json({ ok: true, updatedCount });
-    } catch (error) {
-      sendRouteError(res, error, 'Unable to acknowledge orders.');
     }
   });
 
@@ -1364,15 +1401,15 @@ export function createApiApp(): express.Express {
 
       let pricePaise: number | undefined;
       if (body.priceRupees !== undefined) {
-        const parsedRupees = Number(body.priceRupees);
-        if (!Number.isFinite(parsedRupees) || parsedRupees < 1 || parsedRupees > 50000) {
+        const parsedRupees = toNumber(body.priceRupees);
+        if (!inRange(parsedRupees, RANGE.priceRupees)) {
           res.status(400).json({ error: 'Base price must be between ₹1 and ₹50,000.' });
           return;
         }
         pricePaise = Math.round(parsedRupees * 100);
       } else if (body.pricePaise !== undefined) {
-        const parsedPaise = Number(body.pricePaise);
-        if (!Number.isInteger(parsedPaise) || parsedPaise < 100 || parsedPaise > 5000000) {
+        const parsedPaise = toNumber(body.pricePaise);
+        if (!Number.isInteger(parsedPaise) || !inRange(parsedPaise / 100, RANGE.priceRupees)) {
           res.status(400).json({ error: 'Base price must be between ₹1 and ₹50,000.' });
           return;
         }
@@ -1381,8 +1418,8 @@ export function createApiApp(): express.Express {
 
       let taxRateBps: number | undefined;
       if (body.taxRatePercent !== undefined) {
-        const parsedPct = Number(body.taxRatePercent);
-        if (!Number.isFinite(parsedPct) || parsedPct < 0 || parsedPct > 28) {
+        const parsedPct = toNumber(body.taxRatePercent);
+        if (!inRange(parsedPct, RANGE.taxPercent)) {
           res.status(400).json({ error: 'Tax rate must be between 0% and 28%.' });
           return;
         }
@@ -1392,17 +1429,14 @@ export function createApiApp(): express.Express {
       let stockRemaining: number | null | undefined;
       if (body.stockRemaining !== undefined) {
         const rawStock = body.stockRemaining;
-        stockRemaining = rawStock === null || rawStock === '' ? null : Number(rawStock);
-        if (
-          stockRemaining !== null &&
-          (!Number.isInteger(stockRemaining) || stockRemaining < 0 || stockRemaining > 999)
-        ) {
+        stockRemaining = rawStock === null || rawStock === '' ? null : toNumber(rawStock);
+        if (stockRemaining !== null && !(Number.isInteger(stockRemaining) && inRange(stockRemaining, RANGE.stock))) {
           res.status(400).json({ error: 'Stock must be an integer between 0 and 999.' });
           return;
         }
       }
 
-      const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
+      const reason = cleanText(body.reason, { max: MAX.reason }) || undefined;
       const expectedVersion = parseOptionalExpectedVersion(body.expectedVersion);
       const updated = await updateVariantPricing({
         variantId,
@@ -1444,23 +1478,27 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Invalid category for bulk rate revision.' });
         return;
       }
-      const mode = body.mode === 'flat_rupees' ? 'flat_rupees' : 'percent';
-      const amount = Number(body.amount);
+      const mode = body.mode ?? 'percent';
+      if (mode !== 'percent' && mode !== 'flat_rupees') {
+        res.status(400).json({ error: 'Choose a change in percent or in rupees.' });
+        return;
+      }
+      const amount = toNumber(body.amount);
       if (!Number.isFinite(amount) || amount === 0) {
         res.status(400).json({ error: 'Enter a non-zero price adjustment amount.' });
         return;
       }
-      if (mode === 'percent' && (amount < -50 || amount > 100)) {
+      if (mode === 'percent' && !inRange(amount, RANGE.bulkPercent)) {
         res.status(400).json({ error: 'Percentage change must be between -50% and +100%.' });
         return;
       }
-      if (mode === 'flat_rupees' && (amount < -500 || amount > 2000)) {
+      if (mode === 'flat_rupees' && !inRange(amount, RANGE.bulkRupees)) {
         res.status(400).json({ error: 'Flat adjustment must be between -₹500 and +₹2,000.' });
         return;
       }
 
       const roundToNearestRupee = body.roundToNearestRupee === 5 ? 5 : 1;
-      const reason = typeof body.reason === 'string' ? body.reason.trim() : undefined;
+      const reason = cleanText(body.reason, { max: MAX.reason }) || undefined;
 
       const result = await bulkAdjustCategoryPricing({
         category: categoryRaw as 'all' | ProductCategory,
@@ -1503,7 +1541,11 @@ export function createApiApp(): express.Express {
     async (req: Request, res: Response) => {
       try {
         const productId = String(req.params.id ?? '');
-        const isAvailable = Boolean(req.body?.isAvailable);
+        const isAvailable: unknown = req.body?.isAvailable;
+        if (typeof isAvailable !== 'boolean') {
+          res.status(400).json({ error: 'Choose available or sold out.' });
+          return;
+        }
         const expectedVersion = parseOptionalExpectedVersion(req.body?.expectedVersion);
         const updated = await toggleProductAvailability(productId, isAvailable, expectedVersion);
         if (!updated) {
@@ -1529,11 +1571,8 @@ export function createApiApp(): express.Express {
       try {
         const variantId = String(req.params.id ?? '');
         const rawStock = req.body?.stockRemaining;
-        const stockRemaining = rawStock === null || rawStock === '' ? null : Number(rawStock);
-        if (
-          stockRemaining !== null &&
-          (!Number.isInteger(stockRemaining) || stockRemaining < 0 || stockRemaining > 999)
-        ) {
+        const stockRemaining = rawStock === null || rawStock === '' ? null : toNumber(rawStock);
+        if (stockRemaining !== null && !(Number.isInteger(stockRemaining) && inRange(stockRemaining, RANGE.stock))) {
           res.status(400).json({
             error: 'Stock must be an integer between 0 and 999, or blank for unlimited.',
           });
@@ -1557,30 +1596,29 @@ export function createApiApp(): express.Express {
   app.post('/api/admin/products', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const body = req.body as Record<string, unknown>;
-      const name = typeof body.name === 'string' ? body.name.trim() : '';
-      const description = typeof body.description === 'string' ? body.description.trim() : '';
+      const name = cleanText(body.name);
+      const description = cleanText(body.description);
       const category = body.category as ProductCategory;
       const imageUrl =
         typeof body.imageUrl === 'string' ? body.imageUrl.trim() : 'red_velvet_cake';
-      const leadTimeHours = Number(body.leadTimeHours ?? 2);
-      const tastingNotes =
-        typeof body.tastingNotes === 'string' ? body.tastingNotes.trim().slice(0, 140) : '';
-      const variantLabel =
-        typeof body.variantLabel === 'string' ? body.variantLabel.trim() : 'Standard';
-      const priceRupees = Number(body.priceRupees);
+      const leadTimeHours = toNumber(body.leadTimeHours ?? 2);
+      const tastingNotes = cleanText(body.tastingNotes, { max: MAX.tastingNotes });
+      const variantLabel = cleanText(body.variantLabel, { max: MAX.sizeLabel }) || 'Standard';
+      const priceRupees = toNumber(body.priceRupees);
       const taxRatePercent =
-        body.taxRatePercent !== undefined ? Number(body.taxRatePercent) : GST_RATE_BPS / 100;
+        body.taxRatePercent !== undefined ? toNumber(body.taxRatePercent) : GST_RATE_BPS / 100;
       const stockRemainingRaw = body.stockRemaining;
       const stockRemaining =
         stockRemainingRaw === null || stockRemainingRaw === '' || stockRemainingRaw === undefined
           ? null
-          : Number(stockRemainingRaw);
+          : toNumber(stockRemainingRaw);
+      const { isEgglessAvailable = false, isVegan = false, isGlutenFree = false } = body;
 
-      if (name.length < 3 || name.length > 90) {
+      if (name.length < 3 || name.length > MAX.productName) {
         res.status(400).json({ error: 'Product name must be between 3 and 90 characters.' });
         return;
       }
-      if (description.length < 10 || description.length > 400) {
+      if (description.length < 10 || description.length > MAX.description) {
         res.status(400).json({ error: 'Description must be between 10 and 400 characters.' });
         return;
       }
@@ -1592,20 +1630,24 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Invalid image selection.' });
         return;
       }
-      if (!Number.isFinite(priceRupees) || priceRupees < 5 || priceRupees > 50000) {
+      if (!inRange(priceRupees, RANGE.newPriceRupees)) {
         res.status(400).json({ error: 'Price must be between ₹5 and ₹50,000.' });
         return;
       }
-      if (!Number.isFinite(taxRatePercent) || taxRatePercent < 0 || taxRatePercent > 28) {
+      if (!inRange(taxRatePercent, RANGE.taxPercent)) {
         res.status(400).json({ error: 'Tax rate must be between 0% and 28%.' });
         return;
       }
-      if (!Number.isInteger(leadTimeHours) || leadTimeHours < 1 || leadTimeHours > 72) {
+      if (!Number.isInteger(leadTimeHours) || !inRange(leadTimeHours, RANGE.leadHours)) {
         res.status(400).json({ error: 'Lead time must be between 1 and 72 hours.' });
         return;
       }
-      if (stockRemaining !== null && (!Number.isInteger(stockRemaining) || stockRemaining < 0)) {
-        res.status(400).json({ error: 'Stock must be a non-negative integer.' });
+      if (stockRemaining !== null && !(Number.isInteger(stockRemaining) && inRange(stockRemaining, RANGE.stock))) {
+        res.status(400).json({ error: 'Stock must be an integer between 0 and 999.' });
+        return;
+      }
+      if (typeof isEgglessAvailable !== 'boolean' || typeof isVegan !== 'boolean' || typeof isGlutenFree !== 'boolean') {
+        res.status(400).json({ error: 'Eggless, vegan and gluten-free are yes or no.' });
         return;
       }
 
@@ -1614,14 +1656,14 @@ export function createApiApp(): express.Express {
         description,
         category,
         imageUrl,
-        isEgglessAvailable: Boolean(body.isEgglessAvailable),
-        isVegan: Boolean(body.isVegan),
-        isGlutenFree: Boolean(body.isGlutenFree),
+        isEgglessAvailable,
+        isVegan,
+        isGlutenFree,
         leadTimeHours,
         tastingNotes,
         variants: [
           {
-            label: variantLabel || 'Standard',
+            label: variantLabel,
             pricePaise: Math.round(priceRupees * 100),
             taxRateBps: Math.round(taxRatePercent * 100),
             stockRemaining,
@@ -1682,9 +1724,14 @@ export function createApiApp(): express.Express {
   app.put('/api/admin/store-config', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const body = req.body as Record<string, unknown>;
+      const problem = storeConfigProblem(body);
+      if (problem) {
+        res.status(400).json({ error: problem });
+        return;
+      }
       const updated = await updateStoreConfig({
         isOpen: typeof body.isOpen === 'boolean' ? body.isOpen : undefined,
-        closedMessage: typeof body.closedMessage === 'string' ? body.closedMessage : undefined,
+        closedMessage: cleanText(body.closedMessage, { max: MAX.closedMessage }) || undefined,
         deliveryFeePaise:
           typeof body.deliveryFeePaise === 'number' ? Math.round(body.deliveryFeePaise) : undefined,
         freeDeliveryThresholdPaise:
@@ -1692,8 +1739,6 @@ export function createApiApp(): express.Express {
             ? Math.round(body.freeDeliveryThresholdPaise)
             : undefined,
         promoCodes: Array.isArray(body.promoCodes) ? (body.promoCodes as never[]) : undefined,
-        defaultQrPromoCode:
-          typeof body.defaultQrPromoCode === 'string' ? body.defaultQrPromoCode : undefined,
       });
       await logAdminAudit({
         action: 'STORE_CONFIG_UPDATED',
@@ -1733,7 +1778,7 @@ export function createApiApp(): express.Express {
   app.patch('/api/admin/inquiries/:id', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const id = String(req.params.id ?? '');
-      const status = String(req.body?.status ?? '').toUpperCase() as InquiryStatus;
+      const status = cleanText(req.body?.status).toUpperCase() as InquiryStatus;
       if (!['NEW', 'CONTACTED', 'COMPLETED'].includes(status)) {
         res.status(400).json({ error: 'Invalid inquiry status.' });
         return;
@@ -1745,7 +1790,7 @@ export function createApiApp(): express.Express {
       }
       await logAdminAudit({
         action: 'INQUIRY_STATUS',
-        target: updated.customerName,
+        target: `#${updated.id.slice(0, 8).toUpperCase()}`, // the reference the customer was given, not their name
         actorIpHash: hashClientIp(req.ip ?? 'unknown'),
         details: `Bulk cake request marked ${status}.`,
       });
@@ -1776,6 +1821,11 @@ export function createApiApp(): express.Express {
       sendRouteError(res, error, 'Unable to remove menu item.');
     }
   });
+
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Not found.' });
+  });
+  app.use('/api', apiErrors);
 
   return app;
 }

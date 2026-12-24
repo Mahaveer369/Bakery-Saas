@@ -1,35 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, X } from 'lucide-react';
+import { clockHour, displayName, type Lang, sizeLabel } from '../lib/display';
+import { MAX } from '../lib/inputRules';
+import { festiveSlot } from '../lib/occasions';
 import {
-  ArrowLeft,
-  Clock,
-  MapPin,
-  MessageCircle,
-  Phone,
-  ShieldCheck,
-  Store,
-} from 'lucide-react';
-import {
-  buildWhatsAppUrl,
   calculateOrderPricing,
   DEFAULT_STORE_CONFIG,
   formatINR,
   getAvailableDeliverySlots,
-  LAST_PICKUP_SLOT_END_LABEL,
+  isDeliverySlotValid,
   SHOP_INFO,
+  validatePinCode,
 } from '../lib/pricing';
+import { loadRazorpay, type RazorpayResult } from '../lib/razorpayCheckout';
 import { saveRecentOrder } from '../lib/recentOrders';
-import type { RecentOrderSummary, StoreConfig } from '../lib/types';
+import { AREAS, formWords, PAUSED, say, shopInfo } from '../lib/telugu';
+import type { DeliverySlotOption, PaymentMethod, RecentOrderSummary, StoreConfig } from '../lib/types';
 import { useCartStore } from '../store/useCartStore';
+import { useSheet } from './openSheet';
 
 interface CreatedOrderSession {
   orderId: string;
   orderNumber: string;
   trackingToken: string;
+  razorpayOrderId: string | null;
   amountPaise: number;
   currency: string;
-  paymentMethod?: 'PAY_AT_PICKUP' | 'ONLINE';
-  mode?: 'pay_at_pickup' | 'razorpay' | 'sandbox';
-  error?: string;
+  keyId?: string;
+  paymentMethod?: PaymentMethod;
+  mode: 'razorpay' | 'sandbox' | 'pay_at_pickup';
 }
 
 interface CheckoutViewProps {
@@ -37,118 +36,79 @@ interface CheckoutViewProps {
   onOrderConfirmed: (orderNumber: string, trackingToken: string) => void;
   storeConfig?: StoreConfig;
   onRecentOrdersUpdated?: (orders: RecentOrderSummary[]) => void;
+  lang: Lang;
+  /** Set by the tests, to draw the form with an error on it. */
+  initialError?: string;
 }
 
-const QUICK_PICKUP_OPTIONS = { minNoticeMinutes: 30, allowActiveWindow: true };
+// Errors are kept in English, as the server sends them, and put into the customer's language while drawing.
+const NOT_PAID = 'The payment was not finished. Your bag is still here, so you can try again.';
+
+const postJson = (url: string, body: unknown) =>
+  fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 export function CheckoutView({
   onBackToMenu,
   onOrderConfirmed,
   storeConfig = DEFAULT_STORE_CONFIG,
   onRecentOrdersUpdated,
+  lang,
+  initialError,
 }: CheckoutViewProps) {
-  const { items, promoCode, setPromoCode, clearCart } = useCartStore();
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const shop = shopInfo(lang);
+  const { items, fulfillmentType, promoCode, pinCode, setFulfillmentType, setPinCode, clearCart } = useCartStore();
+  const pickup = fulfillmentType === 'PICKUP';
 
-  const maxLeadTimeHours = useMemo(
-    () => items.reduce((max, item) => Math.max(max, item.leadTimeHours), 2),
-    [items]
-  );
-
-  const availableSlots = useMemo(
-    () =>
-      getAvailableDeliverySlots(
-        maxLeadTimeHours,
-        new Date(),
-        5,
-        maxLeadTimeHours < 24 ? QUICK_PICKUP_OPTIONS : undefined
-      ),
-    [maxLeadTimeHours]
-  );
-
-  const dayTabs = useMemo(() => {
-    const seen = new Set<string>();
-    const tabs: string[] = [];
-    for (const slot of availableSlots) {
-      if (!seen.has(slot.dayLabel)) {
-        seen.add(slot.dayLabel);
-        tabs.push(slot.dayLabel);
-      }
-    }
-    return tabs;
-  }, [availableSlots]);
-
-  const [selectedDay, setSelectedDay] = useState(dayTabs[0] ?? '');
-  const [selectedSlot, setSelectedSlot] = useState(availableSlots[0]?.iso ?? '');
+  const maxLeadTimeHours = useMemo(() => items.reduce((max, item) => Math.max(max, item.leadTimeHours), 2), [items]);
+  // Every slot the server accepts, which is up to 14 days ahead.
+  const slots = useMemo(() => {
+    const now = new Date();
+    return getAvailableDeliverySlots(maxLeadTimeHours, now, 15).filter((slot) => isDeliverySlotValid(slot.iso, maxLeadTimeHours, now));
+  }, [maxLeadTimeHours]);
+  const days = useMemo(() => [...new Set(slots.map((s) => s.dayLabel))], [slots]);
 
   const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [addressLine1, setAddressLine1] = useState('');
+  const [landmark, setLandmark] = useState('');
+  // A cake that says "Merry Christmas" starts on Christmas, not on the first free day.
+  const [selectedSlot, setSelectedSlot] = useState(() => festiveSlot(items.map((item) => item.customMessage), maxLeadTimeHours, new Date()) ?? slots[0]?.iso ?? '');
+
+  const [payAtPickup, setPayAtPickup] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [promoDraft, setPromoDraft] = useState(promoCode);
+  const [formError, setFormError] = useState<string | null>(initialError ?? null);
+  const [testPayment, setTestPayment] = useState<CreatedOrderSession | null>(null);
+  // Folded on phones, so the form comes first; open beside the form on wide screens.
+  const [summaryOpen, setSummaryOpen] = useState(() => window.matchMedia('(min-width: 64rem)').matches);
+  const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
   useEffect(() => {
-    setPromoDraft(promoCode);
-  }, [promoCode]);
+    if (slots.length > 0 && !slots.some((s) => s.iso === selectedSlot)) setSelectedSlot(slots[0].iso);
+  }, [slots, selectedSlot]);
 
+  const selectedDay = slots.find((s) => s.iso === selectedSlot)?.dayLabel ?? days[0];
+  // On phones the days scroll sideways; open the row on the chosen one.
+  const dayRow = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (dayTabs.length > 0 && !dayTabs.includes(selectedDay)) {
-      setSelectedDay(dayTabs[0]);
-    }
-  }, [dayTabs, selectedDay]);
+    const day = dayRow.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (dayRow.current && day) dayRow.current.scrollLeft = day.offsetLeft - (dayRow.current.clientWidth - day.offsetWidth) / 2;
+  }, []);
+  const pricing = calculateOrderPricing({ items, fulfillmentType, promoCode, storeConfig });
+  const total = formatINR(pricing.totalPaise);
+  const payMethod: PaymentMethod = pickup && payAtPickup ? 'PAY_AT_PICKUP' : 'ONLINE';
+  const pinStatus = pinCode.length === 6 ? validatePinCode(pinCode) : null;
 
-  const visibleSlots = useMemo(
-    () => availableSlots.filter((s) => s.dayLabel === selectedDay),
-    [availableSlots, selectedDay]
-  );
-
-  useEffect(() => {
-    if (availableSlots.length > 0 && !availableSlots.some((s) => s.iso === selectedSlot)) {
-      const fallback = visibleSlots[0] ?? availableSlots[0];
-      setSelectedSlot(fallback.iso);
-      setSelectedDay(fallback.dayLabel);
-    }
-  }, [availableSlots, visibleSlots, selectedSlot]);
-
-  const pricing = calculateOrderPricing({
-    items: items.map((i) => ({
-      productId: i.productId,
-      category: i.category,
-      variantLabel: i.variantLabel,
-      unitPricePaise: i.unitPricePaise,
-      quantity: i.quantity,
-      taxRateBps: i.taxRateBps,
-    })),
-    fulfillmentType: 'PICKUP',
-    promoCode,
-    storeConfig,
-  });
-
-  const activePromoCodes = storeConfig.promoCodes
-    .filter((p) => p.active !== false)
-    .map((p) => p.code);
-
-  const selectedSlotObj = availableSlots.find((s) => s.iso === selectedSlot);
-
-  const whatsappDeliveryText = [
-    `Hi ${SHOP_INFO.name}! I'd like to ask about home delivery:`,
-    ...items.map(
-      (i) =>
-        `• ${i.quantity} × ${i.productName} (${i.variantLabel}${i.isEggless ? ', Eggless' : ''})${i.customMessage ? ` — "${i.customMessage}"` : ''}`
-    ),
-    ...(customerName.trim() ? [`Name: ${customerName.trim()}`] : []),
-    `Item Total: ${formatINR(pricing.totalPaise)}`,
-  ].join('\n');
-
-  const persistRecent = (orderNumber: string, trackingToken: string, totalPaise: number) => {
+  const finish = (session: CreatedOrderSession, usedMethod: PaymentMethod) => {
     const updated = saveRecentOrder({
-      orderNumber,
-      trackingToken,
+      orderNumber: session.orderNumber,
+      trackingToken: session.trackingToken,
       customerName: customerName.trim() || 'Guest',
-      paymentMethod: 'PAY_AT_PICKUP',
+      paymentMethod: usedMethod,
       createdAt: new Date().toISOString(),
-      totalPaise,
-      fulfillmentType: 'PICKUP',
+      totalPaise: session.amountPaise,
+      fulfillmentType,
       items: items.map((item) => ({
         productId: item.productId,
         variantId: item.variantId,
@@ -160,466 +120,426 @@ export function CheckoutView({
       })),
     });
     onRecentOrdersUpdated?.(updated);
+    clearCart();
+    onOrderConfirmed(session.orderNumber, session.trackingToken);
   };
 
-  if (items.length === 0) {
+  if (items.length === 0 && !testPayment) {
     return (
-      <section className="mx-auto max-w-3xl px-4 py-16 text-center sm:px-6">
-        <h1 className="font-serif-editorial text-3xl font-semibold text-[#3B1522]">
-          Your bag is empty
-        </h1>
-        <p className="mt-3 text-sm text-[#663E4B]">
-          Add fresh cool cakes, hot puffs, biscuits, or snacks before confirming your shop pickup order.
-        </p>
-        <button
-          type="button"
-          onClick={onBackToMenu}
-          className="mt-6 h-11 rounded-full bg-[#4A1C2A] px-7 text-sm font-bold text-[#FFF9FB] hover:bg-[#3B1522] cursor-pointer"
-        >
-          Return to Menu
+      <div className="page wrap state">
+        <h1 className="page-title">{t('Your bag is empty', 'మీ బ్యాగ్ ఖాళీగా ఉంది')}</h1>
+        <p className="lead">{t('Pick a cake, a puff or a packet of biscuits first.', 'ముందు ఒక కేక్, పఫ్ లేదా బిస్కెట్ ప్యాకెట్ ఎంచుకోండి.')}</p>
+        <button type="button" className="buy" onClick={onBackToMenu}>
+          {t('See the menu', 'మెనూ చూడండి')}
         </button>
-      </section>
+      </div>
     );
   }
 
-  const handleSubmitOrder = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
     setFormError(null);
 
     if (!storeConfig.isOpen) {
       setFormError(storeConfig.closedMessage);
       return;
     }
-
-    const cleanName = customerName.trim();
-    const cleanPhone = customerPhone.trim();
-    const phoneDigits = cleanPhone.replace(/\D/g, '');
-    const cleanEmail = customerEmail.trim();
-
-    if (cleanName.length < 2) {
-      setFormError('Please enter your name so our counter can call out your order.');
-      return;
-    }
-    if (phoneDigits.length < 10) {
-      setFormError('Please enter a valid 10-digit mobile number.');
-      return;
-    }
-    if (cleanEmail.length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setFormError('Please enter a valid email address or leave it blank.');
-      return;
-    }
-    if (!selectedSlot) {
-      setFormError('Please pick a pickup time slot.');
-      return;
+    if (!pickup) {
+      const check = validatePinCode(pinCode);
+      if (!check.serviceable) {
+        setFormError(check.message);
+        return;
+      }
     }
 
     setSubmitting(true);
     try {
-      const response = await fetch('/api/checkout/create-order', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName: cleanName,
-          customerEmail: cleanEmail,
-          customerPhone: cleanPhone,
-          fulfillmentType: 'PICKUP',
-          paymentMethod: 'PAY_AT_PICKUP',
-          deliveryAddress: null,
-          deliverySlot: selectedSlot,
-          promoCode,
-          // Only send variantId, quantity, and customizations — server computes all prices!
-          items: items.map((item) => ({
-            variantId: item.variantId,
-            quantity: item.quantity,
-            isEggless: item.isEggless,
-            customMessage: item.customMessage,
-          })),
-        }),
+      const response = await postJson('/api/checkout/create-order', {
+        customerName,
+        customerEmail,
+        customerPhone,
+        fulfillmentType,
+        paymentMethod: payMethod,
+        deliveryAddress: pickup ? null : { line1: addressLine1, landmark, city: SHOP_INFO.city, pinCode },
+        deliverySlot: selectedSlot,
+        promoCode,
+        // Only the size, quantity and wishes are sent; the server works out every price itself.
+        items: items.map((item) => ({
+          variantId: item.variantId,
+          quantity: item.quantity,
+          isEggless: item.isEggless,
+          customMessage: item.customMessage,
+        })),
       });
 
-      const data = (await response.json()) as CreatedOrderSession;
+      const session = (await response.json()) as CreatedOrderSession & { error?: string };
       if (!response.ok) {
-        setFormError(data.error ?? 'Unable to place pickup order. Please check your details.');
+        setFormError(session.error ?? 'We could not place the order. Please check your details.');
+        return;
+      }
+      if (session.mode === 'pay_at_pickup' || session.paymentMethod === 'PAY_AT_PICKUP') {
+        finish(session, 'PAY_AT_PICKUP');
+        return;
+      }
+      if (session.mode === 'sandbox') {
+        setTestPayment(session);
         return;
       }
 
-      persistRecent(data.orderNumber, data.trackingToken, data.amountPaise);
-      clearCart();
-      onOrderConfirmed(data.orderNumber, data.trackingToken);
+      const Razorpay = await loadRazorpay().catch(() => null);
+      if (!Razorpay || !session.keyId || !session.razorpayOrderId) {
+        setFormError('The payment page did not open. You have not been charged. Please check your connection and try again.');
+        return;
+      }
+      new Razorpay({
+        key: session.keyId,
+        amount: session.amountPaise,
+        currency: session.currency,
+        name: shop.name,
+        description: t(`Order ${session.orderNumber}`, session.orderNumber),
+        ...(lang === 'te' && { config: { display: { language: 'tel' } } }),
+        order_id: session.razorpayOrderId,
+        prefill: { name: customerName, email: customerEmail, contact: customerPhone },
+        theme: { color: '#D44A74' },
+        // One attempt per order. The server does not confirm a payment that follows a failed one on the
+        // same order, so trying again must start a new order from this page.
+        retry: { enabled: false },
+        modal: { ondismiss: () => setFormError(NOT_PAID) },
+        handler: (result: RazorpayResult) => {
+          // The money has moved: show the order whatever happens to this quick check. Razorpay also tells the server itself.
+          void postJson('/api/checkout/verify', result)
+            .catch(() => undefined)
+            .then(() => finish(session, 'ONLINE'));
+        },
+      }).open();
     } catch {
-      setFormError('Network error while confirming your order. Please try again.');
+      setFormError('We could not reach the bakery. Please check your connection and try again.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  return (
-    <section className="mx-auto max-w-6xl px-3.5 py-5 pb-12 sm:px-6 sm:py-10 lg:px-8">
-      <button
-        type="button"
-        onClick={onBackToMenu}
-        className="inline-flex min-h-[44px] items-center gap-2 text-xs font-bold text-[#663E4B] transition-colors hover:text-[#3B1522] cursor-pointer"
-      >
-        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-        <span>Back to Menu</span>
-      </button>
+  const buttonText = !storeConfig.isOpen
+    ? t('Ordering is paused', 'ఆర్డర్లు ఆపాం')
+    : submitting
+      ? t('Placing your order', 'ఆర్డర్ పెడుతున్నాం')
+      : payMethod === 'PAY_AT_PICKUP'
+        ? t(`Place order, pay ${total} at pickup`, `ఆర్డర్ పెట్టండి, పికప్ అప్పుడు ${total}`)
+        : t(`Pay ${total}`, `${total} పే చేయండి`);
 
-      <div className="mt-2 grid grid-cols-1 gap-6 sm:mt-5 sm:gap-10 lg:grid-cols-12">
-        {/* Left: Hassle-Free Shop Pickup Checkout Form */}
-        <form
-          onSubmit={handleSubmitOrder}
-          noValidate
-          className="order-2 space-y-6 sm:space-y-8 lg:order-1 lg:col-span-7"
-        >
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#B43662]">
-              Shop Counter Pickup · No Account Needed
-            </p>
-            <h1 className="mt-1 font-serif-editorial text-2xl font-semibold text-[#3B1522] sm:text-4xl">
-              Quick Pickup Checkout
-            </h1>
-            <p className="mt-1.5 text-sm text-[#663E4B]">
-              Just share your name, mobile number, and pickup time. Pay cash or UPI when you collect at our shop counter.
-            </p>
-          </div>
+  /** A day on its button. The English label stays the key, so both languages group the slots the same way. */
+  const dayText = (day: string) => {
+    const slot = slots.find((s) => s.dayLabel === day);
+    if (lang === 'en' || !slot) return day;
+    if (day === 'Today') return 'ఈరోజు';
+    if (day === 'Tomorrow') return 'రేపు';
+    return new Date(slot.iso).toLocaleDateString('te-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  };
+  /** "10 AM to 12 PM", or "ఉదయం 10 నుంచి 12". */
+  const hoursText = ({ iso, windowLabel }: DeliverySlotOption) =>
+    t(
+      windowLabel.replace(/:00/g, '').replace(' – ', ' to '),
+      `${clockHour(new Date(iso).getHours(), lang)} నుంచి ${parseInt(windowLabel.split(' – ')[1], 10)}`
+    );
 
-          {/* 01. Name & Mobile (Email optional) */}
-          <div className="border-t border-[#3B1522]/10 pt-5 sm:pt-6">
-            <h2 className="font-serif-editorial text-lg font-semibold text-[#3B1522] sm:text-xl">
-              01. Your Details
-            </h2>
-            <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:mt-4 sm:grid-cols-2 sm:gap-4">
-              <div>
-                <label htmlFor="checkout-name" className="block text-xs font-bold text-[#3B1522]">
-                  Full Name <span className="text-[#B43662]">*</span>
-                </label>
-                <input
-                  id="checkout-name"
-                  type="text"
-                  autoComplete="name"
-                  required
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Enter your name"
-                  className="mt-1.5 h-12 w-full rounded-xl border border-[#3B1522]/20 bg-white px-3.5 text-base text-[#3B1522] placeholder:text-[#663E4B]/55 focus:border-[#B43662] focus:outline-none sm:h-11 sm:text-sm"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="checkout-phone" className="block text-xs font-bold text-[#3B1522]">
-                  Mobile Number <span className="text-[#B43662]">*</span>
-                </label>
-                <input
-                  id="checkout-phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  required
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="98450 12345"
-                  className="mt-1.5 h-12 w-full rounded-xl border border-[#3B1522]/20 bg-white px-3.5 text-base text-[#3B1522] placeholder:text-[#663E4B]/55 tabular-nums focus:border-[#B43662] focus:outline-none sm:h-11 sm:text-sm"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label htmlFor="checkout-email" className="block text-xs font-semibold text-[#663E4B]">
-                  Email Address <span className="font-normal">(optional)</span>
-                </label>
-                <input
-                  id="checkout-email"
-                  type="email"
-                  autoComplete="email"
-                  value={customerEmail}
-                  onChange={(e) => setCustomerEmail(e.target.value)}
-                  placeholder="Optional — leave blank if you prefer"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-[#3B1522]/15 bg-white px-3.5 text-base text-[#3B1522] placeholder:text-[#663E4B]/50 focus:border-[#B43662] focus:outline-none sm:text-sm"
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 02. Pickup Time Slot (Every day till 9:45 PM) */}
-          <div className="border-t border-[#3B1522]/10 pt-5 sm:pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-serif-editorial text-lg font-semibold text-[#3B1522] sm:text-xl">
-                02. Choose Pickup Time
-              </h2>
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#663E4B]">
-                <Clock className="h-3.5 w-3.5 text-[#B43662]" aria-hidden="true" />
-                {maxLeadTimeHours >= 24
-                  ? '24h notice for custom cakes'
-                  : `Pickup till ${LAST_PICKUP_SLOT_END_LABEL} daily`}
-              </span>
-            </div>
-
-            {/* Day Selector Tabs */}
-            <div
-              role="tablist"
-              aria-label="Pickup day"
-              className="mt-3.5 flex gap-2 overflow-x-auto pb-1 no-scrollbar"
-            >
-              {dayTabs.map((day) => {
-                const active = selectedDay === day;
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setSelectedDay(day);
-                      const firstForDay = availableSlots.find((s) => s.dayLabel === day);
-                      if (firstForDay) setSelectedSlot(firstForDay.iso);
-                    }}
-                    className={`h-10 shrink-0 rounded-full px-4 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-[#4A1C2A] text-white'
-                        : 'bg-white text-[#663E4B] ring-1 ring-[#3B1522]/15 hover:text-[#3B1522]'
-                    }`}
-                  >
-                    {day}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Big thumb-friendly Time Slot Grid */}
-            <div className="mt-3 grid grid-cols-2 gap-2.5">
-              {visibleSlots.map((slot, idx) => {
-                const isSelected = selectedSlot === slot.iso;
-                const isOrphanLast =
-                  visibleSlots.length % 2 === 1 && idx === visibleSlots.length - 1;
-                return (
-                  <button
-                    key={slot.iso}
-                    type="button"
-                    onClick={() => setSelectedSlot(slot.iso)}
-                    aria-pressed={isSelected}
-                    className={`min-h-[54px] rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer sm:px-4 ${
-                      isOrphanLast ? 'col-span-2' : ''
-                    } ${
-                      isSelected
-                        ? 'border-[#B43662] bg-[#FFF1F5] ring-1 ring-[#B43662]/30'
-                        : 'border-[#3B1522]/15 bg-white hover:border-[#3B1522]/35'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-[#3B1522] tabular-nums sm:text-[13px]">
-                      {slot.windowLabel}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-[#663E4B]">{slot.dayLabel}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 03. Pay at Shop Counter + Delivery Help */}
-          <div className="border-t border-[#3B1522]/10 pt-5 sm:pt-6">
-            <h2 className="font-serif-editorial text-lg font-semibold text-[#3B1522] sm:text-xl">
-              03. Pickup &amp; Payment
-            </h2>
-            <div className="mt-3.5 rounded-2xl border border-[#4F614C]/30 bg-[#F4FBF6] p-4">
-              <div className="flex items-start gap-3">
-                <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#1F7A3E] text-white">
-                  <Store className="h-4 w-4" aria-hidden="true" />
-                </span>
-                <div>
-                  <p className="text-sm font-bold text-[#1D3E28]">
-                    Pay at Shop Counter (Cash or UPI)
-                  </p>
-                  <p className="mt-1 flex items-start gap-1.5 text-xs leading-relaxed text-[#33543E]">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {SHOP_INFO.name}, {SHOP_INFO.fullAddress}
-                    </span>
-                  </p>
-                  <p className="mt-1 text-xs text-[#33543E]">
-                    No online payment needed right now — just show your order number at the counter.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-3 flex flex-col gap-2.5 rounded-2xl border border-[#3B1522]/12 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs leading-snug text-[#663E4B]">
-                <strong className="font-bold text-[#3B1522]">Need home delivery?</strong> Contact our shop directly to arrange delivery in Chirala.
+  const summary = (
+    <>
+      <ul className="lines compact">
+        {items.map((item) => (
+          <li key={item.key}>
+            <div>
+              <h3>
+                {item.quantity} × {displayName(item.productName, lang)}
+              </h3>
+              <p className="quiet">
+                {sizeLabel(item.variantLabel, lang)}
+                {item.isEggless ? t(', eggless', ', ఎగ్‌లెస్') : ''}
               </p>
-              <div className="flex shrink-0 gap-2">
-                <a
-                  href={buildWhatsAppUrl(whatsappDeliveryText)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#1F7A3E] px-3.5 text-xs font-bold text-white hover:bg-[#176130]"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                  WhatsApp
-                </a>
-                <a
-                  href={`tel:+91${SHOP_INFO.phoneRaw}`}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[#3B1522]/20 bg-white px-3.5 text-xs font-bold text-[#3B1522] hover:border-[#4A1C2A]"
-                >
-                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                  Call
-                </a>
-              </div>
+              {item.customMessage && <p className="line-words">{t('Written on top:', 'పైన రాసేది:')} “{item.customMessage}”</p>}
             </div>
+            <strong className="nums">{formatINR(item.unitPricePaise * item.quantity)}</strong>
+          </li>
+        ))}
+      </ul>
+      <dl className="sums">
+        <div>
+          <dt>{t('Bakes', 'ఐటమ్స్')}</dt>
+          <dd className="nums">{formatINR(pricing.subtotalPaise)}</dd>
+        </div>
+        {pricing.discountPaise > 0 && (
+          <div>
+            <dt>{pricing.appliedPromo}</dt>
+            <dd className="nums">−{formatINR(pricing.discountPaise)}</dd>
           </div>
+        )}
+        <div>
+          <dt>{pickup ? t('Pickup', 'పికప్') : t('Delivery', 'డెలివరీ')}</dt>
+          <dd className="nums">{pricing.deliveryFeePaise === 0 ? t('Free', 'ఉచితం') : formatINR(pricing.deliveryFeePaise)}</dd>
+        </div>
+        <div className="sums-total">
+          <dt>{t('To pay', 'మొత్తం')}</dt>
+          <dd className="nums">{total}</dd>
+        </div>
+      </dl>
+    </>
+  );
 
-          {!storeConfig.isOpen && (
-            <div
-              role="alert"
-              className="rounded-xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm font-medium text-[#A63A24]"
-            >
-              {storeConfig.closedMessage}
+  return (
+    <div className="page wrap checkout">
+      <button type="button" className="link" onClick={onBackToMenu}>
+        <ArrowLeft size={18} aria-hidden="true" />
+        {t('Back to the menu', 'మెనూకి వెళ్లండి')}
+      </button>
+      <h1 className="page-title">{t('Nearly yours', 'ఇంకొక్క అడుగే')}</h1>
+
+      <form onSubmit={handleSubmit} {...formWords(lang)}>
+        <section aria-labelledby="co-how">
+          <h2 id="co-how">{t('Delivery or pickup?', 'డెలివరీనా, పికప్పా?')}</h2>
+          <div className="choice" role="group" aria-labelledby="co-how">
+            <button type="button" aria-pressed={!pickup} onClick={() => setFulfillmentType('DELIVERY')}>
+              {t('Bring it to me', 'ఇంటికి పంపండి')}
+            </button>
+            <button type="button" aria-pressed={pickup} onClick={() => setFulfillmentType('PICKUP')}>
+              {t('I’ll pick it up', 'నేనే వచ్చి తీసుకుంటా')}
+            </button>
+          </div>
+          {pickup ? (
+            <p>
+              {t(
+                `Collect it from ${shop.name}, ${shop.fullAddress}. Pickup is free.`,
+                `${shop.name}, ${shop.fullAddress}. ఇక్కడికి వచ్చి తీసుకోండి, పికప్ ఉచితం.`
+              )}
+            </p>
+          ) : (
+            <div className="fields">
+              <div className="field wide">
+                <label htmlFor="checkout-address">{t('Door number, street and colony', 'డోర్ నంబర్, వీధి, కాలనీ')}</label>
+                <input
+                  id="checkout-address"
+                  autoComplete="street-address"
+                  required
+                  maxLength={MAX.address}
+                  value={addressLine1}
+                  onChange={(event) => setAddressLine1(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="checkout-pin">{t('PIN code', 'పిన్ కోడ్')}</label>
+                <input
+                  id="checkout-pin"
+                  className="nums"
+                  inputMode="numeric"
+                  autoComplete="postal-code"
+                  required
+                  maxLength={6}
+                  placeholder={SHOP_INFO.pinCode}
+                  aria-describedby="checkout-pin-note"
+                  value={pinCode}
+                  onChange={(event) => setPinCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="checkout-landmark">{t('Landmark, if it helps', 'ల్యాండ్‌మార్క్, ఉంటే')}</label>
+                <input id="checkout-landmark" maxLength={MAX.landmark} value={landmark} onChange={(event) => setLandmark(event.target.value)} />
+              </div>
+              <p id="checkout-pin-note" role="status" className={pinStatus && !pinStatus.serviceable ? 'note-bad wide' : 'wide quiet'}>
+                {pinStatus ? (pinStatus.serviceable ? t(`Yes, we deliver to ${pinStatus.area}.`, `ఈ ఏరియాకి డెలివరీ ఉంది: ${AREAS[pinCode]}.`) : say(pinStatus.message, lang)) : ''}
+              </p>
             </div>
           )}
+        </section>
 
-          {formError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-[#A63A24]/30 bg-[#A63A24]/8 px-4 py-3 text-sm font-medium text-[#A63A24]"
-            >
-              {formError}
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting || !storeConfig.isOpen}
-            className="h-14 w-full rounded-full bg-[#4A1C2A] text-sm font-bold tracking-wide text-white shadow-[0_12px_28px_rgba(74,28,42,0.28)] transition-colors hover:bg-[#3B1522] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer sm:text-base"
-          >
-            {submitting
-              ? 'Confirming pickup order...'
-              : !storeConfig.isOpen
-                ? 'Orders temporarily paused'
-                : `Confirm Pickup Order · Pay ${formatINR(pricing.totalPaise)} at Shop`}
-          </button>
-        </form>
-
-        {/* Right (Top on mobile): Order Summary & Offer Code */}
-        <aside className="order-1 lg:order-2 lg:col-span-5">
-          <div className="rounded-2xl border border-[#3B1522]/10 bg-[#FFF1F5]/75 p-4 sm:p-6 lg:sticky lg:top-24">
-            <h2 className="font-serif-editorial text-lg font-semibold text-[#3B1522] sm:text-xl">
-              Order Summary
-            </h2>
-
-            <ul className="mt-3 divide-y divide-[#3B1522]/10 sm:mt-4">
-              {items.map((item) => (
-                <li key={item.key} className="flex justify-between gap-3 py-2.5 text-sm sm:py-3">
-                  <div className="min-w-0">
-                    <p className="font-medium text-[#3B1522]">
-                      {item.quantity} × {item.productName}
-                    </p>
-                    <p className="text-xs text-[#663E4B]">
-                      {item.variantLabel} · {item.isEggless ? 'Eggless' : 'Classic'}
-                    </p>
-                    {item.customMessage && (
-                      <p className="mt-0.5 text-xs italic text-[#B43662]">
-                        “{item.customMessage}”
-                      </p>
-                    )}
-                  </div>
-                  <span className="shrink-0 font-semibold text-[#3B1522] tabular-nums">
-                    {formatINR(item.unitPricePaise * item.quantity)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setPromoCode(promoDraft.trim().toUpperCase());
-              }}
-              className="mt-3 flex gap-2 border-t border-[#3B1522]/10 pt-3"
-            >
-              <input
-                type="text"
-                aria-label="Offer or promo code"
-                value={promoDraft}
-                onChange={(e) => setPromoDraft(e.target.value.toUpperCase())}
-                placeholder={
-                  activePromoCodes.length > 0
-                    ? `Offer code (e.g. ${activePromoCodes[0]})`
-                    : 'Offer code'
-                }
-                className="h-10 flex-1 rounded-full bg-white px-3.5 text-base font-semibold uppercase text-[#3B1522] ring-1 ring-[#3B1522]/12 placeholder:normal-case placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-[#B43662] sm:h-9 sm:text-xs"
-              />
+        <section aria-labelledby="co-when">
+          <h2 id="co-when">{t('When do you want it?', 'ఎప్పుడు కావాలి?')}</h2>
+          <div className="chips days" role="group" aria-label={t('Day', 'రోజు')} ref={dayRow}>
+            {days.map((day) => (
               <button
-                type="submit"
-                className="h-10 rounded-full bg-[#4A1C2A] px-4 text-xs font-bold text-white hover:bg-[#3B1522] cursor-pointer sm:h-9"
+                key={day}
+                type="button"
+                aria-pressed={day === selectedDay}
+                onClick={() => setSelectedSlot(slots.find((s) => s.dayLabel === day)?.iso ?? selectedSlot)}
               >
-                Apply
+                {dayText(day)}
               </button>
-            </form>
-            {pricing.promoError && (
-              <p className="mt-1.5 text-xs font-medium text-[#9B2C2C]">{pricing.promoError}</p>
-            )}
-
-            <dl className="mt-3 space-y-1.5 border-t border-[#3B1522]/10 pt-3 text-sm text-[#663E4B] sm:mt-4 sm:space-y-2 sm:pt-4">
-              <div className="flex justify-between">
-                <dt>Subtotal</dt>
-                <dd className="text-[#3B1522] tabular-nums">
-                  {formatINR(pricing.subtotalPaise, { showDecimals: true })}
-                </dd>
-              </div>
-              {pricing.discountPaise > 0 && (
-                <div className="flex justify-between text-[#1F7A3E]">
-                  <dt className="flex items-center gap-1.5">
-                    <span>
-                      Discount ({pricing.appliedPromo})
-                      {pricing.eligibleSubtotalPaise < pricing.subtotalPaise && (
-                        <span className="ml-1 text-[11px] text-[#663E4B]">
-                          on {formatINR(pricing.eligibleSubtotalPaise)} eligible
-                        </span>
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPromoCode('');
-                        setPromoDraft('');
-                      }}
-                      className="text-[11px] text-[#663E4B] underline cursor-pointer"
-                    >
-                      Remove
-                    </button>
-                  </dt>
-                  <dd className="font-semibold tabular-nums">
-                    -{formatINR(pricing.discountPaise, { showDecimals: true })}
-                  </dd>
-                </div>
-              )}
-              <div className="flex justify-between">
-                <dt>Shop Counter Pickup</dt>
-                <dd className="font-semibold text-[#1F7A3E]">Free</dd>
-              </div>
-              {selectedSlotObj && (
-                <div className="flex justify-between gap-2 text-xs">
-                  <dt>Pickup Slot</dt>
-                  <dd className="text-right font-semibold text-[#3B1522] tabular-nums">
-                    {selectedSlotObj.fullLabel}
-                  </dd>
-                </div>
-              )}
-              <div className="flex justify-between border-t border-[#3B1522]/10 pt-2.5 text-base font-bold text-[#3B1522] sm:pt-3">
-                <dt>Pay at Shop</dt>
-                <dd className="tabular-nums">
-                  {formatINR(pricing.totalPaise, { showDecimals: true })}
-                </dd>
-              </div>
-            </dl>
-
-            <div className="mt-4 flex items-start gap-2.5 border-t border-[#3B1522]/10 pt-3.5 text-xs text-[#663E4B] sm:mt-5 sm:pt-4">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#1F7A3E]" aria-hidden="true" />
-              <span>
-                Pay cash or UPI at our counter when you pick up. Direct bakery rates verified on the shop server.
-              </span>
-            </div>
+            ))}
           </div>
-        </aside>
+          <div className="chips times" role="group" aria-label={t('Time', 'టైమ్')}>
+            {slots
+              .filter((s) => s.dayLabel === selectedDay)
+              .map((slot) => (
+                <button key={slot.iso} type="button" className="nums" aria-pressed={slot.iso === selectedSlot} onClick={() => setSelectedSlot(slot.iso)}>
+                  {hoursText(slot)}
+                </button>
+              ))}
+          </div>
+        </section>
+
+        <section aria-labelledby="co-who">
+          <h2 id="co-who">{t('Who is it from?', 'ఆర్డర్ ఎవరి పేరు మీద?')}</h2>
+          <div className="fields">
+            <div className="field wide">
+              <label htmlFor="checkout-name">{t('Your name', 'మీ పేరు')}</label>
+              <input id="checkout-name" autoComplete="name" required maxLength={MAX.name} value={customerName} onChange={(event) => setCustomerName(event.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="checkout-phone">{t('Mobile number', 'మొబైల్ నంబర్')}</label>
+              <input
+                id="checkout-phone"
+                className="nums"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                required
+                maxLength={MAX.phone}
+                value={customerPhone}
+                onChange={(event) => setCustomerPhone(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="checkout-email">{t('Email', 'ఈమెయిల్')}</label>
+              <input
+                id="checkout-email"
+                type="email"
+                autoComplete="email"
+                required
+                maxLength={MAX.email}
+                value={customerEmail}
+                onChange={(event) => setCustomerEmail(event.target.value)}
+              />
+            </div>
+            <p className="quiet wide">{t('No account needed. You can look up the order later with either of these.', 'అకౌంట్ అక్కర్లేదు. తర్వాత ఈ నంబర్‌తో గానీ ఈమెయిల్‌తో గానీ ఆర్డర్ చూసుకోవచ్చు.')}</p>
+          </div>
+        </section>
+
+        <section aria-labelledby="co-pay">
+          <h2 id="co-pay">{t('How will you pay?', 'ఎలా పే చేస్తారు?')}</h2>
+          <div className="pays" role="group" aria-labelledby="co-pay">
+            <button type="button" aria-pressed={payMethod === 'ONLINE'} onClick={() => setPayAtPickup(false)}>
+              <strong>{t('Pay online now', 'ఇప్పుడే ఆన్‌లైన్‌లో')}</strong>
+              <span>{t('UPI, card or netbanking through Razorpay', 'యూపీఐ, కార్డ్, నెట్ బ్యాంకింగ్, రేజర్‌పే ద్వారా')}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={payMethod === 'PAY_AT_PICKUP'}
+              onClick={() => {
+                setFulfillmentType('PICKUP');
+                setPayAtPickup(true);
+              }}
+            >
+              <strong>{t('Pay at pickup', 'పికప్ అప్పుడు ఇస్తా')}</strong>
+              <span>{pickup ? t('Cash or UPI at the counter', 'కౌంటర్‌లో క్యాష్ లేదా యూపీఐ') : t('Changes this order to pickup', 'ఈ ఆర్డర్ పికప్‌కి మారుతుంది')}</span>
+            </button>
+          </div>
+        </section>
+
+        <div className="checkout-go">
+          {(formError || !storeConfig.isOpen) && (
+            <p role="alert" className="alert">
+              {say(formError ?? storeConfig.closedMessage, lang, storeConfig.isOpen ? undefined : PAUSED)}
+            </p>
+          )}
+          <button type="submit" className="buy" disabled={submitting || !storeConfig.isOpen}>
+            {buttonText}
+          </button>
+        </div>
+      </form>
+
+      <aside aria-label={t('Your order', 'మీ ఆర్డర్')}>
+        <details open={summaryOpen} onToggle={(event) => setSummaryOpen(event.currentTarget.open)}>
+          <summary>
+            <h2>{t('Your order', 'మీ ఆర్డర్')}</h2>
+            <span className="nums">
+              {itemCount} {itemCount === 1 ? t('item', 'ఐటమ్') : t('items', 'ఐటమ్స్')}, {total}
+            </span>
+          </summary>
+          {summary}
+        </details>
+      </aside>
+
+      <TestPayment
+        session={testPayment}
+        lang={lang}
+        onClose={() => {
+          setTestPayment(null);
+          setFormError(NOT_PAID);
+        }}
+        onPaid={(session) => finish(session, 'ONLINE')}
+      />
+    </div>
+  );
+}
+
+/** Stands in for Razorpay while no live keys are set. A live order never reaches this. */
+function TestPayment({
+  session,
+  lang,
+  onClose,
+  onPaid,
+}: {
+  session: CreatedOrderSession | null;
+  lang: Lang;
+  onClose: () => void;
+  onPaid: (session: CreatedOrderSession) => void;
+}) {
+  const t = (en: string, te: string) => (lang === 'te' ? te : en);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const sheet = useSheet(session !== null, () => !busy && onClose());
+
+  const settle = async (outcome: 'paid' | 'failed') => {
+    if (!session) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const resp = await postJson('/api/checkout/sandbox-complete', { razorpayOrderId: session.razorpayOrderId, outcome });
+      const data = (await resp.json()) as Partial<RazorpayResult> & { error?: string };
+      if (!resp.ok) {
+        setError(data.error ?? 'The payment did not go through. Please try again.');
+        return;
+      }
+      if (outcome === 'failed') {
+        onClose();
+        return;
+      }
+      await postJson('/api/checkout/verify', {
+        razorpay_order_id: data.razorpay_order_id,
+        razorpay_payment_id: data.razorpay_payment_id,
+        razorpay_signature: data.razorpay_signature,
+      });
+      onPaid(session);
+    } catch {
+      setError('We could not reach the payment service. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <dialog {...sheet} className="sheet small" aria-labelledby="test-pay-title">
+      <button type="button" className="sheet-close" aria-label={t('Close', 'మూసేయండి')} disabled={busy} onClick={onClose}>
+        <X size={22} aria-hidden="true" />
+      </button>
+      <h2 id="test-pay-title" className="sheet-title">
+        {t('Test payment', 'టెస్ట్ పేమెంట్')}
+      </h2>
+      <div className="sheet-scroll">
+        <p>
+          {t('Order', 'ఆర్డర్')} <span className="nums">{session?.orderNumber}</span>. {t('No live payment keys are set, so no money moves.', 'ఇది టెస్ట్ మాత్రమే, డబ్బులు కట్ అవ్వవు.')}
+        </p>
+        {error && (
+          <p role="alert" className="alert">
+            {say(error, lang)}
+          </p>
+        )}
       </div>
-    </section>
+      <div className="sheet-foot stack">
+        <button type="button" className="buy" disabled={busy} onClick={() => void settle('paid')}>
+          {busy ? t('Confirming', 'కన్ఫర్మ్ చేస్తున్నాం') : t(`Pay ${formatINR(session?.amountPaise ?? 0)}`, `${formatINR(session?.amountPaise ?? 0)} పే చేయండి`)}
+        </button>
+        <button type="button" className="soft" disabled={busy} onClick={() => void settle('failed')}>
+          {t('Try a declined payment', 'ఫెయిల్ అయిన పేమెంట్ చూడండి')}
+        </button>
+      </div>
+    </dialog>
   );
 }

@@ -1,0 +1,108 @@
+/* The kitchen console at /adminmama. Loaded only there, and unchanged by the shop redesign. */
+@import "tailwindcss" source(none);
+@source "./components/AdminConsole.tsx";
+@source "./components/KitchenAdminView.tsx";
+@source "./components/AdminExtraTabs.tsx";
+@source "./components/KotReceiptModal.tsx";
+
+@theme static {
+  --color-alabaster: #FAF7F2;
+  --color-alabaster-deep: #F3EDE3;
+  --color-espresso: #2C1E1A;
+  --color-espresso-muted: #6A5850;
+  --color-terracotta: #B85D3B;
+  --color-terracotta-dark: #9B4B2E;
+  --color-sage: #6E7F6B;
+  --color-sage-deep: #4F614C;
+  --color-hairline: rgba(44, 30, 26, 0.11);
+
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --print-paper: white;
+  --print-ink: black;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--color-alabaster);
+    color: var(--color-espresso);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  h1, h2, h3, .font-serif-editorial {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-fade-up {
+  animation: fadeUp 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.sheet-scroll {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  .kot-print-area,
+  .kot-print-area * {
+    visibility: visible;
+  }
+  .kot-print-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 80mm;
+    max-width: 100%;
+    padding: 4mm;
+    background: var(--print-paper) !important;
+    color: var(--print-ink) !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}

@@ -1,0 +1,160 @@
+/* The hero: one open scene, and a door to each of the other occasions. */
+
+.credits { color: var(--color-muted); font-size: .9375rem; line-height: 1.45; }
+.credits summary { width: fit-content; min-height: 44px; padding-block: 10px; font-weight: 650; cursor: pointer; }
+.credits a { text-decoration: underline; text-underline-offset: .2em; }
+.shop .credits a { display: inline; font-weight: 500; }
+
+/* The birthday greeting and the piped names use "Icing" (tokens.css). These two letter the festival scenes. */
+@font-face { font-family: "Great Vibes"; src: url("/fonts/great-vibes.woff2") format("woff2"); font-display: block; }
+@font-face { font-family: "Sacramento"; src: url("/fonts/sacramento.woff2") format("woff2"); font-display: block; }
+
+/* Scenes and doors ---------------------------------------------------------------- */
+.slider { --head: calc(var(--bar) + var(--bar-top)); --stage: clamp(600px, 100svh - 72px, 920px); --door: clamp(84px, 7.8vw, 116px); position: relative; isolation: isolate; margin-top: calc(-1 * var(--head)); }
+.slider .hero { margin-top: 0; }
+@media (min-width: 64rem) {
+  .shop .slider[data-many] .hero h1 { font-size: min(5.6cqw, 11.6svh, 6.25rem); }
+  .slider[data-many] .cake { width: min(41cqw, 100svh - 72px - var(--head) - 60px, 700px); }
+}
+.scene { position: relative; }
+.shop .scene:focus-visible { outline: 0; }
+.scene-in { container-type: inline-size; }
+.shop .door { position: absolute; inset: 0 auto 0 0; z-index: 1; display: grid; overflow: clip; background: var(--color-ink); color: var(--color-cream); }
+.door > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
+/* The night the skyshots go up in, behind the door and in the scene. */
+.door > canvas, .ic[data-occasion="new-year"] .ic-ground { width: 100%; height: 100%; background: radial-gradient(130% 60% at 74% 104%, #43182b, transparent 72%), linear-gradient(#04040d, #0b0919 52%, #1d0d1c); }
+.door > canvas { animation: arise 500ms var(--ease-soft); }
+@keyframes arise { from { opacity: 0; } }
+.shop .door img { width: 100%; height: 100%; max-width: none; object-fit: cover; transition: transform 700ms var(--ease-soft); }
+.door > span { z-index: 1; display: grid; font-weight: 700; line-height: 1.2; text-align: center; }
+.door small { font-weight: 600; }
+.door > span { background: linear-gradient(to top, rgb(30 5 14 / .88), rgb(30 5 14 / .5) 58%, transparent); }
+.scene:last-child > .door > span { background: linear-gradient(to top, var(--color-whip), color-mix(in srgb, var(--color-whip) 74%, transparent) 58%, transparent); color: var(--color-ink); }
+.shop .door:focus-visible { outline: 3px solid var(--color-cream); outline-offset: -8px; }
+.scene:not([data-shut]) > .door { visibility: hidden; opacity: 0; }
+
+@media (min-width: 64rem) {
+  .slider[data-many] { container-type: inline-size; height: var(--stage); overflow: clip; }
+  /* It answers a press at once and slows down into place. Every scene is already drawn, on a layer of its own, so nothing but the slide is left to do. */
+  .slider[data-many] .scene { --lap: 36px; position: absolute; inset: 0 auto 0 0; width: calc(100cqw - (var(--n) - 1) * var(--door) + var(--lap)); background: var(--color-petal); transform: translateX(calc(var(--i) * var(--door))); transition: transform 560ms var(--ease-drawer); will-change: transform; }
+  .slider .scene + .scene { border-radius: 34px 0 0 34px; overflow: clip; box-shadow: -14px 0 44px -10px rgb(30 4 14 / .5); }
+  .slider[data-many] .scene:last-child { --lap: 0px; }
+  html:not([data-late]) .scene[data-shut="right"] { transform: translateX(calc(100cqw - (var(--n) - var(--i)) * var(--door))); }
+  /* A door reaches under the round corner of the scene next to it. */
+  .shop .door { width: calc(var(--door) + 36px); transition: opacity 260ms var(--ease-soft), visibility 0s 260ms; }
+  .shop .scene[data-shut] > .door { transition-delay: 0s; }
+  .door > span { align-self: end; padding: 84px 40px 26px 4px; font-size: clamp(.875rem, 1.3cqw, 1rem); }
+  @media (hover: hover) and (pointer: fine) {
+    .shop .door:hover img { transform: scale(1.06); }
+  }
+}
+@media (max-width: 63.99rem) {
+  .slider[data-many] { display: flex; flex-wrap: wrap; gap: 8px; padding-inline: 10px; overflow-x: clip; }
+  .slider[data-many] .scene { order: -1; flex: 0 0 calc(100% + 20px); margin-inline: -10px; min-width: 0; }
+  html:not([data-late]) .slider .scene[data-shut] { order: 0; flex: 1 1 8.75rem; height: max(88px, 5.5rem); margin: 0; border-radius: 24px; overflow: clip; }
+  /* Laid out at its real size behind its door, out of sight, so that it is ready to come up. */
+  html:not([data-late]) .scene[data-shut] > .scene-in { position: absolute; inset: 0 auto auto 0; width: 100vw; visibility: hidden; }
+  .shop .door { right: 0; }
+  .door > span { display: block; align-self: end; padding: 26px 8px 9px; }
+  .door small { margin-left: .5em; }
+  /* The scene you asked for comes up from its door. */
+  .slider[data-moved] .scene:not([data-shut]) > .scene-in { animation: arrive 320ms var(--ease-drawer); transform-origin: 50% 0; }
+}
+/* Never see-through: the light page behind would flash between two dark scenes. */
+@keyframes arrive { from { transform: scale(1.04); } }
+
+/* This build is older than its first festival: only the birthday hero, as if it were alone, until the script has set the clock. */
+[data-late] .slider .scene:not(:last-child), [data-late] .slider .door { display: none; }
+[data-late] .slider .scene:last-child { width: 100%; transform: none; border-radius: 0; }
+
+/* A festival scene ------------------------------------------------------------------ */
+.ic { --hand: "Great Vibes", "Icing", cursive; position: relative; isolation: isolate; overflow: clip; display: grid; padding-bottom: 10px; background: var(--ground); color: var(--color-cream); }
+.ic[data-occasion="christmas"] { --ground: #38261b; }
+.ic[data-occasion="new-year"] { --ground: #0b0919; --hand: "Sacramento", "Icing", cursive; }
+.ic[data-occasion="sankranti"] { --ground: #7c5e42; }
+.ic-ground { position: absolute; inset: 0; z-index: -2; }
+.shop .ic-ground img { width: 100%; max-width: none; height: 100%; object-fit: cover; }
+.ic-air, .ic-live { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; pointer-events: none; }
+/* Snow and skyshots pass behind the words, so they stay easy to read. */
+.ic-live { z-index: -1; }
+/* The New Year's sky is solid, so it goes behind the cake's picture. */
+.ic[data-occasion="new-year"] .ic-live { z-index: -2; }
+
+.ic-words { display: grid; align-content: start; justify-items: start; padding: calc(var(--head) + 16px) var(--gutter) 0; }
+.shop .ic-greeting { --px: min((100cqw - 2 * var(--gutter)) / var(--wide), 20svh / var(--tall)); position: relative; max-width: none; color: inherit; font: 400 var(--px) / 1.04 var(--hand); letter-spacing: 0; white-space: nowrap; }
+.ic-greeting > span { display: block; width: max-content; font-size: calc(var(--share) * 1em); }
+.ic-letters { position: absolute; inset: -48px; width: calc(100% + 96px); height: calc(100% + 96px); pointer-events: none; }
+/* The lettering is drawn over the text (heroArt.ts). The text waits for it, and shows itself if it never comes. */
+.ic[data-written] .ic-greeting { color: transparent; }
+@media (scripting: enabled) { .ic:not([data-written]) .ic-greeting > span { animation: late 1ms 3s both; } }
+@keyframes late { from { color: transparent; } }
+
+.ic-field { display: flex; align-items: center; width: 100%; height: 60px; margin-top: 6px; }
+.shop .ic-name { width: min(100%, 320px); height: 54px; padding: 0 26px; border: 0; border-radius: var(--radius-pill); background: var(--color-cream); color: var(--color-ink); font: 650 1.125rem / 1 var(--font-round); caret-color: var(--color-strawberry); appearance: none; }
+.shop .ic-name::placeholder { color: var(--color-ink); }
+.shop .ic-name:focus-visible { outline: 3px solid var(--color-petal); outline-offset: 3px; }
+/* What you type is lettered like the greeting, on a line of its own. */
+.shop .ic-name[data-filled] { width: 100%; height: 60px; padding: 0 4px; border-radius: 0; background: linear-gradient(currentColor, currentColor) 0 100% / 100% 2px no-repeat; color: var(--color-cream); font: 400 calc(3.25rem * var(--fit)) / 60px var(--hand); caret-color: currentColor; }
+.shop .ic-name[data-filled]:focus-visible { outline: 0; background-size: 100% 3px; }
+/* A filter, because a text shadow stops at the edge of an input. */
+.shop .ic[data-occasion="new-year"] .ic-name[data-filled] { color: #FFF4DA; filter: drop-shadow(0 0 2px rgb(255 196 104 / .95)) drop-shadow(0 0 9px rgb(255 140 46 / .9)); }
+.ic-note { margin-top: 8px; font-weight: 600; line-height: 1.35; text-wrap: balance; text-shadow: 0 1px 6px rgb(0 0 0 / .55); }
+
+.ic-pic { --pic: clamp(132px, 100svh - 566px, 380px); position: relative; z-index: -1; height: var(--pic); }
+.ic-pic picture { display: contents; }
+.shop .ic-pic img { position: absolute; max-width: none; width: auto; }
+/* The chosen cake stands behind the order bar. A tenth of its picture is below the edge of the bar (CUT_OUTS in counterImages.ts). */
+.shop .ic-pic .ic-cake { --cake: min(max(var(--pic) * 1.1, 164px), 80cqw); right: 0; bottom: 0; height: var(--cake); aspect-ratio: 5 / 4; translate: 0 10%; transform-origin: 50% 90%; filter: drop-shadow(0 14px 18px rgb(0 0 0 / .5)); }
+.shop .ic-pic .ic-cake[data-round] { right: 8%; bottom: calc(var(--bar-foot, 0px) + 12px); height: calc(var(--cake) * .8); aspect-ratio: 1; translate: none; border: 8px solid var(--color-cream); border-radius: 50%; object-fit: cover; }
+/* Night, until the candles are lit (liveScene.ts) or where they cannot be. */
+.shop .ic[data-occasion="new-year"] .ic-cake { filter: brightness(.66) sepia(.32) saturate(1.3) drop-shadow(0 14px 18px rgb(0 0 0 / .5)); }
+.ic[data-lit]:has(> .ic-live:not([hidden])) .ic-cake { opacity: 0; }
+/* The Christmas table opens with a cake of its own, and clears it away for any other. */
+.ic[data-occasion="christmas"] .ic-pic:not([data-own]) > :not(.ic-cake), .ic[data-occasion="christmas"] .ic-pic:not([data-own]) picture img { visibility: hidden; }
+.ic[data-occasion="christmas"] .ic-pic > * { --h: max(108cqw, 40svh); }
+.shop .ic[data-occasion="christmas"] :is(.ic-pic picture img, .ic-piped) { position: absolute; right: 0; top: -34px; height: max(112cqw, 44svh); width: auto; max-width: none; }
+.ic-piped { aspect-ratio: 1708 / 2154; overflow: visible; }
+.ic-piped .icing { fill: #930C2B; stroke: #930C2B; }
+.shop .ic[data-occasion="sankranti"] .ic-pic picture img { left: 50%; top: -20px; width: 124cqw; translate: -50%; -webkit-mask: linear-gradient(to bottom, transparent, #000 14%); mask: linear-gradient(to bottom, transparent, #000 14%); }
+
+/* One white bar to order from, the shape of the header. */
+.ic-order { z-index: 2; display: grid; grid-template-columns: 5fr 7fr; gap: 8px; margin-inline: 10px; padding: 10px; border-radius: 34px; background: var(--color-cream); color: var(--color-ink); box-shadow: 0 18px 40px -18px rgb(0 0 0 / .6); }
+.ic-order > :is(.ic-pick, .ic-extra, .buy) { grid-column: 1 / -1; }
+.ic-order .choice { background: var(--color-whip); }
+.shop .ic-order .choice > button { padding-inline: 2px; font-size: clamp(.9375rem, 4.3vw, 1rem); }
+.ic-order .choice > button[aria-pressed="true"] { background: var(--color-petal); }
+.ic-pick { position: relative; display: flex; align-items: center; gap: 12px; height: 54px; padding-left: 4px; border-radius: var(--radius-pill); background: var(--color-whip); }
+.shop .ic-pick img { flex: none; width: 46px; height: 46px; border-radius: 50%; object-fit: cover; }
+.shop .ic-pick select { flex: 1; min-width: 0; height: 100%; padding: 0 40px 0 58px; margin-left: -58px; border: 0; border-radius: inherit; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='10' fill='none' stroke='%23780F3A' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 2 6 6 6-6'/%3E%3C/svg%3E") right 18px center no-repeat; font-size: 1.125rem; font-weight: 700; text-overflow: ellipsis; appearance: none; }
+.shop .ic-pick select:focus-visible { outline-offset: -1px; }
+.ic-extra { order: 1; display: flex; align-items: center; gap: 10px; min-height: 44px; padding-inline: 14px; font-weight: 650; line-height: 1.2; }
+.ic-extra input { flex: none; width: 22px; height: 22px; }
+.ic-extra b { margin-left: auto; }
+.shop .ic-order .buy { min-height: 56px; padding-inline: 16px; white-space: normal; }
+
+@media (min-width: 64rem) {
+  /* --s is the scale of the photo, --clear how much of it the words keep clear of. */
+  .ic { --s: min(var(--stage), 56cqw); --edge: max(40px, 5.2cqw); --room: calc(100cqw - var(--clear) * var(--s) - var(--edge) - 28px); display: block; height: var(--stage); padding: 0; }
+  .ic[data-occasion="christmas"] { --clear: .943; }
+  .ic[data-occasion="new-year"] { --clear: .9; }
+  .ic[data-occasion="sankranti"] { --clear: .96; }
+  .shop .ic-ground img { position: absolute; left: -16%; width: 124%; }
+  .ic:has(.ic-extra) { --foot: 138px; }
+  .ic-words { position: absolute; left: var(--edge); top: var(--head); bottom: var(--foot, 100px); width: var(--room); align-content: center; padding: 0; }
+  .shop .ic-greeting { --px: min(var(--room) / var(--wide), (var(--stage) - var(--head) - 286px) / (1.04 * var(--tall))); }
+  .ic-letters { inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px); }
+  .ic-field { height: 68px; margin-top: 12px; }
+  .shop .ic-name[data-filled] { height: 68px; font-size: calc(4rem * var(--fit)); line-height: 68px; }
+  .ic-note { font-size: 1.0625rem; }
+  .ic-pic { position: absolute; inset: 0; height: auto; }
+  .shop .ic-pic .ic-cake { --cake: min((var(--stage) - 184px) / .9, .8 * var(--s)); --bar-foot: 96px; right: var(--lap, 0px); bottom: var(--bar-foot); }
+  .shop .ic[data-occasion="christmas"] :is(.ic-pic picture img, .ic-piped) { right: max(0px, var(--lap, 0px) - 8px); top: 50%; height: calc(1.3 * var(--s)); translate: 0 -50%; }
+  .shop .ic[data-occasion="sankranti"] .ic-pic picture img { left: auto; right: -6%; top: 50%; width: auto; height: calc(1.12 * var(--s)); translate: 0 -50%; -webkit-mask: linear-gradient(to right, transparent, #000 12%); mask: linear-gradient(to right, transparent, #000 12%); }
+  .ic-order { position: absolute; inset: auto auto 20px 20px; width: min(100% - 40px - var(--lap, 0px), 1060px); display: flex; align-items: center; gap: 10px; margin: 0; border-radius: var(--radius-pill); }
+  .ic-pick { flex: 1 1 210px; min-width: 0; height: 56px; }
+  /* What goes well with the cake: a line of its own, on the photo. */
+  .ic-extra { position: absolute; left: calc(var(--edge) - 20px); bottom: calc(100% + 6px); padding: 0; color: var(--color-cream); text-shadow: 0 1px 6px rgb(0 0 0 / .55); }
+  .ic-extra b { margin-left: 2px; }
+  .shop .ic-order .choice > button { min-height: 48px; padding-inline: clamp(10px, 1.4cqw, 16px); }
+  .shop .ic-order .buy { flex: 1 0 204px; max-width: 280px; }
+}

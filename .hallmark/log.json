@@ -1,0 +1,26 @@
+[
+ {
+  "shape": "Marquee Hero",
+  "theme": "brand",
+  "axes": "light/serif/pink",
+  "hero": "Poster",
+  "nav": "masthead",
+  "footer": "colophon",
+  "imagery": "photo",
+  "photos": [],
+  "entry": "slice-lift on load, view-transition cut between views",
+  "fingerprint": "draw 938dea",
+  "sections": [
+   "hero + counter band",
+   "counter book menu + rate card",
+   "service strip",
+   "bakery stories + visit, delivery, promo, bulk",
+   "colophon"
+  ],
+  "signature": "The First Cut",
+  "waived": [],
+  "prompt": "Gurukrupa Bakery storefront redesign, The First Cut",
+  "date": "2026-12-22",
+  "mode": "build"
+ }
+]

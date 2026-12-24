@@ -1,0 +1,108 @@
+@font-face {
+  font-family: "Google Sans Flex";
+  src: url("/fonts/google-sans-flex-round.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+/* Same width and height as the real face, so nothing moves when it arrives. */
+@font-face {
+  font-family: "Round Fallback";
+  src: local("Arial"), local("Roboto"), local("Helvetica Neue");
+  size-adjust: 103.6%;
+  ascent-override: 93.2%;
+  descent-override: 27.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Telugu UI";
+  src: url("/fonts/telugu-ui.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+  unicode-range: U+0C00-0C7F, U+200C-200D, U+25CC;
+}
+/* The icing: Latin and Telugu, fetched only once someone is about to write on the cake. */
+@font-face {
+  font-family: "Icing";
+  src: url("/fonts/icing-borel.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+2013-201D;
+}
+@font-face {
+  font-family: "Icing";
+  src: url("/fonts/icing-telugu.woff2") format("woff2");
+  font-display: block;
+  unicode-range: U+0C00-0C7F, U+200C-200D, U+25CC;
+}
+
+:root {
+  /* Strawberry Whip, exactly as printed on the palette poster. */
+  --color-whip: #FDE9EE;
+  --color-petal: #F7B7C9;
+  --color-rose: #EB6B8F;
+  --color-strawberry: #D44A74;
+  /* The poster's own label ink, for words. White is its cream highlight. */
+  --color-ink: #780F3A;
+  --color-cream: #FFFFFF;
+  --color-muted: color-mix(in srgb, var(--color-ink) 80%, var(--color-whip));
+  --color-line: color-mix(in srgb, var(--color-petal) 72%, var(--color-whip));
+  --color-pressed: color-mix(in srgb, var(--color-strawberry) 88%, var(--color-ink));
+  --color-veil: color-mix(in srgb, var(--color-ink) 46%, transparent);
+  --color-shade: color-mix(in srgb, var(--color-ink) 22%, transparent);
+  --color-focus: var(--color-ink);
+  /* The green and brown food marks are set by Indian labelling rules, not by the palette. */
+  --color-veg: #1B7A3D;
+  --color-egg: #8A4B1D;
+
+  --font-round: "Google Sans Flex", "Telugu UI", "Round Fallback", system-ui, sans-serif;
+  --font-icing: "Icing", cursive;
+
+  --text-display: clamp(2.75rem, 1.55rem + 5.15vw, 6.75rem);
+  --text-section: clamp(1.875rem, 1.35rem + 2.2vw, 3.5rem);
+  --text-title: clamp(1.25rem, 1.12rem + .5vw, 1.5rem);
+  --text-lead: clamp(1.125rem, 1.05rem + .32vw, 1.375rem);
+  --text-md: 1rem;
+  --text-sm: .875rem;
+  --text-buy: 1.1875rem;
+
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-ml: 20px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 72px;
+  --section-gap-s: clamp(56px, 8.4vw, 120px);
+  --section-gap: clamp(64px, 10vw, 144px);
+
+  --radius-tile: clamp(20px, 2vw, 28px);
+  --radius-sheet: 32px;
+  --radius-field: 18px;
+  --radius-pill: 999px;
+
+  --container: 1440px;
+  --gutter: clamp(14px, 4.4vw, 64px);
+  --control: 48px;
+  --bar: 60px;
+  --bar-top: 10px;
+
+  --ease-soft: cubic-bezier(.23, 1, .32, 1);
+  --ease-turn: cubic-bezier(.77, 0, .175, 1);
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --ease-whip: cubic-bezier(.34, 1.45, .5, 1);
+  --dur-press: 130ms;
+  --dur-ui: 220ms;
+  --dur-sheet: 380ms;
+
+  --z-raised: 1;
+  --z-bar: 30;
+  --z-bagbar: 40;
+  --z-fly: 60;
+}
+@media (min-width: 64rem) {
+  :root {
+    --bar: 68px;
+    --bar-top: 16px;
+  }
+}

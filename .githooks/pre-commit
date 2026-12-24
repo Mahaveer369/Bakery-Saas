@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+# Also catch force-added files and a second package manager's lockfile.
+blocked=$(git ls-files --cached --ignored --exclude-per-directory=.gitignore \
+  --exclude=/bun.lock --exclude=/bun.lockb)
+if [ -n "$blocked" ]; then
+  printf 'Remove local files from the Git index before committing:\n%s\n' "$blocked" >&2
+  exit 1
+fi
+
+export PATH="$PATH:$HOME/.local/bin"
+if ! command -v gitleaks >/dev/null; then
+  echo 'Install Gitleaks v8.30.1 or newer to scan staged changes.' >&2
+  exit 1
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner

@@ -15,13 +15,19 @@ const ADMIN_HASH_KEY = 'admin_password_hash';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 8;
+/** Wrong guesses from everywhere together, for an attacker who keeps changing address. */
+const MAX_ATTEMPTS_FROM_ALL = 60;
+const KNOWN_ADDRESS_MS = 30 * 24 * 60 * 60 * 1000;
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+/** One caller, one key. A line on IPv6 owns a whole /64 of addresses, so the block counts as one caller. */
 export function hashClientIp(clientIp: string): string {
-  return sha256Hex(clientIp || 'unknown').slice(0, 16);
+  const ip = (clientIp || 'unknown').replace(/^::ffff:/i, '');
+  const caller = ip.includes(':') ? [...ip.split('::')[0].split(':'), '0', '0', '0', '0'].slice(0, 4).join(':') : ip;
+  return sha256Hex(caller).slice(0, 16);
 }
 
 function hashPasswordScrypt(password: string): string {
@@ -40,14 +46,11 @@ function verifyPasswordScrypt(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, stored);
 }
 
-function verifyEnvPasscode(candidate: string, envPasscode: string): boolean {
+/** Compares two secrets in the same time whatever they hold. Hashing first makes any two lengths comparable. */
+export function sameSecret(candidate: string, secret: string): boolean {
   const a = crypto.createHash('sha256').update(candidate).digest();
-  const b = crypto.createHash('sha256').update(envPasscode).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
   return crypto.timingSafeEqual(a, b);
-}
-
-function rateLimitKeyForIp(clientIp: string): string {
-  return `login_rl:${hashClientIp(clientIp)}`;
 }
 
 export async function getAdminAuthStatus(): Promise<{
@@ -111,26 +114,43 @@ export async function loginAdmin(
   token?: string;
   expiresAt?: string;
 }> {
-  const rlKey = rateLimitKeyForIp(clientIp);
   const ipHash = hashClientIp(clientIp);
-  const peek = await consumeRateLimit({
+  const rlKey = `login_rl:${ipHash}`;
+  const knownKey = `login_ok:${ipHash}`;
+  // Every try is counted before the password is looked at, so a burst of guesses runs out like a slow one.
+  let limit = await consumeRateLimit({
     bucketKey: rlKey,
     maxRequests: MAX_FAILED_ATTEMPTS,
     windowMs: RATE_LIMIT_WINDOW_MS,
-    peekOnly: true,
   });
-  if (!peek.allowed) {
-    await logAdminAudit({
-      action: 'LOGIN_LOCKED',
-      target: 'admin_auth',
-      actorIpHash: ipHash,
-      details: `Blocked login attempt; retry in ${peek.retryAfterSec}s.`,
+  const { remaining } = limit;
+  if (limit.allowed) {
+    const all = await consumeRateLimit({
+      bucketKey: 'login_rl:all',
+      maxRequests: MAX_ATTEMPTS_FROM_ALL,
+      windowMs: RATE_LIMIT_WINDOW_MS,
     });
+    if (!all.allowed) {
+      // An address that has signed in before is spared the shared limit, so a stranger cannot lock the kitchen out.
+      const known = await consumeRateLimit({ bucketKey: knownKey, maxRequests: 1, windowMs: KNOWN_ADDRESS_MS, peekOnly: true });
+      if (known.count === 0) limit = all;
+    }
+  }
+  if (!limit.allowed) {
+    // Once per window and address is enough to know; a flood must not fill the log.
+    if (limit.count === MAX_FAILED_ATTEMPTS + 1 || limit.count === MAX_ATTEMPTS_FROM_ALL + 1) {
+      await logAdminAudit({
+        action: 'LOGIN_LOCKED',
+        target: 'admin_auth',
+        actorIpHash: ipHash,
+        details: `Blocked login attempt; retry in ${limit.retryAfterSec}s.`,
+      });
+    }
     return {
       ok: false,
       statusCode: 429,
-      retryAfterSec: peek.retryAfterSec,
-      error: `Too many failed attempts. Please wait ${Math.max(1, Math.ceil(peek.retryAfterSec / 60))} minutes before trying again.`,
+      retryAfterSec: limit.retryAfterSec,
+      error: `Too many failed attempts. Please wait ${Math.max(1, Math.ceil(limit.retryAfterSec / 60))} minutes before trying again.`,
     };
   }
 
@@ -138,7 +158,7 @@ export async function loginAdmin(
   let isValid = false;
 
   if (envPass.length > 0) {
-    isValid = verifyEnvPasscode(password, envPass);
+    isValid = sameSecret(password, envPass);
   } else {
     const storedHash = await getAdminSetting(ADMIN_HASH_KEY);
     if (!storedHash) {
@@ -148,21 +168,17 @@ export async function loginAdmin(
   }
 
   if (!isValid) {
-    const failed = await consumeRateLimit({
-      bucketKey: rlKey,
-      maxRequests: MAX_FAILED_ATTEMPTS,
-      windowMs: RATE_LIMIT_WINDOW_MS,
-    });
     await logAdminAudit({
       action: 'LOGIN_FAILED',
       target: 'admin_auth',
       actorIpHash: ipHash,
-      details: `Invalid passcode (${failed.remaining} attempts remaining before cooldown).`,
+      details: `Invalid passcode (${remaining} attempts remaining before cooldown).`,
     });
     return { ok: false, statusCode: 401, error: 'Incorrect kitchen admin password.' };
   }
 
   await resetRateLimit(rlKey);
+  await consumeRateLimit({ bucketKey: knownKey, maxRequests: 1, windowMs: KNOWN_ADDRESS_MS });
   await logAdminAudit({
     action: 'LOGIN_SUCCESS',
     target: 'admin_auth',
@@ -200,14 +216,17 @@ export async function requireAdminAuth(
   next: NextFunction
 ): Promise<void> {
   try {
-    const valid = await isValidAdminBearer(req.headers.authorization);
-    if (!valid) {
+    // The menu routes ask twice: before a photo-sized body is read, and at the route itself.
+    if (!res.locals.isKitchenAdmin) {
+      res.locals.isKitchenAdmin = await isValidAdminBearer(req.headers.authorization);
+    }
+    if (!res.locals.isKitchenAdmin) {
       res.status(401).json({ error: 'Kitchen admin authentication required.' });
       return;
     }
     next();
   } catch (err) {
-    console.error('Admin auth verification failed:', err);
+    console.error('Admin auth verification failed:', err instanceof Error ? err.message : 'unknown error');
     res.status(503).json({ error: 'Unable to verify admin session right now.' });
   }
 }
