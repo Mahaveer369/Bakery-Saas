@@ -88,7 +88,7 @@ export function HeroSlider({ products, isOpen, lang, builtAt, onAdd, onQuickAdd,
               <button type="button" className="door" inert={!shut} aria-expanded={!shut} aria-controls={`slide-${o.id}`} onClick={() => open(o.id)}>
                 <picture>
                   <source media="(min-width: 64rem)" srcSet={`/hero/door-${o.id}-tall.webp`} />
-                  <img src={`/hero/door-${o.id}-wide.webp`} alt="" decoding="sync" />
+                  <img src={`/hero/door-${o.id}-wide.webp`} alt="" loading="lazy" decoding="async" fetchPriority="low" />
                 </picture>
                 {quiet && o.id === 'new-year' && <NightDoor playing={shut} />}
                 <span>

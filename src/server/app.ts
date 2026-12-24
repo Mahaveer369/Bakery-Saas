@@ -559,7 +559,8 @@ export function createApiApp(): express.Express {
     try {
       const meta = await getCatalogMeta();
       const etag = `W/"menu-v${meta.version}"`;
-      res.setHeader('Cache-Control', 'no-store');
+      // Short Edge CDN TTL coalesces concurrent mobile polls without delaying admin menu updates beyond a few seconds.
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=5, stale-while-revalidate=15');
       res.setHeader('ETag', etag);
       if (req.header('if-none-match') === etag) {
         res.status(304).end();
@@ -668,7 +669,7 @@ export function createApiApp(): express.Express {
           res.setHeader('Cache-Control', 'no-store');
         } else {
           // Direct unversioned /api/products hits revalidate fast so stale rates never linger
-          res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10, must-revalidate');
+          res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15, stale-while-revalidate=60');
         }
       };
 
@@ -691,7 +692,7 @@ export function createApiApp(): express.Express {
   app.get('/api/store-config', async (_req: Request, res: Response) => {
     try {
       const storeConfig = await getStoreConfig();
-      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=10, must-revalidate');
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15, stale-while-revalidate=60');
       res.json({ storeConfig });
     } catch (error) {
       sendRouteError(res, error, 'Unable to load store settings.');

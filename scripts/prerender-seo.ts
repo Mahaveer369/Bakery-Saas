@@ -56,9 +56,25 @@ function withoutHeroPreload(html: string): string {
 function withFestival(html: string): string {
   const first = festivalsAt(new Date(BUILT_AT), INITIAL_STATIC_CATALOG)[0];
   if (!first) return html;
+  const { festival } = first;
+  const preloads = [
+    `<link rel="preload" href="/fonts/${festival.scene.font}.woff2" as="font" type="font/woff2" crossorigin />`,
+  ];
+  if (festival.id === 'christmas') {
+    preloads.push(
+      '<link rel="preload" as="image" type="image/avif" href="/hero/pine-1000.avif" imagesrcset="/hero/pine-1000.avif 1000w, /hero/pine-2000.avif 2000w" imagesizes="(min-width: 64rem) 110vw, 80vw" fetchpriority="high" />'
+    );
+  }
+  const photo = festival.scene.photo;
+  if (photo) {
+    const srcSet = photo.widths.map((w) => `/hero/${photo.name}-${w}.avif ${w}w`).join(', ');
+    preloads.push(
+      `<link rel="preload" as="image" type="image/avif" href="/hero/${photo.name}-${photo.widths[0]}.avif" imagesrcset="${srcSet}" imagesizes="${photo.sizes}" fetchpriority="high" />`
+    );
+  }
   return withoutHeroPreload(html)
     .replace('<html ', `<html data-closes="${closesAt(first).getTime()}" `)
-    .replace('</head>', `<link rel="preload" href="/fonts/${first.festival.scene.font}.woff2" as="font" type="font/woff2" crossorigin />\n</head>`);
+    .replace('</head>', `${preloads.join('\n')}\n</head>`);
 }
 
 async function prerenderAllRoutes(): Promise<void> {

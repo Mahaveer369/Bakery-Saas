@@ -12,7 +12,8 @@
   margin: max(var(--bar-top), env(safe-area-inset-top)) auto 0;
   padding: 0 7px 0 var(--space-ml);
   border-radius: var(--radius-pill);
-  background: var(--color-cream);
+  background-color: var(--color-cream);
+  color: var(--color-ink);
   box-shadow: 0 10px 30px -14px var(--color-shade);
 }
 .shop .shop-name {
@@ -20,6 +21,7 @@
   align-items: center;
   min-height: 44px;
   margin-right: auto;
+  color: var(--color-ink);
   font-size: clamp(1rem, 4.7vw, 1.3125rem);
   font-weight: 750;
   letter-spacing: -.02em;
@@ -33,6 +35,7 @@
   min-width: 44px;
   height: 46px;
   border-radius: var(--radius-pill);
+  color: var(--color-ink);
   transition: transform var(--dur-press) var(--ease-soft), background-color var(--dur-ui) var(--ease-soft);
 }
 .shop :is(.bar-icon, .bar-close, .bar-bag, .bar-links button):active { transform: scale(.95); }
@@ -41,7 +44,8 @@
   gap: var(--space-xs);
   min-width: 46px;
   padding: 0 13px;
-  background: var(--color-petal);
+  background-color: var(--color-petal);
+  color: var(--color-ink);
   font-weight: 700;
   white-space: nowrap;
 }

@@ -1,6 +1,7 @@
 /* Everything below is scoped to .shop, so the kitchen console at /adminmama keeps its own look. */
 html:has(.shop), body:has(.shop) { overflow-x: clip; }
 html:has(.shop) {
+  color-scheme: light only;
   background: var(--color-whip);
   scroll-behavior: auto;
   scroll-padding-top: calc(var(--bar) + var(--bar-top) + 20px);
@@ -9,9 +10,10 @@ html:has(.shop) {
   -webkit-tap-highlight-color: transparent;
 }
 html:has(.shop dialog[open]) { overflow-y: hidden; }
-body:has(.shop) { margin: 0; }
+body:has(.shop) { margin: 0; color-scheme: light only; background: var(--color-whip); }
 .shop, .shop *, .shop *::before, .shop *::after { box-sizing: border-box; }
 .shop {
+  color-scheme: light only;
   min-height: 100svh;
   display: flex;
   flex-direction: column;

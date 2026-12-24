@@ -83,10 +83,10 @@ function hold({ id, src, srcSet }: CutOut) {
 }
 
 /** A photo of the scene: AVIF in two sizes, and WebP for older browsers. */
-const ScenePhoto = ({ name, widths, sizes, alt }: Omit<NonNullable<Scene['photo']>, 'alt'> & { alt: string }) => (
+const ScenePhoto = ({ name, widths, sizes, alt, priority = 'high' }: Omit<NonNullable<Scene['photo']>, 'alt'> & { alt: string; priority?: 'high' | 'low' }) => (
   <picture>
     <source type="image/avif" srcSet={widths.map((w) => `/hero/${name}-${w}.avif ${w}w`).join(', ')} sizes={sizes} />
-    <img src={`/hero/${name}.webp`} alt={alt} fetchPriority="high" decoding="async" />
+    <img src={`/hero/${name}.webp`} alt={alt} fetchPriority={priority} loading={priority === 'low' ? 'lazy' : 'eager'} decoding="async" />
   </picture>
 );
 
@@ -224,7 +224,7 @@ export function FestivalHero({ offer, now, open, quiet, isOpen, lang, onAdd, onQ
   const tall = lines.reduce((sum, [, share]) => sum + share, 0);
   return (
     <section ref={stage} className="ic" data-occasion={festival.id} aria-labelledby={`${festival.id}-title`} style={{ '--wide': scene.wide[lang], '--tall': tall } as CSSProperties}>
-      <div className="ic-ground">{drawn && festival.id === 'christmas' && <ScenePhoto name="pine" widths={[1000, 2000]} sizes="(min-width: 64rem) 110vw, 80vw" alt="" />}</div>
+      <div className="ic-ground">{drawn && festival.id === 'christmas' && <ScenePhoto name="pine" widths={[1000, 2000]} sizes="(min-width: 64rem) 110vw, 80vw" alt="" priority={open ? 'high' : 'low'} />}</div>
 
       <div className="ic-words">
         <h1 id={`${festival.id}-title`} className="ic-greeting" key={lang} lang={lang}>
@@ -262,7 +262,7 @@ export function FestivalHero({ offer, now, open, quiet, isOpen, lang, onAdd, onQ
       </div>
 
       <div className="ic-pic" data-own={own || undefined}>
-        {drawn && scene.photo && <ScenePhoto {...scene.photo} alt={scene.photo.alt[lang]} />}
+        {drawn && scene.photo && <ScenePhoto {...scene.photo} alt={scene.photo.alt[lang]} priority={open ? 'high' : 'low'} />}
         {festival.id === 'christmas' && <PipedName text={typed} />}
         {drawn && standing && !own && (
           <img ref={cakeNow} className="ic-cake" data-round={!cut || undefined} src={standing.src} srcSet={standing.srcSet} sizes={standing.srcSet && CAKE_SIZES} alt={t(`${flavour.name} cake`, `${flavour.name} కేక్`)} decoding="sync" referrerPolicy="no-referrer" />

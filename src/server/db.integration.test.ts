@@ -535,6 +535,7 @@ test('listAdminOrdersPaginated self-heals missing admin_acknowledged_at column o
   const { DatabaseSync } = await import('node:sqlite');
   const rawDb = new DatabaseSync(tmpDbPath);
   try {
+    rawDb.exec(`DROP INDEX IF EXISTS idx_orders_unack`);
     rawDb.exec(`ALTER TABLE orders DROP COLUMN admin_acknowledged_at`);
   } finally {
     rawDb.close();

@@ -35,6 +35,7 @@
 }
 
 :root {
+  color-scheme: light only;
   /* Strawberry Whip, exactly as printed on the palette poster. */
   --color-whip: #FDE9EE;
   --color-petal: #F7B7C9;

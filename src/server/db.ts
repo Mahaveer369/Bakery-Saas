@@ -387,6 +387,7 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_products_available ON products(is_available)`,
   `CREATE INDEX IF NOT EXISTS idx_product_variants_product_id ON product_variants(product_id)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_payment_slot ON orders(payment_status, delivery_slot)`,
+  `CREATE INDEX IF NOT EXISTS idx_orders_unack ON orders(fulfillment_status, admin_acknowledged_at, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_orders_order_number_upper ON orders(UPPER(order_number))`,
   `CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id)`,
@@ -893,6 +894,9 @@ function ensureSqliteColumns(sqlite: SqliteSyncLike): void {
          AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')`
     );
   }
+  sqlite.exec(
+    `CREATE INDEX IF NOT EXISTS idx_orders_unack ON orders(fulfillment_status, admin_acknowledged_at, created_at DESC)`
+  );
 }
 
 export async function ensureDbReady(): Promise<void> {
