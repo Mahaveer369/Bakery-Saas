@@ -67,12 +67,17 @@ export function KotReceiptModal({ order, onClose }: KotReceiptModalProps) {
             <div className="flex justify-between">
               <span>SLOT:</span>
               <span>
-                {new Date(order.deliverySlot).toLocaleString('en-IN', {
-                  day: '2-digit',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                {(() => {
+                  const d = new Date(order.deliverySlot);
+                  return Number.isNaN(d.getTime())
+                    ? '—'
+                    : d.toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                })()}
               </span>
             </div>
           </div>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MessageCircle, Plus, Save, ShieldAlert, Trash2 } from 'lucide-react';
 import { MAX, RANGE } from '../lib/inputRules';
-import { buildWhatsAppUrl, formatINR } from '../lib/pricing';
+import { buildCustomerWhatsAppUrl, formatINR } from '../lib/pricing';
 import type {
   AdminAuditLogEntry,
   BulkInquiryRecord,
@@ -9,6 +9,7 @@ import type {
   PromoRule,
   StoreConfig,
 } from '../lib/types';
+import { QrPosterPanel } from './QrPosterPanel';
 
 interface AdminStoreSettingsTabProps {
   storeConfig: StoreConfig;
@@ -30,6 +31,9 @@ export function AdminStoreSettingsTab({
     String(Math.round(storeConfig.freeDeliveryThresholdPaise / 100))
   );
   const [promoCodes, setPromoCodes] = useState<PromoRule[]>(storeConfig.promoCodes);
+  const [defaultQrPromoCode, setDefaultQrPromoCode] = useState<string>(
+    storeConfig.defaultQrPromoCode ?? 'QR10'
+  );
 
   const [newCode, setNewCode] = useState('');
   const [newType, setNewType] = useState<'PERCENT' | 'FLAT'>('PERCENT');
@@ -44,6 +48,7 @@ export function AdminStoreSettingsTab({
     setDeliveryFeeRupees(String(Math.round(storeConfig.deliveryFeePaise / 100)));
     setFreeThresholdRupees(String(Math.round(storeConfig.freeDeliveryThresholdPaise / 100)));
     setPromoCodes(storeConfig.promoCodes);
+    setDefaultQrPromoCode(storeConfig.defaultQrPromoCode ?? 'QR10');
   }, [storeConfig]);
 
   const handleAddPromo = () => {
@@ -85,6 +90,7 @@ export function AdminStoreSettingsTab({
       deliveryFeePaise: Math.max(0, Math.round((Number(deliveryFeeRupees) || 0) * 100)),
       freeDeliveryThresholdPaise: Math.max(0, Math.round((Number(freeThresholdRupees) || 0) * 100)),
       promoCodes,
+      defaultQrPromoCode: defaultQrPromoCode || undefined,
     });
   };
 
@@ -276,6 +282,12 @@ export function AdminStoreSettingsTab({
           <span>{saving ? 'Saving Settings...' : 'Save Store & Promo Settings'}</span>
         </button>
       </div>
+
+      <QrPosterPanel
+        promoCodes={promoCodes}
+        defaultQrPromoCode={defaultQrPromoCode}
+        onDefaultQrPromoCodeChange={setDefaultQrPromoCode}
+      />
     </form>
   );
 }
@@ -336,12 +348,13 @@ export function AdminInquiriesTab({ inquiries, onUpdateStatus }: AdminInquiriesT
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <a
-                  href={buildWhatsAppUrl(
+                  href={buildCustomerWhatsAppUrl(
+                    inq.customerPhone,
                     `Hi ${inq.customerName}! Regarding your ${inq.occasion} cake inquiry (${inq.weightKg}) at Gurukrupa Bakery.`
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#256D46]/40 bg-white px-3 text-xs font-semibold text-[#256D46] hover:bg-[#256D46]/5"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#256D46]/40 bg-white px-3 text-xs font-semibold text-[#256D46] hover:bg-[#256D46]/5"
                 >
                   <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reply</span>
@@ -350,7 +363,7 @@ export function AdminInquiriesTab({ inquiries, onUpdateStatus }: AdminInquiriesT
                   <button
                     type="button"
                     onClick={() => void onUpdateStatus(inq.id, 'CONTACTED')}
-                    className="h-8 rounded-lg border border-[#B85D3B]/40 px-3 text-xs font-semibold text-[#B85D3B] hover:bg-[#B85D3B] hover:text-white cursor-pointer"
+                    className="h-10 rounded-lg border border-[#B85D3B]/40 px-3 text-xs font-semibold text-[#B85D3B] hover:bg-[#B85D3B] hover:text-white cursor-pointer"
                   >
                     Mark Contacted
                   </button>
@@ -359,7 +372,7 @@ export function AdminInquiriesTab({ inquiries, onUpdateStatus }: AdminInquiriesT
                   <button
                     type="button"
                     onClick={() => void onUpdateStatus(inq.id, 'COMPLETED')}
-                    className="h-8 rounded-lg bg-[#4F614C] px-3 text-xs font-semibold text-white hover:bg-[#3D4C3A] cursor-pointer"
+                    className="h-10 rounded-lg bg-[#4F614C] px-3 text-xs font-semibold text-white hover:bg-[#3D4C3A] cursor-pointer"
                   >
                     Complete
                   </button>

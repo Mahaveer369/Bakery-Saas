@@ -4,6 +4,8 @@
 @source "./components/KitchenAdminView.tsx";
 @source "./components/AdminExtraTabs.tsx";
 @source "./components/KotReceiptModal.tsx";
+@source "./components/NewOrderAlertBanner.tsx";
+@source "./components/QrPosterPanel.tsx";
 
 @theme static {
   --color-alabaster: #FAF7F2;

@@ -45,6 +45,7 @@ const CheckoutView = later(() => import('./components/CheckoutView').then((m) =>
 const OrderTrackingView = later(() => import('./components/OrderTrackingView').then((m) => m.OrderTrackingView));
 const BulkInquiryModal = later(() => import('./components/BulkInquiryModal').then((m) => m.BulkInquiryModal));
 const AdminConsole = later(() => import('./components/AdminConsole').then((m) => m.AdminConsole));
+const WebsiteQrView = later(() => import('./components/WebsiteQrView').then((m) => m.WebsiteQrView));
 
 const LANG_KEY = 'gurukrupa_lang';
 
@@ -55,6 +56,10 @@ interface HistoryEntry {
 
 function isAdminPath(pathname: string): boolean {
   return /^\/adminmama\/?$/i.test(pathname);
+}
+
+function isQrPath(pathname: string): boolean {
+  return /^\/qr\/?$/i.test(pathname);
 }
 
 function viewOf(entry: HistoryEntry | null): AppView {
@@ -109,7 +114,8 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
   const cartItemCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
   const adminRoute = isAdminPath(pathname);
-  const routeCategory = adminRoute ? null : parseCategorySlugFromPath(pathname);
+  const qrRoute = !adminRoute && isQrPath(pathname);
+  const routeCategory = adminRoute || qrRoute ? null : parseCategorySlugFromPath(pathname);
 
   const showNotice = useCallback((text: string) => {
     setNotice(text);
@@ -130,7 +136,20 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
     } catch {
       // Storage can be blocked; English stays.
     }
-  }, []);
+    // Auto-apply promo code from QR landing URL (e.g. /?offer=QR10 or ?promo=QR10)
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const rawOffer = (params.get('offer') ?? params.get('promo') ?? '').trim().toUpperCase();
+      if (rawOffer && /^[A-Z0-9_-]{2,20}$/.test(rawOffer)) {
+        useCartStore.getState().setPromoCode(rawOffer);
+        showNotice(`Offer ${rawOffer} applied to your bag`);
+      } else if (isQrPath(window.location.pathname)) {
+        useCartStore.getState().setPromoCode('QR10');
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, [showNotice]);
 
   // Carry out taps made before this script arrived, one at a time so each sees the result of the last.
   useEffect(() => {
@@ -519,6 +538,19 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
     );
   }
 
+  if (qrRoute) {
+    return (
+      <WebsiteQrView
+        storeConfig={storeConfig}
+        onBackToMenu={() => {
+          window.history.pushState({}, '', '/');
+          setPathname('/');
+          window.scrollTo(0, 0);
+        }}
+      />
+    );
+  }
+
   const handleQuickAdd = (product: Product, variant: ProductVariant, picture: HTMLImageElement | null) => {
     void flyToBag(picture);
     addItem(cartLine(product, variant, 1, product.isVegan || product.isEgglessAvailable, ''), { openDrawer: false });
@@ -564,7 +596,19 @@ export function App({ initialPath, builtAt }: { initialPath: string; builtAt: nu
     void handleNavigate('track');
   };
 
-  const pricing = calculateOrderPricing({ items, fulfillmentType, promoCode, storeConfig });
+  const pricing = calculateOrderPricing({
+    items: items.map((i) => ({
+      unitPricePaise: i.unitPricePaise,
+      quantity: i.quantity,
+      taxRateBps: i.taxRateBps,
+      productId: i.productId,
+      category: i.category,
+      variantLabel: i.variantLabel,
+    })),
+    fulfillmentType,
+    promoCode,
+    storeConfig,
+  });
 
   return (
     <div className="shop" lang={lang}>

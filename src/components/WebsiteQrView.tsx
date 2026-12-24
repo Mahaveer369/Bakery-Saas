@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { ArrowLeft, Check, Copy, Download, ExternalLink, Printer } from 'lucide-react';
+import '../qr.css';
 import { describePromoScope, SHOP_INFO } from '../lib/pricing';
 import { PRIMARY_ORIGIN } from '../lib/seoSchema';
 import type { StoreConfig } from '../lib/types';

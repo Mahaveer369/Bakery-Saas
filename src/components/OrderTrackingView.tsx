@@ -163,6 +163,13 @@ export function OrderTrackingView({
   const paid = order.paymentStatus === 'PAID';
   const pickup = order.fulfillmentType === 'PICKUP';
   const when = new Date(order.deliverySlot);
+  const whenValid = !Number.isNaN(when.getTime());
+  const whenText = whenValid
+    ? t(
+        when.toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }),
+        `${when.toLocaleDateString('te-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clockHour(when.getHours(), lang)}`
+      )
+    : t('scheduled time', 'నిర్ణయించిన సమయం');
 
   return (
     <div className="page wrap track">
@@ -170,8 +177,8 @@ export function OrderTrackingView({
       <p className="lead">{current.line}</p>
       <p className="nums">
         {t(
-          `Order ${order.orderNumber}, ${pickup ? 'pickup' : 'delivery'} on ${when.toLocaleString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })}`,
-          `ఆర్డర్ ${order.orderNumber}, ${pickup ? 'పికప్' : 'డెలివరీ'}: ${when.toLocaleDateString('te-IN', { weekday: 'long', day: 'numeric', month: 'long' })}, ${clockHour(when.getHours(), lang)}`
+          `Order ${order.orderNumber}, ${pickup ? 'pickup' : 'delivery'} on ${whenText}`,
+          `ఆర్డర్ ${order.orderNumber}, ${pickup ? 'పికప్' : 'డెలివరీ'}: ${whenText}`
         )}
       </p>
 

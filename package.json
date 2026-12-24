@@ -9,14 +9,16 @@
     "build": "vite build && tsx scripts/prerender-seo.ts",
     "lint": "tsc --noEmit",
     "db:migrate": "tsx scripts/migrate-postgres.ts",
-    "test": "tsx --test src/festivals.test.tsx src/lib/pricing.test.ts src/lib/razorpay.test.ts src/lib/catalogSync.test.ts src/lib/seoSchema.test.ts src/server/sqlDialect.test.ts src/server/keepalive.test.ts src/server/db.integration.test.ts src/lib/telugu.test.tsx src/server/inputSecurity.test.ts src/server/inputRules.test.ts"
+    "test": "tsx --test src/festivals.test.tsx src/lib/pricing.test.ts src/lib/orderAlert.test.ts src/lib/razorpay.test.ts src/lib/catalogSync.test.ts src/lib/seoSchema.test.ts src/server/sqlDialect.test.ts src/server/keepalive.test.ts src/server/db.integration.test.ts src/lib/telugu.test.tsx src/server/inputSecurity.test.ts src/server/inputRules.test.ts"
   },
   "dependencies": {
     "@types/pg": "^8.23.1",
+    "@types/qrcode": "^1.5.6",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "lucide-react": "^0.475.0",
     "pg": "^8.23.1",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zustand": "^5.0.3"

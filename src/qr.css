@@ -1,0 +1,29 @@
+/* Styles for the standalone printable QR poster route (/qr). */
+@import "tailwindcss" source(none);
+@source "./components/WebsiteQrView.tsx";
+
+.strawberry-hero-bg {
+  background: radial-gradient(120% 90% at 15% 10%, #FFF7FA 0%, #FDE9EE 52%, #F9D2DF 100%);
+}
+
+@media print {
+  body[data-print-mode="qr"] * {
+    visibility: hidden;
+  }
+  body[data-print-mode="qr"] .qr-print-area,
+  body[data-print-mode="qr"] .qr-print-area * {
+    visibility: visible;
+  }
+  body[data-print-mode="qr"] .qr-print-area {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 100mm;
+    max-width: 92vw;
+    box-shadow: none !important;
+  }
+  body[data-print-mode="qr"] .no-print {
+    display: none !important;
+  }
+}

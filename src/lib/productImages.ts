@@ -29,3 +29,9 @@ export const PRODUCT_IMAGE_CHOICES: Array<{ key: string; label: string }> = [
   { key: 'gottalu_snacks', label: 'Finger Papad (Gottalu), Wheels & Samosa Chips' },
   { key: 'crispy_bakery_snacks', label: 'Onion & Bat Crispy Snacks' },
 ];
+
+import { bakePhoto } from './counterImages';
+
+export function resolveProductImage(imageUrl: string): string {
+  return bakePhoto({ name: '', imageUrl })?.src ?? imageUrl;
+}

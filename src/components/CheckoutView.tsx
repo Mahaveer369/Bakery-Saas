@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, X } from 'lucide-react';
+import { MessageCircle, Phone, ArrowLeft, X } from 'lucide-react';
 import { clockHour, displayName, type Lang, sizeLabel } from '../lib/display';
 import { MAX } from '../lib/inputRules';
 import { festiveSlot } from '../lib/occasions';
 import {
+  buildWhatsAppUrl,
   calculateOrderPricing,
   DEFAULT_STORE_CONFIG,
   formatINR,
@@ -61,11 +62,13 @@ export function CheckoutView({
   const pickup = fulfillmentType === 'PICKUP';
 
   const maxLeadTimeHours = useMemo(() => items.reduce((max, item) => Math.max(max, item.leadTimeHours), 2), [items]);
-  // Every slot the server accepts, which is up to 14 days ahead.
+  // Every slot the server accepts, which is up to 14 days ahead. Pickup adds the late 8:30–9:45 PM window.
   const slots = useMemo(() => {
     const now = new Date();
-    return getAvailableDeliverySlots(maxLeadTimeHours, now, 15).filter((slot) => isDeliverySlotValid(slot.iso, maxLeadTimeHours, now));
-  }, [maxLeadTimeHours]);
+    return getAvailableDeliverySlots(maxLeadTimeHours, now, 15, { includeLatePickup: pickup }).filter((slot) =>
+      isDeliverySlotValid(slot.iso, maxLeadTimeHours, now)
+    );
+  }, [maxLeadTimeHours, pickup]);
   const days = useMemo(() => [...new Set(slots.map((s) => s.dayLabel))], [slots]);
 
   const [customerName, setCustomerName] = useState('');
@@ -78,6 +81,7 @@ export function CheckoutView({
 
   const [payAtPickup, setPayAtPickup] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [formError, setFormError] = useState<string | null>(initialError ?? null);
   const [testPayment, setTestPayment] = useState<CreatedOrderSession | null>(null);
   // Folded on phones, so the form comes first; open beside the form on wide screens.
@@ -95,7 +99,19 @@ export function CheckoutView({
     const day = dayRow.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (dayRow.current && day) dayRow.current.scrollLeft = day.offsetLeft - (dayRow.current.clientWidth - day.offsetWidth) / 2;
   }, []);
-  const pricing = calculateOrderPricing({ items, fulfillmentType, promoCode, storeConfig });
+  const pricing = calculateOrderPricing({
+    items: items.map((i) => ({
+      unitPricePaise: i.unitPricePaise,
+      quantity: i.quantity,
+      taxRateBps: i.taxRateBps,
+      productId: i.productId,
+      category: i.category,
+      variantLabel: i.variantLabel,
+    })),
+    fulfillmentType,
+    promoCode,
+    storeConfig,
+  });
   const total = formatINR(pricing.totalPaise);
   const payMethod: PaymentMethod = pickup && payAtPickup ? 'PAY_AT_PICKUP' : 'ONLINE';
   const pinStatus = pinCode.length === 6 ? validatePinCode(pinCode) : null;
@@ -138,6 +154,7 @@ export function CheckoutView({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (submittingRef.current) return;
     setFormError(null);
 
     if (!storeConfig.isOpen) {
@@ -151,20 +168,31 @@ export function CheckoutView({
         return;
       }
     }
+    const cleanPhone = customerPhone.replace(/\D/g, '');
+    if (cleanPhone.length < 10) {
+      setFormError('Please enter a valid 10-digit mobile number.');
+      return;
+    }
+    if (payMethod !== 'PAY_AT_PICKUP' && !customerEmail.trim()) {
+      setFormError('Please enter a valid email address.');
+      return;
+    }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const response = await postJson('/api/checkout/create-order', {
         customerName,
-        customerEmail,
+        customerEmail: payMethod === 'PAY_AT_PICKUP' ? customerEmail.trim() : customerEmail,
         customerPhone,
         fulfillmentType,
         paymentMethod: payMethod,
         deliveryAddress: pickup ? null : { line1: addressLine1, landmark, city: SHOP_INFO.city, pinCode },
         deliverySlot: selectedSlot,
         promoCode,
-        // Only the size, quantity and wishes are sent; the server works out every price itself.
+        // Only the IDs, quantity and wishes are sent; the server works out every price itself.
         items: items.map((item) => ({
+          productId: item.productId,
           variantId: item.variantId,
           quantity: item.quantity,
           isEggless: item.isEggless,
@@ -172,9 +200,19 @@ export function CheckoutView({
         })),
       });
 
-      const session = (await response.json()) as CreatedOrderSession & { error?: string };
-      if (!response.ok) {
-        setFormError(session.error ?? 'We could not place the order. Please check your details.');
+      const session = (await response.json().catch(() => null)) as
+        | (CreatedOrderSession & { error?: string; code?: string })
+        | null;
+      if (!response.ok || !session) {
+        if (response.status === 503 || session?.code === 'STORE_PAUSED') {
+          setFormError(session?.error ?? storeConfig.closedMessage);
+        } else if (response.status === 429) {
+          setFormError(session?.error ?? 'Too many order attempts. Please wait a few minutes and try again.');
+        } else if (response.status === 409) {
+          setFormError(session?.error ?? 'Stock or prices just changed. Please review your bag and try again.');
+        } else {
+          setFormError(session?.error ?? 'We could not place the order. Please check your details.');
+        }
         return;
       }
       if (session.mode === 'pay_at_pickup' || session.paymentMethod === 'PAY_AT_PICKUP') {
@@ -215,6 +253,7 @@ export function CheckoutView({
     } catch {
       setFormError('We could not reach the bakery. Please check your connection and try again.');
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -236,11 +275,14 @@ export function CheckoutView({
     return new Date(slot.iso).toLocaleDateString('te-IN', { weekday: 'short', day: 'numeric', month: 'short' });
   };
   /** "10 AM to 12 PM", or "ఉదయం 10 నుంచి 12". */
-  const hoursText = ({ iso, windowLabel }: DeliverySlotOption) =>
-    t(
+  const hoursText = ({ iso, windowLabel }: DeliverySlotOption) => {
+    const startPart = windowLabel.split(' – ')[0];
+    const endPart = windowLabel.split(' – ')[1] ?? '';
+    return t(
       windowLabel.replace(/:00/g, '').replace(' – ', ' to '),
-      `${clockHour(new Date(iso).getHours(), lang)} నుంచి ${parseInt(windowLabel.split(' – ')[1], 10)}`
+      `${clockHour(new Date(iso).getHours(), lang)}${startPart.includes(':30') ? ':30' : ''} నుంచి ${endPart.replace(' PM', '').replace(' AM', '')}`
     );
+  };
 
   const summary = (
     <>
@@ -304,12 +346,34 @@ export function CheckoutView({
             </button>
           </div>
           {pickup ? (
-            <p>
-              {t(
-                `Collect it from ${shop.name}, ${shop.fullAddress}. Pickup is free.`,
-                `${shop.name}, ${shop.fullAddress}. ఇక్కడికి వచ్చి తీసుకోండి, పికప్ ఉచితం.`
-              )}
-            </p>
+            <div className="space-y-2">
+              <p>
+                {t(
+                  `Collect it from ${shop.name}, ${shop.fullAddress}. Pickup is free.`,
+                  `${shop.name}, ${shop.fullAddress}. ఇక్కడికి వచ్చి తీసుకోండి, పికప్ ఉచితం.`
+                )}
+              </p>
+              <p className="quiet flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>{t('Need delivery instead?', 'డెలివరీ కావాలా?')}</span>
+                <a
+                  className="link inline-flex items-center gap-1"
+                  href={buildWhatsAppUrl(
+                    `Hi ${SHOP_INFO.name}! I would like local delivery for: ${items
+                      .map((i) => `${i.quantity}x ${i.productName} (${i.variantLabel})`)
+                      .join(', ')}.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <MessageCircle size={15} aria-hidden="true" />
+                  <span>{t('WhatsApp for delivery', 'వాట్సాప్ చేయండి')}</span>
+                </a>
+                <a className="link inline-flex items-center gap-1 nums" href={`tel:+91${SHOP_INFO.phoneRaw}`}>
+                  <Phone size={15} aria-hidden="true" />
+                  <span>{SHOP_INFO.phone}</span>
+                </a>
+              </p>
+            </div>
           ) : (
             <div className="fields">
               <div className="field wide">
@@ -396,18 +460,32 @@ export function CheckoutView({
               />
             </div>
             <div className="field">
-              <label htmlFor="checkout-email">{t('Email', 'ఈమెయిల్')}</label>
+              <label htmlFor="checkout-email">
+                {payMethod === 'PAY_AT_PICKUP'
+                  ? t('Email (optional)', 'ఈమెయిల్ (ఐచ్ఛికం)')
+                  : t('Email', 'ఈమెయిల్')}
+              </label>
               <input
                 id="checkout-email"
                 type="email"
                 autoComplete="email"
-                required
+                required={payMethod !== 'PAY_AT_PICKUP'}
                 maxLength={MAX.email}
                 value={customerEmail}
                 onChange={(event) => setCustomerEmail(event.target.value)}
               />
             </div>
-            <p className="quiet wide">{t('No account needed. You can look up the order later with either of these.', 'అకౌంట్ అక్కర్లేదు. తర్వాత ఈ నంబర్‌తో గానీ ఈమెయిల్‌తో గానీ ఆర్డర్ చూసుకోవచ్చు.')}</p>
+            <p className="quiet wide">
+              {payMethod === 'PAY_AT_PICKUP'
+                ? t(
+                    'No account needed. Pay cash or UPI when you pick up your order at the shop counter.',
+                    'అకౌంట్ అక్కర్లేదు. షాప్ కౌంటర్‌లో తీసుకునేటప్పుడు క్యాష్ లేదా యూపీఐ ఇవ్వండి.'
+                  )
+                : t(
+                    'No account needed. You can look up the order later with either of these.',
+                    'అకౌంట్ అక్కర్లేదు. తర్వాత ఈ నంబర్‌తో గానీ ఈమెయిల్‌తో గానీ ఆర్డర్ చూసుకోవచ్చు.'
+                  )}
+            </p>
           </div>
         </section>
 
@@ -433,6 +511,11 @@ export function CheckoutView({
         </section>
 
         <div className="checkout-go">
+          {pricing.promoError && (
+            <p role="status" className="note-bad">
+              {say(pricing.promoError, lang)}
+            </p>
+          )}
           {(formError || !storeConfig.isOpen) && (
             <p role="alert" className="alert">
               {say(formError ?? storeConfig.closedMessage, lang, storeConfig.isOpen ? undefined : PAUSED)}

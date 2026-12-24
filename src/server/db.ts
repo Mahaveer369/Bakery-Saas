@@ -32,7 +32,7 @@ import {
 } from './sqlDialect.js';
 
 const CATALOG_SEED_VERSION = 'gurukrupa-chirala-v3';
-const SCHEMA_MIGRATION_VERSION = 'row-ver-rls-v2';
+const SCHEMA_MIGRATION_VERSION = 'order-ack-v3';
 
 export class ConcurrencyConflictError extends Error {
   readonly statusCode = 409;
@@ -355,6 +355,8 @@ const POSTGRES_SCHEMA_STATEMENTS: string[] = [
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
   `ALTER TABLE product_variants ADD COLUMN IF NOT EXISTS row_version INTEGER NOT NULL DEFAULT 1`,
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'ONLINE'`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS admin_acknowledged_at TIMESTAMPTZ`,
+  `UPDATE orders SET admin_acknowledged_at = updated_at WHERE admin_acknowledged_at IS NULL AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')`,
   `CREATE TABLE IF NOT EXISTS rate_limits (
     bucket_key TEXT PRIMARY KEY,
     count INTEGER NOT NULL DEFAULT 0,
@@ -478,6 +480,8 @@ const SQLITE_SCHEMA_SQL = `
       CHECK (payment_status IN ('PENDING_PAYMENT', 'PAID', 'FAILED', 'REFUNDED')),
     fulfillment_status TEXT NOT NULL DEFAULT 'AWAITING_PAYMENT'
       CHECK (fulfillment_status IN ('AWAITING_PAYMENT', 'CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')),
+    payment_method TEXT NOT NULL DEFAULT 'ONLINE',
+    admin_acknowledged_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -880,6 +884,15 @@ function ensureSqliteColumns(sqlite: SqliteSyncLike): void {
   if (!orderCols.includes('payment_method')) {
     sqlite.exec(`ALTER TABLE orders ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'ONLINE'`);
   }
+  if (!orderCols.includes('admin_acknowledged_at')) {
+    sqlite.exec(`ALTER TABLE orders ADD COLUMN admin_acknowledged_at TEXT`);
+    sqlite.exec(
+      `UPDATE orders
+       SET admin_acknowledged_at = updated_at
+       WHERE admin_acknowledged_at IS NULL
+         AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')`
+    );
+  }
 }
 
 export async function ensureDbReady(): Promise<void> {
@@ -902,10 +915,12 @@ export async function ensureDbReady(): Promise<void> {
           byKey.get('catalog_seed_version') === CATALOG_SEED_VERSION &&
           byKey.get('schema_migration_version') === SCHEMA_MIGRATION_VERSION
         ) {
+          // Verify critical newer columns actually exist even if version key matches
+          await pool.query(`SELECT payment_method, admin_acknowledged_at FROM orders LIMIT 0`);
           return;
         }
       } catch {
-        // Fresh database without tables yet -> proceed to atomic schema bootstrap below
+        // Fresh database or missing column -> proceed to atomic schema bootstrap below
       }
 
       const client = await pool.connect();
@@ -1844,6 +1859,7 @@ async function hydrateOrders(
     razorpayPaymentId: row.razorpay_payment_id ? String(row.razorpay_payment_id) : null,
     paymentStatus: row.payment_status as PaymentStatus,
     fulfillmentStatus: row.fulfillment_status as FulfillmentStatus,
+    adminAcknowledgedAt: row.admin_acknowledged_at ? toIsoString(row.admin_acknowledged_at) : null,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
     items: itemsByOrder.get(String(row.id)) ?? [],
@@ -2004,8 +2020,37 @@ export async function listAdminOrdersPaginated(params: {
      FROM orders`
   );
 
+  const fetchUnacknowledged = async (): Promise<OrderRecord[]> => {
+    const unackRows = await exec.query<Record<string, unknown>>(
+      `SELECT * FROM orders
+       WHERE admin_acknowledged_at IS NULL
+         AND fulfillment_status = 'CONFIRMED'
+         AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP')
+       ORDER BY created_at DESC
+       LIMIT 50`
+    );
+    return hydrateOrders(exec, unackRows);
+  };
+
+  let orderRows = rows;
+  let unacknowledgedOrders: OrderRecord[];
+  try {
+    unacknowledgedOrders = await fetchUnacknowledged();
+  } catch (err) {
+    if (isMissingOrderAckColumnError(err)) {
+      await selfHealOrderAckColumn();
+      orderRows = await exec.query<Record<string, unknown>>(
+        `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        [...queryParams, pageSize, offset]
+      );
+      unacknowledgedOrders = await fetchUnacknowledged();
+    } else {
+      throw err;
+    }
+  }
+
   return {
-    orders: await hydrateOrders(exec, rows),
+    orders: await hydrateOrders(exec, orderRows),
     total,
     page,
     pageSize,
@@ -2014,7 +2059,126 @@ export async function listAdminOrdersPaginated(params: {
       activePaidCount: Number(summaryRow?.active_count ?? 0),
       paidRevenuePaise: Number(summaryRow?.paid_revenue ?? 0),
     },
+    unacknowledgedOrders,
+    unacknowledgedCount: unacknowledgedOrders.length,
   };
+}
+
+function isMissingOrderAckColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; message?: unknown };
+  const code = typeof record.code === 'string' ? record.code : '';
+  const msg = typeof record.message === 'string' ? record.message : '';
+  return (
+    (code === '42703' || /no such column|does not exist/i.test(msg)) &&
+    /admin_acknowledged_at|payment_method/i.test(msg)
+  );
+}
+
+async function selfHealOrderAckColumn(): Promise<void> {
+  await ensureDbReady();
+  if (isPostgres()) {
+    const pool = await getPgPool(resolveDatabaseMode(process.env).connectionString!);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(84396408)');
+      await client.query(
+        `ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method TEXT NOT NULL DEFAULT 'ONLINE'`
+      );
+      await client.query(
+        `ALTER TABLE orders ADD COLUMN IF NOT EXISTS admin_acknowledged_at TIMESTAMPTZ`
+      );
+      await client.query(
+        `UPDATE orders
+         SET admin_acknowledged_at = updated_at
+         WHERE admin_acknowledged_at IS NULL
+           AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')`
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+    return;
+  }
+
+  const sqlite = await getSqliteDb();
+  ensureSqliteColumns(sqlite);
+}
+
+export async function listUnacknowledgedAdminOrders(): Promise<OrderRecord[]> {
+  const exec = await getRootExecutor();
+  const run = async () => {
+    const rows = await exec.query<Record<string, unknown>>(
+      `SELECT * FROM orders
+       WHERE admin_acknowledged_at IS NULL
+         AND fulfillment_status = 'CONFIRMED'
+         AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP')
+       ORDER BY created_at DESC
+       LIMIT 50`
+    );
+    return hydrateOrders(exec, rows);
+  };
+  try {
+    return await run();
+  } catch (err) {
+    if (isMissingOrderAckColumnError(err)) {
+      await selfHealOrderAckColumn();
+      return run();
+    }
+    throw err;
+  }
+}
+
+export async function acknowledgeOrderForAdmin(orderId: string): Promise<OrderRecord | null> {
+  const exec = await getRootExecutor();
+  const nowIso = new Date().toISOString();
+  const run = () =>
+    exec.execute(
+      `UPDATE orders
+       SET admin_acknowledged_at = COALESCE(admin_acknowledged_at, ?),
+           updated_at = ?
+       WHERE id = ?`,
+      [nowIso, nowIso, orderId]
+    );
+  try {
+    await run();
+  } catch (err) {
+    if (isMissingOrderAckColumnError(err)) {
+      await selfHealOrderAckColumn();
+      await run();
+    } else {
+      throw err;
+    }
+  }
+  return getOrderById(orderId);
+}
+
+export async function acknowledgeAllOrdersForAdmin(): Promise<number> {
+  const exec = await getRootExecutor();
+  const nowIso = new Date().toISOString();
+  const run = () =>
+    exec.execute(
+      `UPDATE orders
+       SET admin_acknowledged_at = ?,
+           updated_at = ?
+       WHERE admin_acknowledged_at IS NULL
+         AND fulfillment_status = 'CONFIRMED'
+         AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP')`,
+      [nowIso, nowIso]
+    );
+  try {
+    return (await run()).rowCount;
+  } catch (err) {
+    if (isMissingOrderAckColumnError(err)) {
+      await selfHealOrderAckColumn();
+      return (await run()).rowCount;
+    }
+    throw err;
+  }
 }
 
 export async function markOrderPaidAtCounter(orderId: string): Promise<OrderRecord | null> {
@@ -2035,9 +2199,10 @@ export async function markOrderPaidAtCounter(orderId: string): Promise<OrderReco
       `UPDATE orders
        SET payment_status = 'PAID',
            razorpay_payment_id = COALESCE(razorpay_payment_id, ?),
+           admin_acknowledged_at = COALESCE(admin_acknowledged_at, ?),
            updated_at = ?
        WHERE id = ?`,
-      [`counter_${crypto.randomBytes(6).toString('hex')}`, nowIso, orderId]
+      [`counter_${crypto.randomBytes(6).toString('hex')}`, nowIso, nowIso, orderId]
     );
     const row = await tx.queryOne<Record<string, unknown>>(`SELECT * FROM orders WHERE id = ?`, [
       orderId,
@@ -2054,11 +2219,14 @@ export async function updateOrderFulfillmentStatus(
 ): Promise<OrderRecord | null> {
   const exec = await getRootExecutor();
   const nowIso = new Date().toISOString();
-  await exec.execute(`UPDATE orders SET fulfillment_status = ?, updated_at = ? WHERE id = ?`, [
-    nextStatus,
-    nowIso,
-    orderId,
-  ]);
+  await exec.execute(
+    `UPDATE orders
+     SET fulfillment_status = ?,
+         admin_acknowledged_at = COALESCE(admin_acknowledged_at, ?),
+         updated_at = ?
+     WHERE id = ?`,
+    [nextStatus, nowIso, nowIso, orderId]
+  );
   return getOrderById(orderId);
 }
 
@@ -2531,6 +2699,25 @@ function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
             type === 'PERCENT' && Number.isFinite(p.maxDiscountPaise) && Number(p.maxDiscountPaise) > 0
               ? Math.round(Number(p.maxDiscountPaise))
               : undefined;
+          const applicableCategories = Array.isArray(p.applicableCategories)
+            ? p.applicableCategories.filter(
+                (c): c is ProductCategory =>
+                  typeof c === 'string' &&
+                  ['cool_cakes', 'cakes', 'pastries', 'puffs', 'breads', 'biscuits', 'snacks'].includes(c)
+              )
+            : undefined;
+          const applicableWeightTokens = Array.isArray(p.applicableWeightTokens)
+            ? p.applicableWeightTokens
+                .filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
+                .map((w) => w.trim().slice(0, 24))
+                .slice(0, 8)
+            : undefined;
+          const applicableProductIds = Array.isArray(p.applicableProductIds)
+            ? p.applicableProductIds
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .map((id) => id.trim().slice(0, 80))
+                .slice(0, 30)
+            : undefined;
           return {
             code,
             type,
@@ -2543,9 +2730,30 @@ function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
                 ? `${value}% off on orders ₹${Math.round(minSubtotalPaise / 100)}+`
                 : `Flat ₹${Math.round(value / 100)} off on orders ₹${Math.round(minSubtotalPaise / 100)}+`),
             active: p.active !== false,
+            ...(applicableCategories && applicableCategories.length > 0
+              ? { applicableCategories }
+              : {}),
+            ...(applicableWeightTokens && applicableWeightTokens.length > 0
+              ? { applicableWeightTokens }
+              : {}),
+            ...(applicableProductIds && applicableProductIds.length > 0
+              ? { applicableProductIds }
+              : {}),
           };
         })
     : DEFAULT_STORE_CONFIG.promoCodes;
+
+  const rawQrCode =
+    typeof raw?.defaultQrPromoCode === 'string'
+      ? raw.defaultQrPromoCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '')
+      : '';
+  const defaultQrPromoCode =
+    rawQrCode && promoCodes.some((p) => p.code === rawQrCode)
+      ? rawQrCode
+      : (DEFAULT_STORE_CONFIG.defaultQrPromoCode &&
+          promoCodes.some((p) => p.code === DEFAULT_STORE_CONFIG.defaultQrPromoCode)
+            ? DEFAULT_STORE_CONFIG.defaultQrPromoCode
+            : promoCodes.find((p) => p.active !== false)?.code);
 
   return {
     isOpen,
@@ -2553,6 +2761,7 @@ function normalizeStoreConfig(raw: Partial<StoreConfig> | null): StoreConfig {
     deliveryFeePaise,
     freeDeliveryThresholdPaise,
     promoCodes,
+    defaultQrPromoCode,
     updatedAt: raw?.updatedAt,
   };
 }
@@ -2596,6 +2805,7 @@ export async function updateStoreConfig(
       freeDeliveryThresholdPaise:
         patch.freeDeliveryThresholdPaise ?? current.freeDeliveryThresholdPaise,
       promoCodes: patch.promoCodes ?? current.promoCodes,
+      defaultQrPromoCode: patch.defaultQrPromoCode ?? current.defaultQrPromoCode,
       updatedAt: nowIso,
     });
     await tx.execute(

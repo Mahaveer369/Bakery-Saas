@@ -47,6 +47,8 @@ import {
   sameSecret,
 } from './adminAuth.js';
 import {
+  acknowledgeAllOrdersForAdmin,
+  acknowledgeOrderForAdmin,
   bulkAdjustCategoryPricing,
   checkDatabaseHealth,
   ConcurrencyConflictError,
@@ -150,6 +152,23 @@ function broadcastMenuUpdate(version: number, summary: string): void {
     for (const client of sseClients) {
       try {
         client.write(`event: menu_updated\ndata: ${payload}\n\n`);
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }
+}
+
+/** PII-free wake-up ping so open /adminmama tabs fetch orders immediately (never includes name/phone/orderNumber). */
+function broadcastOrderAlert(): void {
+  if (!IS_SERVERLESS && sseClients.size > 0) {
+    const payload = JSON.stringify({
+      type: 'order_alert',
+      updatedAt: new Date().toISOString(),
+    });
+    for (const client of sseClients) {
+      try {
+        client.write(`event: order_alert\ndata: ${payload}\n\n`);
       } catch {
         sseClients.delete(client);
       }
@@ -505,6 +524,7 @@ export function createApiApp(): express.Express {
 
         if (eventType === 'order.paid' && !result.deduplicated && result.catalogVersion !== null) {
           broadcastMenuUpdate(result.catalogVersion, 'Stock updated after confirmed order');
+          broadcastOrderAlert();
         }
 
         res.status(200).json({
@@ -726,7 +746,12 @@ export function createApiApp(): express.Express {
         res.status(400).json({ error: 'Please enter your full name.' });
         return;
       }
-      if (!isEmail(customerEmail)) {
+      if (paymentMethod === 'PAY_AT_PICKUP') {
+        if (customerEmail !== '' && !isEmail(customerEmail)) {
+          res.status(400).json({ error: 'Please enter a valid email address.' });
+          return;
+        }
+      } else if (!isEmail(customerEmail)) {
         res.status(400).json({ error: 'Please enter a valid email address.' });
         return;
       }
@@ -866,11 +891,17 @@ export function createApiApp(): express.Express {
       }
 
       const pricing = calculateOrderPricing({
-        items: resolvedItems.map((item) => ({
-          unitPricePaise: item.unitPricePaise,
-          quantity: item.quantity,
-          taxRateBps: item.taxRateBps,
-        })),
+        items: resolvedItems.map((item) => {
+          const found = variantLookup.get(item.variantId);
+          return {
+            unitPricePaise: item.unitPricePaise,
+            quantity: item.quantity,
+            taxRateBps: item.taxRateBps,
+            productId: item.productId,
+            category: found?.product.category,
+            variantLabel: item.variantLabelSnapshot,
+          };
+        }),
         fulfillmentType,
         promoCode,
         storeConfig,
@@ -901,7 +932,8 @@ export function createApiApp(): express.Express {
           items: resolvedItems,
         });
         const nextVersion = await getCatalogVersion();
-        broadcastMenuUpdate(nextVersion, `Counter pickup order ${orderNumber} placed`);
+        broadcastMenuUpdate(nextVersion, 'Stock updated after confirmed order');
+        broadcastOrderAlert();
         res.status(201).json({
           orderId: order.id,
           orderNumber: order.orderNumber,
@@ -909,6 +941,7 @@ export function createApiApp(): express.Express {
           paymentMethod: 'PAY_AT_PICKUP',
           amountPaise: order.totalPaise,
           currency: 'INR',
+          mode: 'pay_at_pickup',
           pricing,
           order,
         });
@@ -1115,6 +1148,7 @@ export function createApiApp(): express.Express {
 
       if (outcome === 'paid' && webhookResult.catalogVersion !== null) {
         broadcastMenuUpdate(webhookResult.catalogVersion, 'Stock updated after confirmed order');
+        broadcastOrderAlert();
       }
 
       const checkoutSignature = computeHmacSha256(
@@ -1273,6 +1307,22 @@ export function createApiApp(): express.Express {
     }
   });
 
+  app.post('/api/admin/orders/acknowledge-all', requireAdminAuth, async (req: Request, res: Response) => {
+    try {
+      const count = await acknowledgeAllOrdersForAdmin();
+      await logAdminAudit({
+        action: 'ORDERS_ACKNOWLEDGED_ALL',
+        target: `${count}`,
+        actorIpHash: hashClientIp(req.ip ?? 'unknown'),
+        details: `Acknowledged ${count} unseen order(s).`,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, count });
+    } catch (error) {
+      sendRouteError(res, error, 'Unable to acknowledge orders.');
+    }
+  });
+
   app.patch('/api/admin/orders/:id', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const orderId = String(req.params.id ?? '');
@@ -1284,6 +1334,19 @@ export function createApiApp(): express.Express {
 
       const action = typeof req.body?.action === 'string' ? req.body.action : 'status';
       const ipHash = hashClientIp(req.ip ?? 'unknown');
+
+      if (action === 'acknowledge') {
+        const updated = await acknowledgeOrderForAdmin(order.id);
+        await logAdminAudit({
+          action: 'ORDER_ACKNOWLEDGED',
+          target: order.orderNumber,
+          actorIpHash: ipHash,
+          details: 'Admin acknowledged new order alert.',
+        });
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ order: updated });
+        return;
+      }
 
       if (action === 'mark_paid') {
         const updated = await markOrderPaidAtCounter(order.id);
@@ -1739,6 +1802,10 @@ export function createApiApp(): express.Express {
             ? Math.round(body.freeDeliveryThresholdPaise)
             : undefined,
         promoCodes: Array.isArray(body.promoCodes) ? (body.promoCodes as never[]) : undefined,
+        defaultQrPromoCode:
+          typeof body.defaultQrPromoCode === 'string'
+            ? body.defaultQrPromoCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || undefined
+            : undefined,
       });
       await logAdminAudit({
         action: 'STORE_CONFIG_UPDATED',

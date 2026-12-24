@@ -41,7 +41,19 @@ export function CartDrawer({ storeConfig, lang, onProceedToCheckout }: CartDrawe
 
   if (!opened) return null;
 
-  const pricing = calculateOrderPricing({ items, fulfillmentType, promoCode, storeConfig });
+  const pricing = calculateOrderPricing({
+    items: items.map((i) => ({
+      unitPricePaise: i.unitPricePaise,
+      quantity: i.quantity,
+      taxRateBps: i.taxRateBps,
+      productId: i.productId,
+      category: i.category,
+      variantLabel: i.variantLabel,
+    })),
+    fulfillmentType,
+    promoCode,
+    storeConfig,
+  });
   const promos = storeConfig.promoCodes.filter((p) => p.active !== false).slice(0, 3);
   const toFree = Math.max(0, storeConfig.freeDeliveryThresholdPaise - pricing.taxablePaise);
 

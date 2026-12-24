@@ -141,13 +141,16 @@ export function NewOrderAlertBanner({
       {expanded && (
       <div className="max-h-[42vh] overflow-y-auto overscroll-contain divide-y divide-[#B43662]/15 bg-white sm:max-h-[48vh]">
         {shownOrders.map((order) => {
-          const slotTime = new Date(order.deliverySlot).toLocaleString('en-IN', {
-            weekday: 'short',
-            day: 'numeric',
-            month: 'short',
-            hour: 'numeric',
-            minute: '2-digit',
-          });
+          const slotDate = new Date(order.deliverySlot);
+          const slotTime = Number.isNaN(slotDate.getTime())
+            ? 'Scheduled'
+            : slotDate.toLocaleString('en-IN', {
+                weekday: 'short',
+                day: 'numeric',
+                month: 'short',
+                hour: 'numeric',
+                minute: '2-digit',
+              });
           const isUnpaidPickup =
             order.paymentMethod === 'PAY_AT_PICKUP' && order.paymentStatus !== 'PAID';
           const isBusy = acknowledgingId === order.id;

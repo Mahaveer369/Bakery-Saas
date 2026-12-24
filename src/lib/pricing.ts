@@ -111,6 +111,17 @@ export const PROMO_CODES: Record<string, PromoRule> = {
     label: 'Flat ₹100 off on orders ₹600+',
     active: true,
   },
+  QR10: {
+    code: 'QR10',
+    type: 'PERCENT',
+    value: 10,
+    maxDiscountPaise: 20000,
+    minSubtotalPaise: 0,
+    label: '10% off 500g & 1kg cakes (QR counter offer)',
+    active: true,
+    applicableCategories: ['cool_cakes', 'cakes'],
+    applicableWeightTokens: ['500g', '1kg'],
+  },
 };
 
 export const DEFAULT_STORE_CONFIG: StoreConfig = {
@@ -119,6 +130,7 @@ export const DEFAULT_STORE_CONFIG: StoreConfig = {
   deliveryFeePaise: DELIVERY_FEE_PAISE,
   freeDeliveryThresholdPaise: FREE_DELIVERY_THRESHOLD_PAISE,
   promoCodes: Object.values(PROMO_CODES),
+  defaultQrPromoCode: 'QR10',
 };
 
 export const SERVICEABLE_PIN_ZONES: Record<string, { area: string; distanceKm: number }> = {
@@ -226,6 +238,56 @@ export interface PricedLineInput {
   unitPricePaise: number;
   quantity: number;
   taxRateBps?: number;
+  productId?: string;
+  category?: ProductCategory;
+  variantLabel?: string;
+}
+
+export const LAST_PICKUP_SLOT_END_LABEL = '9:45 PM';
+
+function normalizeWeightToken(raw: string): string {
+  return raw.toLowerCase().replace(/\s+/g, '').replace(/grams?|gms?/g, 'g').replace(/kilograms?|kgs?/g, 'kg');
+}
+
+export function isLineEligibleForPromo(item: PricedLineInput, rule: PromoRule): boolean {
+  const hasCategories = Array.isArray(rule.applicableCategories) && rule.applicableCategories.length > 0;
+  const hasWeights = Array.isArray(rule.applicableWeightTokens) && rule.applicableWeightTokens.length > 0;
+  const hasProducts = Array.isArray(rule.applicableProductIds) && rule.applicableProductIds.length > 0;
+  if (!hasCategories && !hasWeights && !hasProducts) return true;
+
+  if (hasProducts && item.productId && rule.applicableProductIds!.includes(item.productId)) {
+    return true;
+  }
+  if (hasCategories && item.category && !rule.applicableCategories!.includes(item.category)) {
+    return false;
+  }
+  if (hasWeights && item.variantLabel) {
+    const normalizedLabel = normalizeWeightToken(item.variantLabel);
+    const matchesWeight = rule.applicableWeightTokens!.some((tok) =>
+      normalizedLabel.includes(normalizeWeightToken(tok))
+    );
+    if (!matchesWeight) return false;
+  }
+  if (hasCategories && !item.category) return false;
+  if (hasWeights && !item.variantLabel) return false;
+  if (hasProducts && !hasCategories && !hasWeights) return false;
+  return true;
+}
+
+export function describePromoScope(rule: PromoRule): string {
+  const parts: string[] = [];
+  if (rule.applicableCategories && rule.applicableCategories.length > 0) {
+    parts.push(
+      rule.applicableCategories.map((c) => CATEGORY_META[c]?.shortLabel ?? c).join(' & ')
+    );
+  }
+  if (rule.applicableWeightTokens && rule.applicableWeightTokens.length > 0) {
+    parts.push(rule.applicableWeightTokens.join(' / '));
+  }
+  if (rule.minSubtotalPaise > 0) {
+    parts.push(`min ${formatINR(rule.minSubtotalPaise)}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'All fresh menu items';
 }
 
 export function calculateOrderPricing(params: {
@@ -258,6 +320,7 @@ export function calculateOrderPricing(params: {
   const freeThreshold =
     params.storeConfig?.freeDeliveryThresholdPaise ?? FREE_DELIVERY_THRESHOLD_PAISE;
 
+  let eligibleSubtotalPaise = subtotalPaise;
   let discountPaise = 0;
   let appliedPromo: string | null = null;
   let promoError: string | null = null;
@@ -271,18 +334,25 @@ export function calculateOrderPricing(params: {
         suggestions.length > 0
           ? `Promo code "${normalizedPromo}" is not valid. Try ${suggestions.join(' or ')}.`
           : `Promo code "${normalizedPromo}" is not valid.`;
-    } else if (subtotalPaise < rule.minSubtotalPaise) {
-      promoError = `${rule.code} requires a minimum subtotal of ${formatINR(rule.minSubtotalPaise)}.`;
     } else {
-      appliedPromo = rule.code;
-      if (rule.type === 'PERCENT') {
-        const rawDiscount = Math.round((subtotalPaise * rule.value) / 100);
-        discountPaise =
-          rule.maxDiscountPaise !== undefined
-            ? Math.min(rawDiscount, rule.maxDiscountPaise)
-            : rawDiscount;
+      eligibleSubtotalPaise = params.items
+        .filter((item) => isLineEligibleForPromo(item, rule))
+        .reduce((sum, item) => sum + item.unitPricePaise * item.quantity, 0);
+      if (eligibleSubtotalPaise <= 0) {
+        promoError = `${rule.code} applies only to ${describePromoScope(rule)}.`;
+      } else if (eligibleSubtotalPaise < rule.minSubtotalPaise) {
+        promoError = `${rule.code} requires a minimum subtotal of ${formatINR(rule.minSubtotalPaise)}.`;
       } else {
-        discountPaise = Math.min(rule.value, subtotalPaise);
+        appliedPromo = rule.code;
+        if (rule.type === 'PERCENT') {
+          const rawDiscount = Math.round((eligibleSubtotalPaise * rule.value) / 100);
+          discountPaise =
+            rule.maxDiscountPaise !== undefined
+              ? Math.min(rawDiscount, rule.maxDiscountPaise)
+              : rawDiscount;
+        } else {
+          discountPaise = Math.min(rule.value, eligibleSubtotalPaise);
+        }
       }
     }
   }
@@ -310,6 +380,7 @@ export function calculateOrderPricing(params: {
 
   return {
     subtotalPaise,
+    eligibleSubtotalPaise,
     discountPaise,
     taxablePaise,
     taxPaise,
@@ -325,12 +396,22 @@ export function buildWhatsAppUrl(message: string): string {
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
 
+/** Normalizes a customer phone number to Indian wa.me format (91XXXXXXXXXX). */
+export function buildCustomerWhatsAppUrl(customerPhone: string, message: string): string {
+  const digits = String(customerPhone ?? '').replace(/\D/g, '');
+  const local10 = digits.length >= 10 ? digits.slice(-10) : digits;
+  const full = local10.length === 10 ? `91${local10}` : digits;
+  return `https://wa.me/${full}?text=${encodeURIComponent(message)}`;
+}
+
 const SLOT_WINDOWS = [
-  { startHour: 10, label: '10:00 AM – 12:00 PM' },
-  { startHour: 13, label: '1:00 PM – 3:00 PM' },
-  { startHour: 16, label: '4:00 PM – 6:00 PM' },
-  { startHour: 19, label: '7:00 PM – 9:00 PM' },
+  { startHour: 10, startMinute: 0, label: '10:00 AM – 12:00 PM' },
+  { startHour: 13, startMinute: 0, label: '1:00 PM – 3:00 PM' },
+  { startHour: 16, startMinute: 0, label: '4:00 PM – 6:00 PM' },
+  { startHour: 19, startMinute: 0, label: '7:00 PM – 9:00 PM' },
 ];
+
+const LATE_PICKUP_WINDOW = { startHour: 20, startMinute: 30, label: '8:30 PM – 9:45 PM' };
 
 /** Latest hour (24h clock) an order can be placed and still get the last slot of the same day. */
 export function lastSameDayOrderHour(leadTimeHours: number): number {
@@ -340,11 +421,13 @@ export function lastSameDayOrderHour(leadTimeHours: number): number {
 export function getAvailableDeliverySlots(
   maxLeadTimeHours: number,
   now: Date = new Date(),
-  daysAhead = 5
+  daysAhead = 5,
+  options?: { includeLatePickup?: boolean }
 ): DeliverySlotOption[] {
   const safeLeadHours = Math.max(2, Math.floor(maxLeadTimeHours || 2));
   const earliestAllowedMs = now.getTime() + safeLeadHours * 60 * 60 * 1000;
   const slots: DeliverySlotOption[] = [];
+  const windows = options?.includeLatePickup ? [...SLOT_WINDOWS, LATE_PICKUP_WINDOW] : SLOT_WINDOWS;
 
   const todayMidnight = new Date(now);
   todayMidnight.setHours(0, 0, 0, 0);
@@ -366,9 +449,9 @@ export function getAvailableDeliverySlots(
       });
     }
 
-    for (const win of SLOT_WINDOWS) {
+    for (const win of windows) {
       const slotDate = new Date(slotDay);
-      slotDate.setHours(win.startHour, 0, 0, 0);
+      slotDate.setHours(win.startHour, win.startMinute, 0, 0);
       if (slotDate.getTime() >= earliestAllowedMs) {
         slots.push({
           iso: slotDate.toISOString(),

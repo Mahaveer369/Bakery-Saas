@@ -97,11 +97,13 @@ export function StorefrontView({
     if (strip.current && chosen) strip.current.scrollLeft = chosen.offsetLeft - (strip.current.clientWidth - chosen.offsetWidth) / 2;
   }, [category]);
 
+  const availableProducts = useMemo(() => products.filter((p) => p.isAvailable), [products]);
+
   const groups = useMemo(() => {
     const map = Object.fromEntries(CATEGORY_ORDER.map((c) => [c, [] as Product[]])) as Record<ProductCategory, Product[]>;
-    for (const product of products) map[product.category]?.push(product);
+    for (const product of availableProducts) map[product.category]?.push(product);
     return map;
-  }, [products]);
+  }, [availableProducts]);
 
   const open = (next: 'all' | ProductCategory, nextDiet: Diet = 'all') => {
     setDiet(nextDiet);
@@ -181,7 +183,7 @@ export function StorefrontView({
   /* ---------------------------------------------------------------- Search */
   const q = query.trim();
   if (q) {
-    const found = searchProducts(products, q);
+    const found = searchProducts(availableProducts, q);
     return (
       <div className="page wrap" id="menu">
         <h1 className="page-title" role="status">
@@ -282,8 +284,8 @@ export function StorefrontView({
   const cool = groups.cool_cakes;
   const eggless = byDiet([...cool, ...groups.cakes], 'eggless').filter((p) => /eggless/i.test(p.name));
   const wholeCakes = groups.cakes.filter((p) => p.variants.length > 1);
-  const cheapest = lowestPrice([...wholeCakes].sort((a, b) => lowestPrice(a) - lowestPrice(b))[0] ?? wholeCakes[0] ?? products[0]);
-  const treats = products.filter((p) => p.category !== 'puffs' && p.category !== 'snacks' && p.variants.length === 1 && lowestPrice(p) <= POCKET_MONEY_PAISE);
+  const cheapest = lowestPrice([...wholeCakes].sort((a, b) => lowestPrice(a) - lowestPrice(b))[0] ?? wholeCakes[0] ?? availableProducts[0]);
+  const treats = availableProducts.filter((p) => p.category !== 'puffs' && p.category !== 'snacks' && p.variants.length === 1 && lowestPrice(p) <= POCKET_MONEY_PAISE);
   const chai = [...groups.biscuits, ...groups.breads, ...groups.snacks];
   const promos = storeConfig.promoCodes.filter((p) => p.active !== false).slice(0, 3);
   const lead = Math.max(2, ...cool.map((p) => p.leadTimeHours));
@@ -308,7 +310,7 @@ export function StorefrontView({
 
   return (
     <>
-      <HeroSlider products={products} isOpen={storeConfig.isOpen} lang={lang} builtAt={builtAt} onAdd={onHeroAdd} onQuickAdd={onQuickAdd} onMoreCakes={() => open('cool_cakes')} />
+      <HeroSlider products={availableProducts} isOpen={storeConfig.isOpen} lang={lang} builtAt={builtAt} onAdd={onHeroAdd} onQuickAdd={onQuickAdd} onMoreCakes={() => open('cool_cakes')} />
       {paused}
       <div className="wrap">{rail}</div>
 
@@ -431,8 +433,8 @@ export function StorefrontView({
 
         <div className="wrap">
           <details className="rates" onToggle={(event) => setRatesOpen(event.currentTarget.open)}>
-            <summary>{t(`Full price list, all ${products.length} bakes`, `పూర్తి ధరల పట్టిక, మొత్తం ${products.length}`)}</summary>
-            {ratesOpen && <RateCard products={products} lang={lang} grouped onSelect={onSelect} onQuickAdd={onQuickAdd} />}
+            <summary>{t(`Full price list, all ${availableProducts.length} bakes`, `పూర్తి ధరల పట్టిక, మొత్తం ${availableProducts.length}`)}</summary>
+            {ratesOpen && <RateCard products={availableProducts} lang={lang} grouped onSelect={onSelect} onQuickAdd={onQuickAdd} />}
           </details>
         </div>
       </div>
