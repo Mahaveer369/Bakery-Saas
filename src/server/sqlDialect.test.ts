@@ -57,6 +57,7 @@ test('getPostgresConnectionString checks DATABASE_URL then Vercel/Supabase fallb
       POSTGRES_USER: 'postgres.projref',
       POSTGRES_PASSWORD: 'p@ss/word#1',
       POSTGRES_DATABASE: 'postgres',
+      POSTGRES_URL_NON_POOLING: 'postgres://postgres:secret@db.projref.supabase.co:5432/postgres',
     }),
     'postgresql://postgres.projref:p%40ss%2Fword%231@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true'
   );

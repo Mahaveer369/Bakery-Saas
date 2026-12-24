@@ -62,23 +62,21 @@ export function toPgPlaceholders(sql: string): string {
  * Pooled URLs are checked before direct/non-pooling URLs for serverless safety.
  */
 export function getPostgresConnectionString(env: Record<string, string | undefined>): string {
-  const candidates = [
+  const pooledCandidates = [
     env.DATABASE_URL,
     env.POSTGRES_URL,
     env.POSTGRES_PRISMA_URL,
     env.SUPABASE_POOLER_URL,
-    env.POSTGRES_URL_NON_POOLING,
-    env.SUPABASE_DB_URL,
-    env.DIRECT_URL,
   ];
-  for (const candidate of candidates) {
+  for (const candidate of pooledCandidates) {
     const trimmed = (candidate ?? '').trim();
     if (trimmed.length > 0) {
       return trimmed;
     }
   }
 
-  // Fallback for Vercel Supabase Integration component variables (matches supabase-* integration env set)
+  // Prefer Vercel Supabase Integration pooler host (Supavisor :6543, IPv4-safe on serverless)
+  // over non-pooling direct URLs (:5432, which can be IPv6-only on Supabase free tier).
   const poolerHost = (env.POSTGRES_POOLER_HOST ?? '').trim();
   const pgUser = (env.POSTGRES_USER ?? '').trim();
   const pgPassword = (env.POSTGRES_PASSWORD ?? '').trim();
@@ -87,6 +85,18 @@ export function getPostgresConnectionString(env: Record<string, string | undefin
     const cleanHost = poolerHost.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
     const hostWithPort = /:\d+$/.test(cleanHost) ? cleanHost : `${cleanHost}:6543`;
     return `postgresql://${encodeURIComponent(pgUser)}:${encodeURIComponent(pgPassword)}@${hostWithPort}/${encodeURIComponent(pgDatabase)}?sslmode=require&pgbouncer=true`;
+  }
+
+  const directCandidates = [
+    env.POSTGRES_URL_NON_POOLING,
+    env.SUPABASE_DB_URL,
+    env.DIRECT_URL,
+  ];
+  for (const candidate of directCandidates) {
+    const trimmed = (candidate ?? '').trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
   }
 
   return '';
