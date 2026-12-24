@@ -2025,29 +2025,30 @@ export async function listAdminOrdersPaginated(params: {
   }
 
   const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
-  const countRow = await exec.queryOne<{ total: string | number }>(
-    `SELECT COUNT(*) AS total FROM orders ${whereSql}`,
-    queryParams
-  );
-  const total = Number(countRow?.total ?? 0);
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  const rows = await exec.query<Record<string, unknown>>(
-    `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-    [...queryParams, pageSize, offset]
-  );
+  const runQueries = async () => {
+    const countRow = await exec.queryOne<{ total: string | number }>(
+      `SELECT COUNT(*) AS total FROM orders ${whereSql}`,
+      queryParams
+    );
+    const total = Number(countRow?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-  const summaryRow = await exec.queryOne<{
-    active_count: string | number;
-    paid_revenue: string | number | null;
-  }>(
-    `SELECT
-       SUM(CASE WHEN fulfillment_status IN ('CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY') AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP') THEN 1 ELSE 0 END) AS active_count,
-       SUM(CASE WHEN payment_status = 'PAID' THEN total_paise ELSE 0 END) AS paid_revenue
-     FROM orders`
-  );
+    const orderRows = await exec.query<Record<string, unknown>>(
+      `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      [...queryParams, pageSize, offset]
+    );
 
-  const fetchUnacknowledged = async (): Promise<OrderRecord[]> => {
+    const summaryRow = await exec.queryOne<{
+      active_count: string | number;
+      paid_revenue: string | number | null;
+    }>(
+      `SELECT
+         SUM(CASE WHEN fulfillment_status IN ('CONFIRMED', 'BAKING', 'OUT_FOR_DELIVERY') AND (payment_status = 'PAID' OR payment_method = 'PAY_AT_PICKUP') THEN 1 ELSE 0 END) AS active_count,
+         SUM(CASE WHEN payment_status = 'PAID' THEN total_paise ELSE 0 END) AS paid_revenue
+       FROM orders`
+    );
+
     const unackRows = await exec.query<Record<string, unknown>>(
       `SELECT * FROM orders
        WHERE admin_acknowledged_at IS NULL
@@ -2056,35 +2057,36 @@ export async function listAdminOrdersPaginated(params: {
        ORDER BY created_at DESC
        LIMIT 50`
     );
-    return hydrateOrders(exec, unackRows);
+
+    return { total, totalPages, orderRows, summaryRow, unackRows };
   };
 
-  let orderRows = rows;
-  let unacknowledgedOrders: OrderRecord[];
+  let queryResult;
   try {
-    unacknowledgedOrders = await fetchUnacknowledged();
+    queryResult = await runQueries();
   } catch (err) {
     if (isMissingOrderAckColumnError(err)) {
       await selfHealOrderAckColumn();
-      orderRows = await exec.query<Record<string, unknown>>(
-        `SELECT * FROM orders ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-        [...queryParams, pageSize, offset]
-      );
-      unacknowledgedOrders = await fetchUnacknowledged();
+      queryResult = await runQueries();
     } else {
       throw err;
     }
   }
 
+  const [orders, unacknowledgedOrders] = await Promise.all([
+    hydrateOrders(exec, queryResult.orderRows),
+    hydrateOrders(exec, queryResult.unackRows),
+  ]);
+
   return {
-    orders: await hydrateOrders(exec, orderRows),
-    total,
+    orders,
+    total: queryResult.total,
     page,
     pageSize,
-    totalPages,
+    totalPages: queryResult.totalPages,
     summary: {
-      activePaidCount: Number(summaryRow?.active_count ?? 0),
-      paidRevenuePaise: Number(summaryRow?.paid_revenue ?? 0),
+      activePaidCount: Number(queryResult.summaryRow?.active_count ?? 0),
+      paidRevenuePaise: Number(queryResult.summaryRow?.paid_revenue ?? 0),
     },
     unacknowledgedOrders,
     unacknowledgedCount: unacknowledgedOrders.length,
@@ -2121,6 +2123,9 @@ async function selfHealOrderAckColumn(): Promise<void> {
          SET admin_acknowledged_at = updated_at
          WHERE admin_acknowledged_at IS NULL
            AND fulfillment_status IN ('BAKING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED')`
+      );
+      await client.query(
+        `CREATE INDEX IF NOT EXISTS idx_orders_unack ON orders(fulfillment_status, admin_acknowledged_at, created_at DESC)`
       );
       await client.query('COMMIT');
     } catch (err) {

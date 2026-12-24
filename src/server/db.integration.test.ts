@@ -560,3 +560,23 @@ test('listAdminOrdersPaginated self-heals missing admin_acknowledged_at column o
   }
 });
 
+test('listAdminOrdersPaginated self-heals missing payment_method AND admin_acknowledged_at columns', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const rawDb = new DatabaseSync(tmpDbPath);
+  try {
+    rawDb.exec(`DROP INDEX IF EXISTS idx_orders_unack`);
+    rawDb.exec(`ALTER TABLE orders DROP COLUMN admin_acknowledged_at`);
+    rawDb.exec(`ALTER TABLE orders DROP COLUMN payment_method`);
+  } finally {
+    rawDb.close();
+  }
+
+  const res = await listAdminOrdersPaginated({
+    includeUnpaid: false,
+    page: 1,
+    pageSize: 20,
+  });
+  assert.ok(res.total >= 1, 'Expected orders to load after healing both columns');
+  assert.ok(res.orders.every((o) => o.paymentMethod === 'ONLINE' || o.paymentMethod === 'PAY_AT_PICKUP'));
+});
+

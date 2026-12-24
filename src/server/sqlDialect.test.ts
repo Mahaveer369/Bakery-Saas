@@ -51,6 +51,15 @@ test('getPostgresConnectionString checks DATABASE_URL then Vercel/Supabase fallb
     }),
     'postgres://postgres:pass@db.ref.supabase.co:5432/postgres'
   );
+  assert.equal(
+    getPostgresConnectionString({
+      POSTGRES_POOLER_HOST: 'aws-0-ap-south-1.pooler.supabase.com',
+      POSTGRES_USER: 'postgres.projref',
+      POSTGRES_PASSWORD: 'p@ss/word#1',
+      POSTGRES_DATABASE: 'postgres',
+    }),
+    'postgresql://postgres.projref:p%40ss%2Fword%231@aws-0-ap-south-1.pooler.supabase.com:6543/postgres?sslmode=require&pgbouncer=true'
+  );
 });
 
 test('describePostgresTarget returns safe non-secret metadata for Supabase and Postgres targets', () => {

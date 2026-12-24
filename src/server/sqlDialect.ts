@@ -77,6 +77,18 @@ export function getPostgresConnectionString(env: Record<string, string | undefin
       return trimmed;
     }
   }
+
+  // Fallback for Vercel Supabase Integration component variables (matches supabase-* integration env set)
+  const poolerHost = (env.POSTGRES_POOLER_HOST ?? '').trim();
+  const pgUser = (env.POSTGRES_USER ?? '').trim();
+  const pgPassword = (env.POSTGRES_PASSWORD ?? '').trim();
+  const pgDatabase = (env.POSTGRES_DATABASE ?? 'postgres').trim() || 'postgres';
+  if (poolerHost && pgUser && pgPassword) {
+    const cleanHost = poolerHost.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    const hostWithPort = /:\d+$/.test(cleanHost) ? cleanHost : `${cleanHost}:6543`;
+    return `postgresql://${encodeURIComponent(pgUser)}:${encodeURIComponent(pgPassword)}@${hostWithPort}/${encodeURIComponent(pgDatabase)}?sslmode=require&pgbouncer=true`;
+  }
+
   return '';
 }
 
